@@ -1,0 +1,99 @@
+# The app and PostgreSQL 16, for one broker on one server.
+#
+#   cd deploy
+#   cp ../.env.example .env && cat compose.env.example >> .env     (then edit .env)
+#   docker compose up -d --build                                    (app and database)
+#   docker compose --profile proxy up -d                            (adds Caddy for HTTPS, optional)
+#
+# Every setting comes from deploy/.env. PostgreSQL is reachable only by the app, on the
+# private network of this file: it has no published port.
+
+name: halleydesk
+
+services:
+  app:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: halleydesk-renewal-voice:local
+    init: true
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      # Built here so the password is written once, in POSTGRES_PASSWORD.
+      DATABASE_URL: "postgres://renewals:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in deploy/.env, made with openssl rand -hex 24}@db:5432/renewals"
+      # Fixed: the example env file says development, which a server must not run as.
+      APP_ENV: production
+      DATA_DIR: /data
+      HOST: 0.0.0.0
+      PORT: "8080"
+      # One proxy (Caddy or nginx) sits in front.
+      TRUST_PROXY: ${TRUST_PROXY:-1}
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - appdata:/data
+    ports:
+      # Loopback only: a proxy on this machine (or the Caddy service below) reaches it;
+      # nothing else can. Change APP_PORT if 8080 is taken.
+      - "127.0.0.1:${APP_PORT:-8080}:8080"
+    # The server lets calls in progress finish (up to 2 minutes) when it is told to stop.
+    # Docker's default of 10 seconds would cut them off.
+    stop_grace_period: 130s
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "10" }
+
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: renewals
+      POSTGRES_DB: renewals
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in deploy/.env, made with openssl rand -hex 24}"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    # No "ports:" on purpose: PostgreSQL is not exposed to the host or the internet.
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U renewals -d renewals"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    stop_grace_period: 60s
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "5" }
+
+  # Optional: HTTPS in front of the app, certificates from Let's Encrypt. Needs ports 80 and
+  # 443 open and a DNS name pointing at this server. Skip it if you use your own proxy
+  # (see nginx.conf.example) or a load balancer.
+  caddy:
+    profiles: ["proxy"]
+    image: caddy:2
+    restart: unless-stopped
+    environment:
+      SITE_ADDRESS: "${SITE_ADDRESS:?Set SITE_ADDRESS in deploy/.env to the host name, for example renewals.example.in}"
+      UPSTREAM: app:8080
+    depends_on:
+      - app
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  pgdata:
+  appdata:
+  caddy_data:
+  caddy_config:

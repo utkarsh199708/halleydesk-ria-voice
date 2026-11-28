@@ -1,0 +1,312 @@
+/* The live voice runtime: dials through a carrier, runs one CallSession per answered call and
+   reports every call exactly once. Implements kernel.VoiceRuntime.
+
+   The customer's full number is handed to the carrier to dial and then dropped: it is not kept
+   on the call, not logged and never put in a report. */
+import { CommandError, type CallReport, type CallRequest, type CreateDialogue, type LangCode, type SpokenLine, type VoiceRuntime } from '../../core/kernel.js';
+import type { DialogueInput } from '../../core/types.js';
+import { istIso } from '../../core/time.js';
+import type { CallProgress, HttpIn, HttpOut, MediaStream, Nlu, SpeechToText, TelephonyProvider, Voice, VoiceHttp, WebSocketLike } from '../contracts.js';
+import { NotConfiguredError } from '../contracts.js';
+import { CallSession } from '../session/call-session.js';
+import type { SaveRecording } from '../session/recorder.js';
+import type { SessionTuning } from '../session/types.js';
+import { frameMsOf, isInProcess } from '../telephony/types.js';
+import { realClock, type Clock, type TimerId } from './clock.js';
+import { errorText, silentLog, type VoiceLog } from './log.js';
+
+export type VoiceEvent = { callId: string; type: 'ringing' | 'answered' | 'line' | 'heard' | 'state' | 'ended'; data: unknown };
+
+export interface RuntimeOptions {
+  carrier: TelephonyProvider;
+  voice: Voice;
+  stt: SpeechToText;
+  nlu: Nlu;
+  createDialogue: CreateDialogue;
+  /** the broker's caller id: for insurance intermediaries in India, their 1600-series number */
+  callerId: string;
+  maxConcurrentCalls: number;
+  /** how long the phone rings before the call counts as not answered */
+  ringSec?: number;
+  /** after the answer, how long the carrier may take to connect the audio */
+  streamConnectSec?: number;
+  /** the broker team's number for transfers */
+  transferTo?: string;
+  session?: Partial<SessionTuning>;
+  /** set to record calls */
+  saveRecording?: SaveRecording;
+  closingLine?: (lang: LangCode) => SpokenLine | undefined;
+  clock?: Clock;
+  log?: VoiceLog;
+  /** longest wait for calls in progress when the runtime closes */
+  closeTimeoutMs?: number;
+}
+
+interface LiveCall {
+  callId: string;
+  policyNo: string;
+  input: DialogueInput;
+  startedAt: number;
+  answeredAt: number | null;
+  providerCallId: string | null;
+  machine: boolean;
+  session: CallSession | null;
+  timers: TimerId[];
+  done: boolean;
+  settled: Promise<void>;
+  settle: () => void;
+  /** the carrier said the call ended before its audio connected */
+  endedEarly: boolean;
+}
+
+export class NativeVoiceRuntime implements VoiceRuntime {
+  readonly name: string;
+  private calls = new Map<string, LiveCall>();
+  private finishedCbs: ((r: CallReport) => Promise<void>)[] = [];
+  private eventCbs: ((e: VoiceEvent) => void)[] = [];
+  private clock: Clock;
+  private log: VoiceLog;
+  private closing = false;
+  /** carrier webhooks and audio sockets, for the server to mount under /voice/* */
+  readonly http: VoiceHttp;
+
+  constructor(private o: RuntimeOptions) {
+    this.name = 'native:' + o.carrier.name;
+    this.clock = o.clock ?? realClock();
+    this.log = o.log ?? silentLog;
+    const carrier = o.carrier;
+    if (isInProcess(carrier)) {
+      carrier.connect({ progress: (id, p) => this.onProgress(id, p), stream: (id, s) => this.onStream(id, s) });
+    }
+    this.http = {
+      http: (req) => this.onHttp(req),
+      socket: (path, query, socket) => this.onSocket(path, query, socket),
+    };
+  }
+
+  /* ---------- VoiceRuntime ---------- */
+
+  async start(req: CallRequest): Promise<void> {
+    if (this.closing) throw new CommandError('blocked', 'Calls cannot start while the voice service is stopping. Try again in a minute.');
+    if (!this.o.callerId) throw new NotConfiguredError('The caller id (the broker\'s 1600-series number)');
+    if (this.calls.has(req.callId)) throw new CommandError('conflict', 'This call is already in progress.');
+    if (this.calls.size >= this.o.maxConcurrentCalls) {
+      throw new CommandError('blocked', this.calls.size + ' calls are in progress, which is the limit. The call will be tried again when one ends.');
+    }
+    let settle!: () => void;
+    const settled = new Promise<void>((r) => { settle = r; });
+    const call: LiveCall = {
+      callId: req.callId, policyNo: req.policyNo, input: req.input, startedAt: this.clock.now(), answeredAt: null,
+      providerCallId: null, machine: false, session: null, timers: [], done: false, settled, settle, endedEarly: false,
+    };
+    this.calls.set(call.callId, call);
+    const ringSec = this.o.ringSec ?? 30;
+    try {
+      const placed = await this.o.carrier.placeCall({ callId: req.callId, to: req.to, from: this.o.callerId, ringSec });
+      call.providerCallId = placed.providerCallId;
+    } catch (e) {
+      this.log.error({ callId: call.callId, policyNo: call.policyNo, carrier: this.o.carrier.name, err: errorText(e) }, 'call could not be placed');
+      await this.finish(call, this.unconnected(call, 'failed', 'The carrier did not place the call: ' + errorText(e)));
+      return;
+    }
+    if (call.done) return;
+    // backstop when the carrier never reports an outcome
+    call.timers.push(this.clock.setTimeout(() => {
+      if (call.done || call.session || call.answeredAt !== null) return;
+      void this.finish(call, this.unconnected(call, 'no_answer', 'The carrier gave no answer or ring-out report in time.'));
+      void this.hangupQuietly(call);
+    }, (ringSec + 30) * 1000));
+  }
+
+  onFinished(cb: (r: CallReport) => Promise<void>): void { this.finishedCbs.push(cb); }
+
+  onEvent(cb: (e: VoiceEvent) => void): void { this.eventCbs.push(cb); }
+
+  active(): number { return this.calls.size; }
+
+  async stop(callId: string): Promise<void> {
+    const call = this.calls.get(callId);
+    if (!call) return;
+    if (call.session) { call.session.stop('operator'); await call.settled; return; }
+    // reported first, so the carrier's own "ended" does not report it again as unanswered
+    // the operator on the Live call screen, or the server because the customer may no longer be called
+    const reported = this.finish(call, this.unconnected(call, 'failed', 'Stopped before the call was answered.'));
+    await this.hangupQuietly(call);
+    await reported;
+  }
+
+  /** stop taking calls, end the ones in progress and wait until each has been reported */
+  async close(): Promise<void> {
+    this.closing = true;
+    const all = [...this.calls.values()];
+    for (const call of all) {
+      if (call.session) call.session.stop('shutdown');
+      else {
+        void this.finish(call, this.unconnected(call, 'failed', 'The server was stopping, so the call was ended before it was answered.'));
+        void this.hangupQuietly(call);
+      }
+    }
+    const limit = new Promise<void>((r) => this.clock.setTimeout(r, this.o.closeTimeoutMs ?? 30_000));
+    await Promise.race([Promise.all(all.map((c) => c.settled)), limit]);
+    // anything still open is reported now, so no call goes unreported
+    for (const call of all) if (!call.done) await this.finish(call, this.unconnected(call, 'failed', 'The call did not end in time while the server was stopping.'));
+  }
+
+  /* ---------- carrier side ---------- */
+
+  private onProgress(callId: string, p: CallProgress): void {
+    const call = this.calls.get(callId);
+    if (!call || call.done) return;
+    switch (p.type) {
+      case 'ringing':
+        this.emit(call, 'ringing', {});
+        break;
+      case 'answered':
+        if (call.answeredAt === null) {
+          call.answeredAt = this.clock.now();
+          this.emit(call, 'answered', { machine: !!p.machine });
+          if (!call.session) {
+            call.timers.push(this.clock.setTimeout(() => {
+              if (call.done || call.session) return;
+              void this.finish(call, this.unconnected(call, 'failed', 'The call was answered but the audio did not connect.'));
+              void this.hangupQuietly(call);
+            }, (this.o.streamConnectSec ?? 15) * 1000));
+          }
+        }
+        if (p.machine) {
+          call.machine = true;
+          call.session?.machineDetected();
+        }
+        break;
+      case 'no_answer':
+      case 'busy':
+        if (!call.session) void this.finish(call, this.unconnected(call, p.type));
+        break;
+      case 'failed':
+        if (!call.session) void this.finish(call, this.unconnected(call, 'failed', 'The carrier reported: ' + p.reason));
+        else call.session.remoteHangup();
+        break;
+      case 'ended':
+        if (call.session) call.session.remoteHangup();
+        else if (call.answeredAt !== null) {
+          call.endedEarly = true;
+          void this.finish(call, this.unconnected(call, 'failed', 'The call ended before its audio connected.'));
+        } else void this.finish(call, this.unconnected(call, 'no_answer'));
+        break;
+    }
+  }
+
+  private onStream(callId: string, stream: MediaStream): void {
+    const call = this.calls.get(callId);
+    if (!call || call.done || call.session) { stream.close(); return; }
+    if (call.answeredAt === null) {
+      call.answeredAt = this.clock.now();
+      this.emit(call, 'answered', { machine: call.machine });
+    }
+    let dialogue;
+    try {
+      dialogue = this.o.createDialogue({ ...call.input, callId: call.callId } as DialogueInput);
+    } catch (e) {
+      this.log.error({ callId, policyNo: call.policyNo, err: errorText(e) }, 'script engine could not start the call');
+      void this.finish(call, this.unconnected(call, 'failed', 'The script engine could not start the call: ' + errorText(e)));
+      stream.close();
+      void this.hangupQuietly(call);
+      return;
+    }
+    const carrier = this.o.carrier;
+    const pid = call.providerCallId;
+    const session = new CallSession({
+      callId, policyNo: call.policyNo, stream, dialogue,
+      voice: this.o.voice, stt: this.o.stt, nlu: this.o.nlu, clock: this.clock,
+      startedAt: call.startedAt, answeredAt: call.answeredAt, frameMs: frameMsOf(carrier),
+      hangup: async () => { try { if (pid) await carrier.hangup(pid); } finally { stream.close(); } },
+      ...(carrier.transfer && pid ? { transfer: (to: string) => carrier.transfer!(pid, to) } : {}),
+      ...(this.o.transferTo ? { transferTo: this.o.transferTo } : {}),
+      machineAtAnswer: call.machine,
+      onEvent: (type, data) => this.emit(call, type, data),
+      ...(this.o.session ? { tuning: this.o.session } : {}),
+      ...(this.o.saveRecording ? { record: this.o.saveRecording } : {}),
+      ...(this.o.closingLine ? { closingLine: this.o.closingLine } : {}),
+      log: this.log,
+    });
+    call.session = session;
+    void (async () => {
+      const report = await session.run();
+      const ref = await session.saveRecording();
+      if (ref) report.recordingRef = ref;
+      await this.finish(call, report);
+    })();
+  }
+
+  private async onHttp(req: HttpIn): Promise<HttpOut> {
+    const prefix = '/voice/' + this.o.carrier.name + '/';
+    if (!req.path.startsWith(prefix)) return { status: 404, body: 'Not found' };
+    try {
+      return await this.o.carrier.http(req, (callId, p) => this.onProgress(callId, p));
+    } catch (e) {
+      // the route name only: after it the path carries the call id and, for Exotel, our webhook secret
+      const route = (req.path.slice(prefix.length).split('/')[0] ?? '').replace(/[^\w-]/g, '').slice(0, 32) || '(none)';
+      this.log.error({ carrier: this.o.carrier.name, route, err: errorText(e) }, 'carrier webhook failed');
+      return { status: 500, body: 'Error' };
+    }
+  }
+
+  private onSocket(path: string, query: Record<string, string>, socket: WebSocketLike): void {
+    const prefix = '/voice/' + this.o.carrier.name + '/';
+    if (!path.startsWith(prefix)) { socket.close(1008); return; }
+    this.o.carrier.attach(socket, { ...query, path }).then(
+      ({ callId, stream }) => this.onStream(callId, stream),
+      (e) => {
+        this.log.warn({ carrier: this.o.carrier.name, err: errorText(e) }, 'audio socket refused');
+        try { socket.close(1008); } catch { /* already closed */ }
+      },
+    );
+  }
+
+  /* ---------- reports ---------- */
+
+  private unconnected(call: LiveCall, status: CallReport['status'], failure?: string): CallReport {
+    const end = this.clock.now();
+    const r: CallReport = {
+      callId: call.callId, policyNo: call.policyNo, status,
+      startedAt: istIso(call.startedAt), endedAt: istIso(end), durationSec: 0,
+      langsUsed: [], transcript: [],
+      usage: { telephonySec: 0, sttSec: 0, ttsChars: 0, ttsCachedChars: 0, llmCalls: 0 },
+    };
+    if (call.answeredAt !== null) {
+      r.answeredAt = istIso(call.answeredAt);
+      const sec = Math.max(0, (end - call.answeredAt) / 1000);
+      r.durationSec = Math.round(sec);
+      r.usage.telephonySec = Math.round(sec * 10) / 10;
+    }
+    if (failure) r.failure = failure;
+    return r;
+  }
+
+  private async finish(call: LiveCall, report: CallReport): Promise<void> {
+    if (call.done) return;
+    call.done = true;
+    for (const t of call.timers) this.clock.clearTimeout(t);
+    this.calls.delete(call.callId);
+    this.emit(call, 'ended', { status: report.status, outcome: report.result?.outcome ?? null, durationSec: report.durationSec });
+    for (const cb of this.finishedCbs) {
+      try { await cb(report); } catch (e) {
+        this.log.error({ callId: call.callId, policyNo: call.policyNo, err: errorText(e) }, 'call report could not be saved');
+      }
+    }
+    call.settle();
+  }
+
+  private emit(call: LiveCall, type: VoiceEvent['type'], data: unknown): void {
+    for (const cb of this.eventCbs) {
+      try { cb({ callId: call.callId, type, data }); } catch (e) { this.log.warn({ callId: call.callId, err: errorText(e) }, 'event listener failed'); }
+    }
+  }
+
+  private async hangupQuietly(call: LiveCall): Promise<void> {
+    if (!call.providerCallId) return;
+    try { await this.o.carrier.hangup(call.providerCallId); } catch (e) {
+      this.log.warn({ callId: call.callId, err: errorText(e) }, 'hang-up request failed');
+    }
+  }
+}

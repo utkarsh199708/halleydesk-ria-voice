@@ -1,0 +1,183 @@
+/* =====================================================================
+   Renewals due (view team). Everything is scoped under #view-renewals.
+   Open table on the paper, one figures band, status colour from shared.js.
+   Container widths: about 1140 at 1440, 980 at 1280, 724 at 1024, 366 at 390.
+   ===================================================================== */
+#view-renewals{container:rn / inline-size}
+#view-renewals .rn-head{margin-bottom:var(--s-5)}
+#view-renewals .rn-lede{margin:0;font-size:var(--t-base);color:var(--ink-2);max-width:90ch}
+
+/* ---------- Figures band (shared spec): 39 px ink numerals, inline rupee sign, hairline dividers ---------- */
+#view-renewals .rn-figs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin:0 0 var(--s-6);border-top:1px solid var(--ink)}
+#view-renewals .rn-fig{padding:var(--s-4) var(--s-5) var(--s-2);border-left:1px solid var(--line);min-width:0}
+#view-renewals .rn-fig:first-child{border-left:0;padding-left:0}
+#view-renewals .rn-fig-v{font-size:var(--t-3xl);font-weight:600;line-height:1.1;color:var(--ink);white-space:nowrap}
+#view-renewals .rn-fig-k{font-size:var(--t-sm);font-weight:500;color:var(--ink);margin-top:var(--s-2)}
+#view-renewals .rn-fig-d{font-size:var(--t-xs);line-height:1.4;color:var(--ink-3);margin-top:2px;min-height:1.4em}
+
+/* ---------- Control row: on the paper, no bar ---------- */
+#view-renewals .rn-list.card{background:none;border:0;border-radius:0}
+#view-renewals .rn-tools{display:flex;align-items:center;justify-content:space-between;gap:var(--s-3) var(--s-4);flex-wrap:wrap;margin-bottom:var(--s-4)}
+#view-renewals .rn-search{flex:1 1 220px;max-width:360px;min-width:200px;height:36px;padding:0 12px;font-size:var(--t-base)}
+#view-renewals .rn-search:focus,#view-renewals .rn-search:focus-visible{border-color:var(--plum);outline:none;box-shadow:0 0 0 1px var(--plum),0 0 0 4px var(--plum-soft)}
+#view-renewals .rn-search::-webkit-search-cancel-button{-webkit-appearance:none;appearance:none;width:14px;height:14px;cursor:pointer;
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M3 3l8 8M11 3l-8 8' stroke='%236f677a' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E") center/14px no-repeat}
+#view-renewals .rn-filter{display:flex;align-items:center;gap:var(--s-3)}
+#view-renewals .rn-filter-k{font-size:var(--t-sm);color:var(--ink-3);white-space:nowrap}
+#view-renewals .rn-seg{height:36px}
+#view-renewals .rn-seg button{display:inline-flex;align-items:center;gap:8px;padding:0 14px;font-size:var(--t-sm)}
+#view-renewals .rn-seg button:focus-visible{outline-offset:-3px}
+#view-renewals .rn-n{font-variant-numeric:tabular-nums;font-size:var(--t-xs);color:var(--ink-3);font-weight:500}
+#view-renewals .rn-seg button[aria-pressed="true"] .rn-n{color:var(--plum-line)}
+
+/* ---------- Table (wide): header text over a 1 px ink rule, hairline rows ---------- */
+#view-renewals .rn-table{table-layout:fixed}
+#view-renewals .rn-table th{padding:0 6px 8px}
+#view-renewals .rn-table td{padding:12px 6px;line-height:20px;color:var(--ink)}
+#view-renewals .rn-table th:first-child,#view-renewals .rn-table td:first-child{padding-left:0}
+#view-renewals .rn-table th:last-child,#view-renewals .rn-table td:last-child{padding-right:0}
+#view-renewals .rn-table tr:last-child td{border-bottom:1px solid var(--line)}
+#view-renewals .rn-c-lang{display:none}
+#view-renewals th.rn-c-cust{width:13%} #view-renewals th.rn-c-veh{width:16%}
+#view-renewals th.rn-c-stat{width:16%} #view-renewals th.rn-c-run{width:11.2%} #view-renewals th.rn-c-ncb{width:4%}
+#view-renewals th.rn-c-prem{width:11.4%} #view-renewals th.rn-c-own{width:10.6%} #view-renewals th.rn-c-act{width:168px}
+/* Wide: the insurer and its expiry sit under the vehicle (the insurer cell stays in the row for the narrower layouts) */
+#view-renewals .rn-table .rn-c-ins{display:none}
+#view-renewals .rn-vins{color:var(--ink-3)}
+#view-renewals th.rn-c-prem{padding-right:var(--s-4)} #view-renewals td.rn-c-prem{padding-right:var(--s-4)}
+#view-renewals .rn-c-own .rn-own-n{display:block;color:var(--ink-2)}
+#view-renewals .rn-own-r{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#view-renewals .rn-ownf{margin-left:auto}
+#view-renewals .rn-ownsel{height:36px;padding:0 10px;font-size:var(--t-sm);max-width:200px}
+#view-renewals .rn-c-stat .pill{white-space:normal;align-items:baseline}
+#view-renewals .rn-c-stat .pill::before{transform:translateY(-1px)}
+#view-renewals .rn-c-ins .rn-sub,#view-renewals .rn-note{white-space:nowrap}
+#view-renewals .rn-h-mid,#view-renewals .rn-h-vi{display:none}
+#view-renewals abbr[title]{text-decoration:underline dotted var(--ink-3);text-underline-offset:3px;cursor:help}
+#view-renewals .nm{font-weight:500}
+#view-renewals .rn-sub{font-size:var(--t-sm);line-height:20px;color:var(--ink-3)}
+#view-renewals .rn-est{white-space:nowrap}
+#view-renewals .rn-cust2{display:flex;flex-wrap:wrap;column-gap:10px}
+#view-renewals .rn-in-lang{color:var(--ink-2)}
+#view-renewals .rn-reg{font-variant-numeric:tabular-nums;letter-spacing:.02em;color:var(--ink-2)}
+#view-renewals .rn-lbl{display:none}
+#view-renewals td.rn-c-ncb{color:var(--ink-2)}
+#view-renewals .rn-c-stat .pill{display:flex;font-size:var(--t-base);line-height:20px}
+#view-renewals .rn-urgent{color:var(--warn)}
+#view-renewals td.rn-c-prem b{font-weight:600}
+#view-renewals .rn-prem{display:flex;align-items:baseline;justify-content:flex-end;gap:8px;white-space:nowrap}
+#view-renewals .rn-delta{font-size:var(--t-sm);color:var(--ink-2);font-variant-numeric:tabular-nums}
+#view-renewals td.rn-c-prem .rn-sub{white-space:normal}
+#view-renewals tbody tr.rn-row:hover{background:var(--surface)}
+
+/* Runway: 30 days before expiry on the left, expiry (the end cap) on the right. The marker is today;
+   the solid part after it is the time left. Ochre at 7 days or fewer, neutral otherwise. */
+#view-renewals .rn-runway{display:flex;align-items:center;gap:10px;height:20px;white-space:nowrap;color:var(--ink-3)}
+#view-renewals .rn-track{position:relative;flex:none;width:64px;height:20px}
+#view-renewals .rn-track::before{content:"";position:absolute;left:0;right:0;top:9px;height:2px;border-radius:1px;background:var(--line)}
+#view-renewals .rn-left{position:absolute;right:0;top:9px;height:2px;background:currentColor}
+#view-renewals .rn-cap{position:absolute;right:-1px;top:4px;width:2px;height:12px;border-radius:1px;background:var(--line-2);z-index:1}
+#view-renewals .rn-mark{position:absolute;top:5px;width:10px;height:10px;margin-left:-5px;border-radius:50%;background:var(--ink-2);box-shadow:0 0 0 2px var(--paper);z-index:2}
+#view-renewals tbody tr.rn-row:hover .rn-mark{box-shadow:0 0 0 2px var(--surface)}
+#view-renewals .rn-days{font-size:var(--t-base);line-height:20px;font-variant-numeric:tabular-nums;color:var(--ink-2);font-weight:500}
+#view-renewals .rn-days::before{display:none}
+#view-renewals .rn-soon{color:var(--warn)}
+#view-renewals .rn-soon .rn-mark{background:var(--warn)}
+#view-renewals .rn-soon .rn-days{color:var(--warn);font-weight:600}
+
+/* Row actions: one outline button and a text link, both 32 px tall, 13 px text */
+#view-renewals .rn-acts{display:flex;align-items:center;justify-content:flex-start;gap:4px;flex-wrap:nowrap;margin-top:-6px}
+#view-renewals .rn-call{height:32px;padding:0 12px;font-size:var(--t-sm);font-weight:500;color:var(--plum);border-color:var(--plum-line);background:transparent}
+#view-renewals .rn-call:hover{background:var(--plum);border-color:var(--plum);color:#fff}
+#view-renewals .rn-call:disabled{opacity:1;color:var(--ink-3);border-color:var(--line);background:transparent;cursor:default}
+#view-renewals .rn-link{display:inline-flex;align-items:center;height:32px;padding:0 8px;border:0;border-radius:var(--r-sm);background:none;
+  font:inherit;font-size:var(--t-sm);font-weight:500;color:var(--plum);cursor:pointer;white-space:nowrap}
+#view-renewals .rn-link:hover{text-decoration:underline;text-underline-offset:3px}
+#view-renewals .rn-nocall{display:inline-flex;align-items:center;height:32px;padding:0 0 0 13px;border:0;background:none;font:inherit;font-size:var(--t-sm);color:var(--ink-3);cursor:default}
+#view-renewals .rn-live,#view-renewals tbody tr.rn-live:hover{background:var(--plum-soft)}
+#view-renewals .rn-dnc .nm{color:var(--ink-2)}
+
+/* Empty result: the shared empty-note pattern */
+#view-renewals .rn-empty-row:hover{background:none}
+#view-renewals .rn-empty-row td{padding:0;border-bottom:0}
+#view-renewals .rn-empty p{margin:0}
+#view-renewals .rn-empty-a{display:flex;align-items:center;gap:var(--s-2);margin-top:var(--s-3)}
+#view-renewals .rn-empty-a:empty{display:none}
+#view-renewals .rn-table.rn-none thead{display:none}
+
+/* ---------- Mid (about 1280 px windows): rows become a three-line grid. Status keeps its own column;
+   the insurer and expiry sit under the vehicle, NCB under last year's premium ---------- */
+@container rn (max-width:1099px){
+  #view-renewals .rn-table,#view-renewals .rn-table thead,#view-renewals .rn-table tbody{display:block}
+  #view-renewals .rn-table tr{display:grid;column-gap:12px;padding:12px 0;border-bottom:1px solid var(--line);
+    grid-template-columns:minmax(0,1.05fr) minmax(0,1.25fr) minmax(0,1.7fr) 124px minmax(0,.85fr) 168px;
+    grid-template-rows:20px 20px minmax(20px,auto);
+    grid-template-areas:"cust veh stat run prem act" "cust veh stat run prem act" "own ins stat run ncb act"}
+  #view-renewals .rn-table thead tr{padding:0 0 8px;border-bottom:1px solid var(--ink);grid-template-rows:auto;grid-template-areas:"cust veh stat run prem act"}
+  #view-renewals .rn-table th,#view-renewals .rn-table td{display:block;padding:0 !important;border:0 !important;width:auto;min-width:0}
+  #view-renewals .rn-table th.rn-c-ncb,#view-renewals .rn-table th.rn-c-ins,#view-renewals .rn-table th.rn-c-own,#view-renewals .rn-c-lang{display:none !important}
+  #view-renewals .rn-c-own{grid-area:own;display:flex !important;gap:4px;min-width:0;font-size:var(--t-sm);line-height:20px;color:var(--ink-3)}
+  #view-renewals .rn-c-own .rn-own-n{display:inline;color:var(--ink-2);font-size:var(--t-sm)}
+  #view-renewals .rn-own-r{display:none}
+  #view-renewals .rn-c-cust{grid-area:cust} #view-renewals .rn-c-veh{grid-area:veh} #view-renewals .rn-c-ins{grid-area:ins}
+  #view-renewals .rn-c-stat{grid-area:stat} #view-renewals .rn-c-run{grid-area:run} #view-renewals .rn-c-ncb{grid-area:ncb}
+  #view-renewals .rn-c-prem{grid-area:prem} #view-renewals .rn-c-act{grid-area:act}
+  #view-renewals .rn-h-vi{display:inline}
+  #view-renewals .rn-vins{display:none}
+  #view-renewals td.rn-c-prem .rn-sub{white-space:nowrap}
+  #view-renewals td.rn-c-prem .rn-agreed + .rn-agreed{display:none} /* two lines here: the premium and the quote chosen */
+  #view-renewals td.rn-c-ins{display:flex !important;flex-wrap:wrap;column-gap:8px;font-size:var(--t-sm);color:var(--ink-2)}
+  #view-renewals td.rn-c-ins .rn-sub{white-space:nowrap}
+  #view-renewals td.rn-c-ncb{font-size:var(--t-sm);color:var(--ink-3)}
+  #view-renewals .rn-lbl{display:inline}
+  #view-renewals .rn-note{white-space:normal}
+  #view-renewals .rn-c-stat .pill{white-space:normal;align-items:baseline}
+  #view-renewals .rn-c-stat .pill::before{transform:translateY(-1px)}
+  #view-renewals .rn-track{width:72px}
+  #view-renewals .rn-table tr.rn-empty-row{display:block;padding:0;border:0 !important}
+}
+/* Narrow (about 1024 px windows): status goes under the runway and the two actions stack beside the premium */
+@container rn (max-width:859px){
+  #view-renewals .rn-table tr{
+    grid-template-columns:minmax(0,1.1fr) minmax(0,1.3fr) 150px minmax(0,1fr) 98px;
+    grid-template-areas:"cust veh run prem act" "cust veh stat prem act" "own ins stat ncb act"}
+  #view-renewals .rn-table thead tr{grid-template-areas:"cust veh run prem act"}
+  #view-renewals .rn-table th.rn-c-stat{display:none}
+  #view-renewals .rn-h-wide{display:none} #view-renewals .rn-h-mid{display:inline}
+  #view-renewals .rn-acts{flex-direction:column;align-items:flex-end;gap:0}
+  #view-renewals .rn-nocall{padding:0}
+  #view-renewals .rn-link{margin-right:-8px}
+  #view-renewals .rn-figs{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #view-renewals .rn-fig:nth-child(3){border-left:0;padding-left:0}
+  #view-renewals .rn-fig:nth-child(n+3){border-top:1px solid var(--line)}
+}
+/* Phone: each policy is a stacked block, no header row */
+@container rn (max-width:559px){
+  #view-renewals .rn-figs{margin-bottom:var(--s-5)}
+  #view-renewals .rn-fig{padding:var(--s-3) var(--s-2) var(--s-2) var(--s-4)}
+  #view-renewals .rn-fig:nth-child(odd){padding-left:0}
+  #view-renewals .rn-fig-v{font-size:var(--t-2xl)}
+  #view-renewals .rn-tools{margin-bottom:var(--s-3)}
+  #view-renewals .rn-search{flex:1 1 100%;min-width:0;width:100%;max-width:none}
+  #view-renewals .rn-filter{width:100%}
+  #view-renewals .rn-filter-k{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+  #view-renewals .rn-seg{flex:1;display:flex}
+  #view-renewals .rn-seg button{flex:1;justify-content:center;padding:0 8px}
+  #view-renewals .rn-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+  #view-renewals .rn-table tbody tr:first-child{border-top:1px solid var(--ink)}
+  #view-renewals .rn-table tr{grid-template-columns:minmax(0,1fr) auto;column-gap:var(--s-3);row-gap:6px;padding:var(--s-4) 0;
+    grid-template-rows:none;grid-template-areas:"cust run" "veh prem" "ins ncb" "stat own" "act act"}
+  #view-renewals .rn-c-own{justify-self:end;text-align:right;align-self:start}
+  #view-renewals .rn-ownf{margin-left:0;width:100%}
+  #view-renewals .rn-ownsel{flex:1;max-width:none}
+  #view-renewals .rn-ownf .rn-filter-k{position:static;width:auto;height:auto;overflow:visible;clip:auto}
+  #view-renewals td.rn-c-ins{align-self:end}
+  #view-renewals .rn-c-run,#view-renewals .rn-c-prem,#view-renewals .rn-c-ncb{justify-self:end;text-align:right}
+  #view-renewals .rn-c-ncb{align-self:end}
+  #view-renewals .rn-c-act{margin-top:var(--s-1)}
+  #view-renewals .rn-acts{flex-direction:row;justify-content:flex-start;gap:var(--s-2);margin-top:0}
+  #view-renewals .rn-acts .rn-call{flex:1;height:40px}
+  #view-renewals .rn-acts .rn-link{height:40px;padding:0 var(--s-4);margin-right:0}
+}
+#view-renewals .rn-empty-a .rn-link:first-child{padding-left:0}
+#view-renewals .rn-done{color:var(--good);font-weight:500}

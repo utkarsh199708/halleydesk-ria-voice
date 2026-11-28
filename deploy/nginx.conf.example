@@ -1,0 +1,58 @@
+# HTTPS in front of the app with nginx, as an alternative to the Caddyfile.
+# Replace renewals.example.in and the certificate paths (for example from certbot).
+# The app listens on 127.0.0.1:8080 (docker-compose.yml publishes it there).
+
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+server {
+    listen 80;
+    server_name renewals.example.in;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name renewals.example.in;
+
+    ssl_certificate     /etc/letsencrypt/live/renewals.example.in/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/renewals.example.in/privkey.pem;
+
+    # The customer list import is up to 5 MB.
+    client_max_body_size 6m;
+
+    proxy_http_version 1.1;
+    proxy_set_header Host              $host;
+    proxy_set_header X-Real-IP         $remote_addr;
+    proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+
+    # Live updates: no buffering, no caching, and no timeout while the stream is quiet
+    # (the app sends a heartbeat every 25 seconds).
+    location = /api/events {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 1h;
+        gzip off;
+    }
+
+    # Carrier webhooks and the audio stream (WebSocket). No access log here: Exotel's
+    # callback address carries a secret in its path. A call can last several minutes.
+    location /voice/ {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_set_header Upgrade    $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_read_timeout 1h;
+        proxy_send_timeout 1h;
+        proxy_buffering off;
+        access_log off;
+    }
+
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+    }
+}

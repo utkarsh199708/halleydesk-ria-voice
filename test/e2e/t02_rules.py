@@ -1,0 +1,50 @@
+"""Rules: the administrator changes rules (each change is stored by the server and shows after a
+reload); the desk sees them read only and the server refuses a change from the desk.
+Calling hours are set to 9 AM to 9 PM so the call tests can run for most of the day."""
+from lib import *
+
+with sync_playwright() as p:
+    br = browser(p)
+    a = sign_in_admin(br)
+    a.tab('rules')
+    a.page.select_option('#ruStart', '09:00')
+    a.wait_state('() => CONFIG.callingWindow.start === "09:00"')
+    a.page.select_option('#ruEnd', '21:00')
+    a.wait_state('() => CONFIG.callingWindow.end === "21:00"')
+    check(True, 'calling hours changed to 9 AM to 9 PM')
+    a.page.click('[data-rule-day="21"]')
+    a.wait_state('() => CONFIG.cadenceDays.includes(21)')
+    check(True, 'a reminder day added')
+    a.page.click('[data-rule-day="21"]')
+    a.wait_state('() => !CONFIG.cadenceDays.includes(21)')
+    # a refusal from the server, shown in place: the end before the start
+    a.page.select_option('#ruEnd', '09:00')
+    a.page.wait_for_selector('#view-rules .lv-err')
+    check(True, 'a calling window that ends before it starts is refused in place: "' + a.page.inner_text('#view-rules .lv-err') + '"')
+    a.page.reload(); a.wait_app(); a.tab('rules')
+    check(a.state('CONFIG.callingWindow.end') == '21:00', 'the refused change left the hours as they were, after a reload')
+    # languages: switch Hindi on, then off again
+    a.page.check('[data-rulangon="hi"]')
+    a.wait_state('() => S.langs.find(l => l.code === "hi").enabled')
+    check(a.state('liveLangs().map(l => l.code).join(",")') == 'en,ta,hi', 'Hindi switched on in Rules')
+    a.tab('compliance')
+    check('Hindi' in a.page.inner_text('#view-compliance .cp-appr-row'), 'the Script and consent screen lists Hindi with its approval state')
+    a.tab('call')
+    check(a.page.query_selector('#view-call [data-lang="hi"]') is not None, 'the call language buttons offer Hindi')
+    a.tab('rules')
+    a.page.uncheck('[data-rulangon="hi"]')
+    a.wait_state('() => !S.langs.find(l => l.code === "hi").enabled')
+    a.clean('rules, administrator')
+    a.close()
+
+    d = sign_in_as(br, DESK)
+    d.tab('rules')
+    check(d.page.is_visible('#ruReadOnly'), 'the desk sees the rules read only')
+    check(d.page.is_disabled('#ruStart') and d.page.is_disabled('[data-rule-day="30"]'), 'the rule controls are not offered to the desk')
+    check(d.page.query_selector('#ruImport') is None and d.page.query_selector('#ruTeam') is None, 'no list loading and no team administration for the desk')
+    r = d.api('POST', '/api/cmd/rules.update', {'maxAttempts': 2})
+    check(r['status'] == 403, 'the server refuses a rule change from the desk (' + str(r['status']) + ')')
+    d.clean('rules, desk')
+    d.close()
+    br.close()
+finish('t02_rules')

@@ -1,0 +1,62 @@
+/* People, roles, handover alert and the activity log (Round 4, People owner) */
+/* Working as: on the dark rail */
+.userbox{display:flex;flex-direction:column;gap:4px;padding:0 var(--s-2) var(--s-3);border-bottom:1px solid var(--dark-line)}
+.userbox .tm-lab{font-size:var(--t-xs);color:var(--on-dark-2)}
+.userbox .tm-sel{width:100%;background:transparent;color:var(--on-dark);border:1px solid var(--dark-line);border-radius:var(--r-sm);padding:6px 8px;font-size:var(--t-sm);font-weight:500;cursor:pointer}
+.userbox .tm-sel:hover{border-color:#6a4a78}
+.userbox .tm-sel option{color:var(--ink);background:var(--surface)}
+.userbox .tm-sees{font-size:var(--t-xs);line-height:1.4;color:var(--on-dark-2)}
+@media (max-width:1000px){
+  .userbox{flex-direction:row;align-items:center;gap:var(--s-2);padding:0;border-bottom:0}
+  .userbox .tm-sees{display:none}
+  .userbox .tm-sel{width:auto;max-width:220px;padding:7px 8px}
+}
+@media (max-width:640px){
+  .rail-foot{width:100%;margin-left:0;justify-content:space-between}
+  .userbox{flex:1;min-width:0}
+  .userbox .tm-lab{white-space:nowrap}
+  .userbox .tm-sel{flex:1;min-width:0;max-width:none}
+}
+/* Handover alert: a slim bar above the content of every screen, not a modal */
+.ho-bar{max-width:1320px;width:100%;margin:0 auto;padding:var(--s-4) var(--s-6) 0;display:flex;flex-direction:column;gap:var(--s-2)}
+.ho-item{display:flex;align-items:center;flex-wrap:wrap;gap:var(--s-1) var(--s-4);padding:var(--s-2) var(--s-2) var(--s-2) var(--s-4);background:var(--surface);border:1px solid var(--line);border-left:3px solid var(--warn);border-radius:var(--r-sm);font-size:var(--t-sm);color:var(--ink-2);animation:fadein .2s ease}
+.ho-item .ho-st{font-weight:600;font-size:var(--t-sm)}
+.ho-item .ho-cust b{color:var(--ink);font-weight:600}
+.ho-item .ho-for,.ho-item .ho-days{color:var(--ink-2)}
+.ho-item .ho-soon{color:var(--warn);font-weight:500}
+.ho-item .ho-left{color:var(--ink-3);font-variant-numeric:tabular-nums;margin-left:auto}
+.ho-item abbr[title]{text-decoration:underline dotted var(--ink-3);text-underline-offset:2px;cursor:help}
+.ho-more{margin:0;font-size:var(--t-xs);color:var(--ink-3)}
+@media (max-width:1000px){ .ho-bar{padding:var(--s-3) var(--s-4) 0} }
+@media (max-width:640px){
+  .ho-bar{padding:var(--s-3) var(--s-3) 0}
+  .ho-item{gap:2px var(--s-3);padding:var(--s-2) var(--s-3)}
+  .ho-item .ho-left{margin-left:0;flex-basis:100%}
+  .ho-item .ho-accept{width:100%;height:40px;font-size:var(--t-sm)}
+}
+@media (prefers-reduced-motion:reduce){ .ho-item{animation:none} }
+/* Activity: an open table on the paper */
+#view-activity .ac-lede{margin:0;max-width:78ch}
+#view-activity .ac-tools select{height:36px;padding:0 10px;font-size:var(--t-sm)}
+#view-activity .ac-table td{vertical-align:top}
+#view-activity .ac-when{width:110px;color:var(--ink)}
+#view-activity .ac-c-who{width:170px}
+#view-activity .ac-c-cust{width:200px}
+#view-activity .ac-who{font-weight:500}
+#view-activity .ac-kind{font-size:var(--t-xs);color:var(--ink-3)}
+#view-activity .ac-text{color:var(--ink);max-width:72ch;overflow-wrap:anywhere}
+#view-activity abbr[title]{text-decoration:underline dotted var(--ink-3);text-underline-offset:2px;cursor:help}
+#view-activity .ac-foot{margin-top:var(--s-4)}
+@media (max-width:720px){
+  #view-activity .ac-tools{width:100%}
+  #view-activity .ac-tools select{flex:1 1 140px;min-width:0}
+  #view-activity .ac-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+  #view-activity .ac-table tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px var(--s-3);padding:var(--s-3) 0;border-bottom:1px solid var(--line)}
+  #view-activity .ac-table td{display:block;border:0;padding:0;width:auto}
+  #view-activity .ac-table td:nth-child(3){grid-column:1 / -1;order:-1}
+  #view-activity .ac-when{display:flex !important;gap:6px;order:1}
+  #view-activity .ac-c-who{order:2;text-align:right}
+  #view-activity .ac-c-who .nm,#view-activity .ac-c-who .sub2{display:inline}
+  #view-activity .ac-c-who .sub2::before{content:", "}
+  #view-activity .ac-c-cust{grid-column:1 / -1;order:3;display:flex !important;gap:var(--s-2);flex-wrap:wrap}
+}

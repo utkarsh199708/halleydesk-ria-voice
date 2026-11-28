@@ -1,0 +1,30 @@
+# HTTPS in front of the app with Caddy (certificates are fetched and renewed automatically).
+#
+#   SITE_ADDRESS   the host name, for example renewals.example.in (DNS must point here)
+#   UPSTREAM       where the app listens: app:8080 inside Docker Compose, 127.0.0.1:8080 when
+#                  Caddy runs on the host and the app is published on the loopback
+#
+# Do not add a `log` directive without removing the path from it: Exotel's callback address
+# carries a secret in its path (/voice/exotel/status/<call>/<secret>).
+
+{$SITE_ADDRESS} {
+	# Live updates (server-sent events): send each event at once, never hold it back or compress it.
+	@events path /api/events
+	handle @events {
+		reverse_proxy {$UPSTREAM:app:8080} {
+			flush_interval -1
+		}
+	}
+
+	# Carrier webhooks and the carrier's audio stream (WebSocket). Caddy upgrades
+	# WebSocket connections by itself; the Host header is passed on unchanged, which
+	# the carriers' signatures depend on.
+	handle /voice/* {
+		reverse_proxy {$UPSTREAM:app:8080}
+	}
+
+	handle {
+		encode zstd gzip
+		reverse_proxy {$UPSTREAM:app:8080}
+	}
+}

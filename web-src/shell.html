@@ -1,0 +1,57 @@
+<a class="skip" href="#main">Skip to content</a>
+<div id="signin" class="si" hidden>
+  <div class="si-box">
+    <div class="brand si-brand">
+      <span class="mark" aria-hidden="true"></span>
+      <div><div class="wordmark">Halley Desk <span class="prod">Renewal Voice</span></div><div class="sub" id="siBroker"></div></div>
+    </div>
+    <div id="siBody"></div>
+  </div>
+</div>
+<div class="app" id="app" hidden>
+  <aside class="rail">
+    <div class="brand">
+      <span class="mark" aria-hidden="true"></span>
+      <div>
+        <div class="wordmark">Halley Desk <span class="prod">Renewal Voice</span></div>
+        <div class="sub" id="brandSub"></div>
+      </div>
+    </div>
+    <nav class="tabs" role="tablist" aria-label="Sections" aria-orientation="vertical">
+      <button class="tab" role="tab" id="tab-renewals" data-tab="renewals" aria-controls="view-renewals" aria-selected="true">Renewals due<span class="count" id="cnt-renewals"></span></button>
+      <button class="tab" role="tab" id="tab-score" data-tab="score" aria-controls="view-score" aria-selected="false">Renewal likelihood</button>
+      <button class="tab" role="tab" id="tab-schedule" data-tab="schedule" aria-controls="view-schedule" aria-selected="false">Reminder schedule</button>
+      <button class="tab" role="tab" id="tab-call" data-tab="call" aria-controls="view-call" aria-selected="false">Live call<span id="liveDot"></span></button>
+      <button class="tab" role="tab" id="tab-leads" data-tab="leads" aria-controls="view-leads" aria-selected="false">Leads<span class="count" id="cnt-leads"></span></button>
+      <button class="tab" role="tab" id="tab-tasks" data-tab="tasks" aria-controls="view-tasks" aria-selected="false">Team tasks<span class="count" id="cnt-tasks"></span></button>
+      <button class="tab" role="tab" id="tab-log" data-tab="log" aria-controls="view-log" aria-selected="false">Call log<span class="count" id="cnt-log"></span></button>
+      <button class="tab" role="tab" id="tab-dashboard" data-tab="dashboard" aria-controls="view-dashboard" aria-selected="false">Dashboard</button>
+      <button class="tab tab-end" role="tab" id="tab-rules" data-tab="rules" aria-controls="view-rules" aria-selected="false">Rules</button>
+      <button class="tab" role="tab" id="tab-compliance" data-tab="compliance" aria-controls="view-compliance" aria-selected="false">Script and consent</button>
+      <button class="tab" role="tab" id="tab-activity" data-tab="activity" aria-controls="view-activity" aria-selected="false">Activity<span class="count" id="cnt-activity"></span></button>
+    </nav>
+    <div class="rail-foot">
+      <div id="userBox" class="userbox"></div>
+      <span id="windowChip" class="chip" title="Calling hours set in Rules"></span>
+      <span id="connChip" class="chip"></span>
+    </div>
+  </aside>
+  <div class="stage">
+    <div id="liveBar" class="lv-bar" hidden role="status" aria-live="polite"></div>
+    <main id="main">
+      <section class="view" id="view-renewals" role="tabpanel" aria-labelledby="tab-renewals"></section>
+      <section class="view" id="view-schedule" role="tabpanel" aria-labelledby="tab-schedule" hidden></section>
+      <section class="view" id="view-call" role="tabpanel" aria-labelledby="tab-call" hidden></section>
+      <section class="view" id="view-leads" role="tabpanel" aria-labelledby="tab-leads" hidden></section>
+      <section class="view" id="view-tasks" role="tabpanel" aria-labelledby="tab-tasks" hidden></section>
+      <section class="view" id="view-log" role="tabpanel" aria-labelledby="tab-log" hidden></section>
+      <section class="view" id="view-dashboard" role="tabpanel" aria-labelledby="tab-dashboard" hidden></section>
+      <section class="view" id="view-score" role="tabpanel" aria-labelledby="tab-score" hidden></section>
+      <section class="view" id="view-rules" role="tabpanel" aria-labelledby="tab-rules" hidden></section>
+      <section class="view" id="view-compliance" role="tabpanel" aria-labelledby="tab-compliance" hidden></section>
+      <section class="view" id="view-activity" role="tabpanel" aria-labelledby="tab-activity" hidden></section>
+    </main>
+  </div>
+</div>
+<div id="toasts" class="toasts" aria-live="polite"></div>
+<div id="tip" class="tip" role="tooltip" hidden></div>

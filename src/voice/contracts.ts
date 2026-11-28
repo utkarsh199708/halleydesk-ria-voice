@@ -1,0 +1,167 @@
+/* =====================================================================================
+   Contracts inside the voice runtime (src/voice). Owned by the lead: do not edit; ask for
+   changes in your report.
+
+   Two owners build against this file:
+     Voice IO owner   : providers (speech to text, voice, model), understanding (nlu),
+                        audio helpers, audio cache, speech text, the `Voice` facade, tools
+     Voice call owner : the call session (turn taking), telephony adapters, the runtime
+                        that implements kernel.VoiceRuntime, the simulator and loopback
+
+   Cost rules both owners must keep:
+     - customer audio goes to speech to text only while Ria is listening
+     - a line's audio is taken from the cache when it is there; fixed lines are shared by
+       every call, personal lines are cached per policy
+     - personal lines are synthesized one step ahead (while the previous line plays),
+       never before the call is answered
+     - the language model is called only when rules cannot decide
+     - every call counts what it used (kernel.CallUsage)
+   ===================================================================================== */
+import type { IntentData, IntentOption, LangCode, SpokenLine, VoiceRuntime } from '../core/kernel.js';
+
+/* ---------- Audio ---------- */
+export type AudioEncoding = 'mulaw' | 'pcm16'; // G.711 mu-law (8 bit) or 16-bit little-endian PCM, always mono
+export interface AudioFormat { encoding: AudioEncoding; sampleRate: 8000 | 16000 | 24000 }
+/** what a phone line carries */
+export const PHONE_AUDIO: AudioFormat = { encoding: 'mulaw', sampleRate: 8000 };
+
+/* ---------- Speech to text ---------- */
+export interface Heard {
+  /** the customer's words in their own language and script */
+  text: string;
+  /** the same in English (equal to text when the customer spoke English) */
+  english: string;
+  /** detected language, when the provider reports it */
+  lang?: LangCode;
+  confidence?: number;
+  /** seconds of audio sent for this utterance (what is billed) */
+  audioSec: number;
+  ms: number;
+}
+export interface SpeechToText {
+  readonly name: string;
+  /** one complete utterance in, words out. The session cuts utterances with its own voice-activity detection. */
+  transcribe(audio: Buffer, format: AudioFormat, opts: { langHint?: LangCode }): Promise<Heard>;
+}
+
+/* ---------- Voice (text to speech) ---------- */
+export interface SynthRequest { text: string; lang: LangCode; format: AudioFormat }
+export interface Synthesized { audio: Buffer; format: AudioFormat; chars: number; ms: number }
+export interface TextToSpeech {
+  readonly name: string;
+  /** can this provider speak the language */
+  supports(lang: LangCode): boolean;
+  /** stable id of provider + model + speaker + pace for the language: part of every cache key */
+  voiceId(lang: LangCode): string;
+  synthesize(req: SynthRequest): Promise<Synthesized>;
+}
+
+/* ---------- Language model (only for understanding, never for wording) ---------- */
+export interface ChatModel {
+  readonly name: string;
+  complete(req: { system: string; user: string; maxTokens: number }): Promise<{ text: string; ms: number }>;
+}
+
+/* ---------- Understanding ---------- */
+export interface NluInput {
+  heard: Heard;
+  /** the intents the script expects right now (from Turn.expect) */
+  options: IntentOption[];
+  /** language Ria is speaking */
+  lang: LangCode;
+  /** the last line Ria said, in English, for context */
+  lastLineEnglish: string;
+}
+export interface NluResult {
+  /** id of one of the options, or null when unclear */
+  intent: string | null;
+  confidence: number;
+  data?: IntentData;
+  source: 'rules' | 'model';
+  ms: number;
+}
+export interface Nlu { classify(input: NluInput): Promise<NluResult> }
+
+/* ---------- Audio cache ---------- */
+export interface AudioCache {
+  get(key: string): Promise<Buffer | undefined>;
+  put(key: string, audio: Buffer, meta: { scope: string; lang: LangCode; chars: number }): Promise<void>;
+  /** delete everything cached for one scope, e.g. 'policy:HD-MOT-2026-00102' (retention, or the customer asked to be forgotten) */
+  removeScope(scope: string): Promise<number>;
+}
+
+/* ---------- One call to get a line's audio: cache, speech text and provider behind it ---------- */
+export interface LineAudio { audio: Buffer; format: AudioFormat; cached: boolean; chars: number }
+export interface Voice {
+  /** scope is 'shared' for lines with personal === false, otherwise 'policy:<policy number>' */
+  lineAudio(line: SpokenLine, scope: string): Promise<LineAudio>;
+  /** synthesize ahead of need; errors are swallowed and surface on the later lineAudio call */
+  prewarm(lines: SpokenLine[], scope: string): void;
+  supports(lang: LangCode): boolean;
+}
+
+/* ---------- Telephony ---------- */
+export interface WebSocketLike {
+  send(data: string | Buffer): void;
+  close(code?: number): void;
+  on(event: 'message', cb: (data: Buffer | string, isBinary?: boolean) => void): void;
+  on(event: 'close', cb: () => void): void;
+  on(event: 'error', cb: (err: Error) => void): void;
+}
+/** the two-way audio of one live call, in the carrier's own frame size */
+export interface MediaStream {
+  readonly format: AudioFormat;
+  onAudio(cb: (frame: Buffer) => void): void;
+  /** queue audio for the customer to hear */
+  play(audio: Buffer): void;
+  /** drop audio that is queued but not yet heard (the customer interrupted) */
+  clear(): void;
+  /** resolves when everything queued so far has been played out */
+  drained(): Promise<void>;
+  onClose(cb: () => void): void;
+  close(): void;
+}
+export type CallProgress =
+  | { type: 'ringing' }
+  | { type: 'answered'; machine?: boolean }
+  | { type: 'no_answer' }
+  | { type: 'busy' }
+  | { type: 'failed'; reason: string }
+  | { type: 'ended'; durationSec?: number };
+export interface PlaceCall {
+  callId: string;
+  /** E.164. Never log. */
+  to: string;
+  /** the broker's caller id */
+  from: string;
+  ringSec: number;
+}
+export interface HttpIn { method: string; path: string; query: Record<string, string>; headers: Record<string, string>; body: unknown; rawBody?: string }
+export interface HttpOut { status: number; headers?: Record<string, string>; body?: string }
+export interface TelephonyProvider {
+  readonly name: string;
+  placeCall(req: PlaceCall): Promise<{ providerCallId: string }>;
+  hangup(providerCallId: string): Promise<void>;
+  /** blind transfer of the live call to a person; absent when the carrier cannot do it */
+  transfer?(providerCallId: string, to: string): Promise<void>;
+  /** carrier webhooks and answer documents under /voice/<name>/... */
+  http(req: HttpIn, onProgress: (callId: string, p: CallProgress) => void): Promise<HttpOut>;
+  /** the carrier opened its audio WebSocket under /voice/<name>/stream; resolves once the carrier has said which call it is */
+  attach(socket: WebSocketLike, query: Record<string, string>): Promise<{ callId: string; stream: MediaStream }>;
+}
+
+/* ---------- What the server mounts ---------- */
+export interface VoiceHttp {
+  /** mount on every method of /voice/* */
+  http(req: HttpIn): Promise<HttpOut>;
+  /** mount on WebSocket upgrades of /voice/*  */
+  socket(path: string, query: Record<string, string>, socket: WebSocketLike): void;
+}
+export interface NativeVoice { runtime: VoiceRuntime; http: VoiceHttp; close(): Promise<void> }
+
+/* ---------- Errors ---------- */
+/** thrown when a provider is used without its account, key or number being configured */
+export class NotConfiguredError extends Error {
+  constructor(public what: string) { super(what + ' is not configured'); this.name = 'NotConfiguredError'; }
+}
+export type { IntentData, IntentOption };

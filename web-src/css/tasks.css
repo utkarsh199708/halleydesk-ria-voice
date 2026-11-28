@@ -1,0 +1,45 @@
+/* Team tasks */
+#view-tasks .tk-table td{vertical-align:top}
+#view-tasks .tk-due{font-weight:500;color:var(--ink)}
+#view-tasks .tk-due .sub2{font-weight:400}
+#view-tasks .tk-over{font-weight:600}
+#view-tasks .tk-act{white-space:nowrap;text-align:right}
+#view-tasks .tk-act .btn{margin-left:var(--s-2)}
+#view-tasks .tk-link{border:0;background:none;padding:6px 4px;color:var(--plum);font-size:var(--t-sm);font-weight:500;cursor:pointer}
+#view-tasks .tk-link:hover{text-decoration:underline;text-underline-offset:3px}
+#view-tasks .tk-sep th{text-align:left;font-family:var(--display);font-size:var(--t-md);font-weight:600;color:var(--ink);padding:var(--s-6) 10px var(--s-2) 0;border-bottom:1px solid var(--ink);white-space:normal}
+#view-tasks tbody .tk-sep:first-child th{padding-top:var(--s-3)}
+#view-tasks .tk-sep-n{font-family:var(--font);font-size:var(--t-sm);font-weight:500;color:var(--ink-3);margin-left:var(--s-2);font-variant-numeric:tabular-nums}
+#view-tasks .tk-sep-d{font-family:var(--font);font-size:var(--t-xs);font-weight:400;color:var(--ink-3);margin-left:var(--s-3)}
+#view-tasks .tk-done td{color:var(--ink-3)}
+#view-tasks .tk-done .nm{font-weight:500;color:var(--ink-2)}
+#view-tasks .sub2{max-width:60ch}
+#view-tasks abbr[title]{text-decoration:underline dotted var(--ink-3);text-underline-offset:2px;cursor:help}
+/* Who is in today: one quiet line of people */
+#view-tasks .tk-team{margin:0 0 var(--s-5);padding:0 0 var(--s-4);border-bottom:1px solid var(--line)}
+#view-tasks .tk-th{font-size:var(--t-md);margin:0 0 var(--s-2)}
+#view-tasks .tk-people{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:var(--s-2) var(--s-6)}
+#view-tasks .tk-people li{display:flex;align-items:baseline;gap:var(--s-2)}
+#view-tasks .tk-people .pill{min-width:44px}
+#view-tasks .tk-pn{font-weight:500}
+#view-tasks .tk-people .tk-link{padding:2px 4px;font-size:var(--t-xs)}
+#view-tasks .tk-rule{margin:var(--s-2) 0 0;max-width:90ch}
+@media (max-width:720px){
+  #view-tasks .tk-table thead{display:none}
+  #view-tasks .tk-table tr.tk-sep{display:block;padding:var(--s-4) 0 0}
+  #view-tasks .tk-table tr.tk-sep th{display:block;padding-left:0}
+  #view-tasks .tk-table tr:not(.tk-sep){display:grid;grid-template-columns:1fr auto;gap:2px var(--s-3);padding:var(--s-3) 0;border-bottom:1px solid var(--line)}
+  #view-tasks .tk-table td{border:0;padding:0}
+  #view-tasks .tk-table td:nth-child(2){grid-column:1 / -1;order:-1}
+  #view-tasks .tk-act{grid-column:1 / -1;text-align:left;padding-top:var(--s-2);white-space:normal;display:flex;flex-wrap:wrap;gap:var(--s-2)}
+  #view-tasks .tk-act .btn{margin-left:0}
+  #view-tasks .tk-people{flex-direction:column;gap:var(--s-1)}
+}
+#view-tasks .tk-ownk{font-size:var(--t-sm);color:var(--ink-3)}
+#view-tasks #tkOwner{height:36px;padding:0 10px;font-size:var(--t-sm)}
+/* Narrow desktop: the actions stack in their column so the task text keeps its width. */
+@media (min-width:721px) and (max-width:1279px){
+  #view-tasks .tk-table td.tk-act{width:150px;white-space:nowrap}
+  #view-tasks .tk-act > *{display:flex;margin:0 0 var(--s-1) auto;width:max-content}
+  #view-tasks .tk-table td:nth-child(2){min-width:200px}
+}

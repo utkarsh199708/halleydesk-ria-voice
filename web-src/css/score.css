@@ -1,0 +1,178 @@
+/* =====================================================================
+   Renewal likelihood (Score owner). Everything is scoped under #view-score.
+   Open table on the paper, one figures band, dot-and-words marks, numerals in the display face.
+   Container widths: about 1140 at 1440, 724 at 1024, 366 at 390.
+   ===================================================================== */
+#view-score{container:sc / inline-size}
+#view-score .sc-head{margin-bottom:var(--s-5)}
+#view-score .sc-lede{margin:0;font-size:var(--t-base);color:var(--ink-2);max-width:88ch}
+
+/* ---------- Figures band: expected premium, then one figure per band ---------- */
+#view-score .sc-figs{display:grid;grid-template-columns:minmax(0,2.1fr) repeat(4,minmax(0,1fr));margin:0 0 var(--s-6);border-top:1px solid var(--ink)}
+#view-score .sc-fig{padding:var(--s-4) var(--s-5) var(--s-2);border-left:1px solid var(--line);min-width:0}
+#view-score .sc-fig:first-child{border-left:0;padding-left:0}
+#view-score .sc-fig-v{font-size:var(--t-3xl);font-weight:600;line-height:1.1;color:var(--ink);white-space:nowrap}
+#view-score .sc-fig-k{font-size:var(--t-sm);font-weight:500;color:var(--ink);margin-top:var(--s-2)}
+#view-score .sc-fig-k .pill{font-size:var(--t-sm);color:inherit}
+#view-score .sc-fig-k .pill.p-hot::before{background:var(--plum)} #view-score .sc-fig-k .pill.p-warm::before{background:var(--warn)} #view-score .sc-fig-k .pill.p-cold::before{background:var(--cold)}
+#view-score .sc-fig-d{font-size:var(--t-xs);line-height:1.4;color:var(--ink-3);margin-top:2px;min-height:1.4em}
+#view-score .sc-cur{font-size:inherit}
+
+/* ---------- Band marks: plum for the two likely bands (the second hollow), ochre uncertain, slate unlikely ---------- */
+#view-score .sc-band{font-size:var(--t-sm)}
+#view-score .pill.sc-open-dot::before{background:transparent;box-shadow:inset 0 0 0 1.5px currentColor}
+#view-score .sc-fig-k .pill.sc-open-dot::before{background:transparent;box-shadow:inset 0 0 0 1.5px var(--plum)}
+
+/* ---------- Controls ---------- */
+#view-score .sc-tools{display:flex;align-items:center;justify-content:space-between;gap:var(--s-3) var(--s-4);flex-wrap:wrap;margin-bottom:var(--s-4)}
+#view-score .sc-sort{display:flex;align-items:center;gap:var(--s-3);flex-wrap:wrap}
+#view-score .sc-sort-k{font-size:var(--t-sm);color:var(--ink-3)}
+#view-score .sc-sort .seg{height:36px}
+#view-score .sc-sort .seg button{padding:0 14px}
+#view-score .sc-sort .seg button:focus-visible{outline-offset:-3px}
+
+/* ---------- The handling rule, shown once above the list ---------- */
+#view-score .sc-rule{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0;margin:0 0 var(--s-5);border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+#view-score .sc-rule > div{padding:var(--s-3) var(--s-4) var(--s-3) 0;min-width:0}
+#view-score .sc-rule > div + div{padding-left:var(--s-4);border-left:1px solid var(--line)}
+#view-score .sc-rule dt{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;font-size:var(--t-sm);font-weight:500;color:var(--ink)}
+#view-score .sc-rule-n{font-size:var(--t-xs);color:var(--ink-3);font-variant-numeric:tabular-nums;font-weight:400}
+#view-score .sc-rule dd{margin:4px 0 0;font-size:var(--t-sm);color:var(--ink-2);line-height:1.45}
+#view-score .sc-rule-stop{color:var(--ink)}
+
+/* ---------- Ranked list (wide): open table, header over a 1 px ink rule ---------- */
+#view-score .sc-table{table-layout:fixed}
+#view-score .sc-table th{padding:0 8px 8px}
+#view-score .sc-table td{padding:13px 8px;line-height:20px}
+#view-score .sc-table th:first-child,#view-score .sc-table td:first-child{padding-left:0}
+#view-score .sc-table th:last-child,#view-score .sc-table td:last-child{padding-right:0}
+#view-score .sc-table tr:last-child td{border-bottom:1px solid var(--line)}
+#view-score th.sc-c-rank{width:30px} #view-score th.sc-c-cust{width:17%} #view-score th.sc-c-days{width:7.5%} #view-score th.sc-c-prem{width:10.5%}
+#view-score th.sc-c-est{width:15%} #view-score th.sc-c-why{width:28%}
+#view-score td.sc-c-rank{color:var(--ink-3);font-size:var(--t-sm)}
+#view-score .sc-row{cursor:pointer}
+#view-score tbody tr.sc-row:hover{background:var(--surface)}
+#view-score tr.sc-on > td{border-bottom-color:transparent}
+#view-score tr.sc-on{background:var(--surface)}
+#view-score .sc-name{border:0;background:none;padding:0;margin:0;font-weight:600;color:var(--ink);cursor:pointer;text-align:left;font-size:var(--t-base);line-height:20px}
+#view-score .sc-name:hover{color:var(--plum);text-decoration:underline;text-underline-offset:3px}
+#view-score .sc-name::after{content:"";display:inline-block;width:6px;height:6px;margin-left:8px;border-right:1.5px solid var(--ink-3);border-bottom:1.5px solid var(--ink-3);transform:translateY(-3px) rotate(45deg)}
+#view-score .sc-name[aria-expanded="true"]::after{transform:translateY(0) rotate(-135deg)}
+#view-score .sc-sub{font-size:var(--t-sm);line-height:20px;color:var(--ink-3)}
+#view-score .sc-lbl{display:none}
+#view-score td.sc-c-days,#view-score td.sc-c-prem{font-variant-numeric:tabular-nums;color:var(--ink)}
+#view-score .sc-soon{color:var(--warn);font-weight:600}
+#view-score .sc-est{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-top:-4px}
+#view-score .sc-pct{font-size:var(--t-xl);font-weight:600;line-height:28px;color:var(--ink);min-width:2.4em}
+#view-score .sc-pc{font-size:var(--t-md);font-weight:500;margin-left:1px;color:var(--ink-2)}
+#view-score .sc-ns{color:var(--ink-3)}
+#view-score .sc-top{list-style:none;margin:0;padding:0}
+#view-score .sc-top li{font-size:var(--t-sm);line-height:20px;color:var(--ink-2)}
+#view-score .sc-top li + li{margin-top:2px}
+#view-score .sc-top b{font-weight:600;color:var(--ink)}
+#view-score .sc-act{font-weight:500;color:var(--ink)}
+#view-score .sc-act-owner,#view-score .sc-act-ria{color:var(--plum)}
+#view-score tr.sc-closed td{color:var(--ink-3)}
+#view-score tr.sc-closed .sc-name{color:var(--ink-2);font-weight:500}
+#view-score tr.sc-closed .sc-name::after{display:none}
+
+/* ---------- Factor breakdown for one customer ---------- */
+#view-score tr.sc-detail{background:var(--surface)}
+#view-score tr.sc-detail > td{padding:0 var(--s-4) var(--s-5)}
+#view-score tr.sc-detail:hover{background:var(--surface)}
+#view-score .sc-break{border-top:1px solid var(--line);padding-top:var(--s-4)}
+#view-score .sc-bhead p{margin:0;max-width:96ch;color:var(--ink);font-size:var(--t-base)}
+#view-score .sc-bhead .sc-bnote{margin-top:4px;color:var(--ink-3);font-size:var(--t-sm)}
+#view-score .sc-grps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s-5) var(--s-6);margin-top:var(--s-5)}
+#view-score .sc-grp h4{margin:0 0 var(--s-2);font-size:var(--t-sm);font-weight:600;color:var(--ink);padding-bottom:6px;border-bottom:1px solid var(--ink)}
+#view-score .sc-grp ul{list-style:none;margin:0;padding:0}
+#view-score .sc-grp li{display:grid;grid-template-columns:minmax(0,1fr);padding:7px 0;border-bottom:1px solid var(--line);font-size:var(--t-sm);line-height:18px}
+#view-score .sc-dl{color:var(--ink-3);font-size:var(--t-xs)}
+#view-score .sc-dv{color:var(--ink);font-weight:500;display:flex;flex-wrap:wrap;gap:2px 8px;align-items:baseline}
+#view-score .sc-dv b{font-weight:500;color:var(--ink-2)}
+#view-score .sc-why{font-weight:400;color:var(--ink-3);font-size:var(--t-xs)}
+#view-score .sc-de{color:var(--ink-2);font-size:var(--t-xs)}
+#view-score .sc-de.sc-up,#view-score .sc-de.sc-down{color:var(--ink);font-weight:500}
+#view-score .sc-de.sc-none{color:var(--ink-3)}
+#view-score .sc-tag{font-size:var(--t-xs);font-weight:400;color:var(--ink-3)}
+#view-score .sc-tag-list{color:var(--plum)}
+
+/* ---------- How the estimate is made ---------- */
+#view-score .sc-how{margin-top:var(--s-7);border-top:1px solid var(--ink);padding-top:var(--s-5)}
+#view-score .sc-how h2{margin-bottom:var(--s-4)}
+#view-score .sc-how-top{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:var(--s-6)}
+#view-score .sc-how p{margin:0 0 var(--s-3);color:var(--ink-2);max-width:78ch}
+#view-score .sc-how .sc-live b{font-weight:600;color:var(--ink)}
+#view-score .sc-made{font-size:var(--t-sm);color:var(--ink-3)}
+#view-score .sc-not{border-left:1px solid var(--line);padding-left:var(--s-5)}
+#view-score .sc-not h3,#view-score .sc-hg h3,#view-score .sc-cmp-h{font-size:var(--t-sm);font-weight:600;color:var(--ink);margin:0 0 var(--s-2)}
+#view-score .sc-hgs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s-5) var(--s-6);margin:var(--s-5) 0 var(--s-6)}
+#view-score .sc-hg h3{padding-bottom:6px;border-bottom:1px solid var(--ink)}
+#view-score .sc-hg ul{list-style:none;margin:0;padding:0}
+#view-score .sc-hg li{display:flex;flex-direction:column;padding:6px 0;border-bottom:1px solid var(--line);font-size:var(--t-sm);color:var(--ink)}
+#view-score .sc-src{font-size:var(--t-xs);color:var(--ink-3);line-height:1.4}
+#view-score .sc-cmp-n{font-size:var(--t-sm)}
+#view-score .sc-cmp{max-width:980px;margin-bottom:var(--s-4)}
+#view-score .sc-cmp td{padding:9px 10px}
+#view-score .sc-cmp th:first-child,#view-score .sc-cmp td:first-child{padding-left:0}
+#view-score .sc-th2{display:block;font-weight:400;color:var(--ink-3)}
+#view-score .sc-cmp th{vertical-align:bottom;white-space:normal}
+#view-score .sc-cmp tr.sc-used td{font-weight:600;color:var(--ink)}
+#view-score .sc-usedw{margin-left:10px;font-size:var(--t-xs);font-weight:500;color:var(--plum)}
+#view-score .sc-why2 p{max-width:96ch}
+#view-score .sc-why2 b{color:var(--ink);font-weight:600}
+
+/* ---------- Medium widths: each customer is a ruled block on a grid ---------- */
+@container sc (max-width: 980px){
+  #view-score .sc-figs{grid-template-columns:repeat(4,minmax(0,1fr))}
+  #view-score .sc-fig-main{grid-column:1 / -1;padding-left:0;border-bottom:1px solid var(--line);padding-bottom:var(--s-3)}
+  #view-score .sc-fig-band:nth-child(2){border-left:0;padding-left:0}
+  #view-score .sc-rule{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #view-score .sc-rule > div:nth-child(3){padding-left:0;border-left:0;border-top:1px solid var(--line)}
+  #view-score .sc-rule > div:nth-child(4){border-top:1px solid var(--line)}
+  #view-score .sc-table,#view-score .sc-table tbody{display:block}
+  #view-score .sc-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+  #view-score .sc-table tr.sc-row{display:grid;grid-template-columns:minmax(0,.85fr) minmax(0,1.35fr) minmax(0,1fr);grid-template-areas:"cust est act" "meta why act";column-gap:var(--s-5);row-gap:6px;padding:var(--s-4) 0;border-bottom:1px solid var(--line)}
+  #view-score .sc-table tr.sc-row > td{display:block;padding:0;border:0;text-align:left}
+  #view-score .sc-table tr.sc-row > td.sc-c-rank{display:none}
+  #view-score .sc-table td.sc-c-cust{grid-area:cust}
+  #view-score .sc-table td.sc-c-est{grid-area:est}
+  #view-score .sc-table td.sc-c-why{grid-area:why}
+  #view-score .sc-table td.sc-c-act{grid-area:act}
+  #view-score .sc-table td.sc-c-days{grid-area:meta;align-self:start}
+  #view-score .sc-table td.sc-c-prem{grid-area:meta;align-self:start;margin-top:22px}
+  #view-score .sc-lbl{display:inline;color:var(--ink-3);font-size:var(--t-sm)}
+  #view-score td.sc-c-days,#view-score td.sc-c-prem{font-size:var(--t-sm)}
+  #view-score .sc-table tr.sc-detail{display:block}
+  #view-score .sc-table tr.sc-detail > td{display:block;padding:0 var(--s-3) var(--s-4)}
+  #view-score .sc-table tr.sc-on{border-bottom:0}
+  #view-score .sc-grps,#view-score .sc-hgs{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #view-score .sc-how-top{grid-template-columns:minmax(0,1fr)}
+  #view-score .sc-not{border-left:0;padding-left:0;border-top:1px solid var(--line);padding-top:var(--s-4)}
+}
+/* ---------- Phone widths ---------- */
+@container sc (max-width: 600px){
+  #view-score .sc-figs{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #view-score .sc-fig{padding:var(--s-3) var(--s-3) var(--s-2)}
+  #view-score .sc-fig-main{padding-left:0}
+  #view-score .sc-fig-band:nth-child(4){border-left:0;padding-left:0}
+  #view-score .sc-fig-band:nth-child(4),#view-score .sc-fig-band:nth-child(5){border-top:1px solid var(--line)}
+  #view-score .sc-fig-v{font-size:var(--t-2xl)}
+  #view-score .sc-fig-main .sc-fig-v{font-size:var(--t-3xl)}
+  #view-score .sc-tools{align-items:flex-start}
+  #view-score .sc-sort .seg{height:auto;width:100%}
+  #view-score .sc-sort .seg button{padding:8px 10px;flex:1;line-height:1.25}
+  #view-score .sc-sort{width:100%}
+  #view-score .sc-rule{grid-template-columns:minmax(0,1fr)}
+  #view-score .sc-rule > div,#view-score .sc-rule > div + div{padding:var(--s-3) 0;border-left:0}
+  #view-score .sc-rule > div + div{border-top:1px solid var(--line)}
+  #view-score .sc-table tr.sc-row{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"cust est" "meta meta" "why why" "act act";column-gap:var(--s-3)}
+  #view-score .sc-table td.sc-c-est{justify-self:end}
+  #view-score .sc-est{flex-direction:column;align-items:flex-end;gap:0}
+  #view-score .sc-table td.sc-c-prem{margin-top:0;justify-self:end}
+  #view-score .sc-table td.sc-c-why,#view-score .sc-table td.sc-c-act{padding-top:2px}
+  #view-score .sc-grps,#view-score .sc-hgs{grid-template-columns:minmax(0,1fr)}
+  #view-score .sc-cmp{font-size:var(--t-sm)}
+  #view-score .sc-cmp th:nth-child(3),#view-score .sc-cmp td:nth-child(3),#view-score .sc-cmp th:nth-child(5),#view-score .sc-cmp td:nth-child(5){display:none}
+}
+#view-score .sc-honest{display:block;margin-top:var(--s-1);color:var(--ink-3)}

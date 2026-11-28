@@ -1,0 +1,43 @@
+"""Sign-in: a wrong password is refused in place, the first administrator must choose a new
+password, sign-out ends the session, and a desk account signs in."""
+from lib import *
+
+with sync_playwright() as p:
+    br = browser(p)
+    s = Session(br).open()
+    check(s.page.is_visible('#siForm'), 'the sign-in screen shows when nobody is signed in')
+    check(not s.page.is_visible('#app'), 'no screen of the product shows before sign-in')
+    s.shot('signin-1440')
+    s.sign_in(ADMIN_EMAIL, 'not the password', expect_ok=False)
+    s.page.wait_for_selector('#siForm .lv-err')
+    msg = s.page.inner_text('#siForm .lv-err')
+    check('password' in msg.lower(), 'a wrong password is refused in place: "' + msg + '"')
+    check(not s.page.is_visible('#app'), 'a wrong password does not open the app')
+
+    s.page.fill('#siEmail', ADMIN_EMAIL)
+    s.page.fill('#siPass', ADMIN_FIRST)
+    s.page.click('#siGo')
+    s.page.wait_for_selector('#siPwForm')
+    check(True, 'the first administrator must choose a new password')
+    s.shot('password-change-1440')
+    s.page.fill('#siCur', ADMIN_FIRST); s.page.fill('#siNew', 'short'); s.page.fill('#siNew2', 'short'); s.page.click('#siPwGo')
+    s.page.wait_for_selector('#siPwForm .lv-err')
+    check(s.page.is_visible('#siPwForm'), 'a too-short new password is refused: "' + s.page.inner_text('#siPwForm .lv-err') + '"')
+    s.page.fill('#siCur', ADMIN_FIRST); s.page.fill('#siNew', ADMIN_PASS); s.page.fill('#siNew2', ADMIN_PASS); s.page.click('#siPwGo')
+    s.wait_app()
+    check(s.state('S.user.role') == 'admin', 'the administrator is signed in after choosing a password')
+    check('Lalitha Sekar' in s.page.inner_text('#userBox'), 'the rail names the person signed in')
+    check(s.page.query_selector('#tmUser') is None and s.page.query_selector('#demoMenu') is None, 'no "Working as" switch and no demo controls')
+    s.page.click('#btnSignOut')
+    s.page.wait_for_selector('#siForm')
+    r = s.api('GET', '/api/state')
+    check(r['status'] == 401, 'after sign-out the state is refused (401)')
+    s.clean('sign-in')
+    s.close()
+
+    d = sign_in_as(br, DESK)
+    check(d.state('S.user.role') == 'desk', 'a renewal desk account signs in')
+    d.clean('desk sign-in')
+    d.close()
+    br.close()
+finish('t01_signin')

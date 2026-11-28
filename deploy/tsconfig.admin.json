@@ -1,0 +1,5 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": { "noEmit": false, "outDir": "../dist-admin", "rootDir": "..", "declaration": false, "sourceMap": false },
+  "include": ["../tools/admin.ts"]
+}

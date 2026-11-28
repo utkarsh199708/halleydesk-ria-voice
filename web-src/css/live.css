@@ -1,0 +1,123 @@
+/* =====================================================================
+   Live mode: sign-in, refusals shown in place, small inline forms, the
+   person in the rail, calls in progress and the team table. Tokens and
+   components from base.css only.
+   ===================================================================== */
+
+/* ---------- Sign-in: the rail's dark plum on the left, a quiet form on paper ---------- */
+.si{min-height:100vh;display:grid;grid-template-columns:minmax(260px,38%) minmax(0,1fr);background:var(--paper)}
+.si-box{grid-column:1 / -1;display:grid;grid-template-columns:minmax(260px,38%) minmax(0,1fr);min-height:100vh}
+.si-brand{background:var(--plum-deep);color:var(--on-dark);padding:var(--s-7) var(--s-6);align-items:flex-start}
+.si-brand .sub{color:var(--on-dark-2)}
+#siBody{display:flex;align-items:center;padding:var(--s-7) var(--s-6)}
+.si-form{width:100%;max-width:380px;display:flex;flex-direction:column;gap:var(--s-2)}
+.si-h{margin-bottom:var(--s-3)}
+.si-note{margin:0 0 var(--s-3);color:var(--ink-2);font-size:var(--t-sm);max-width:44ch}
+.si-l{font-size:var(--t-sm);font-weight:500;color:var(--ink-2);margin-top:var(--s-2)}
+.si-in{width:100%;min-width:0;height:40px;font-size:var(--t-base)}
+.si-go{margin-top:var(--s-4);height:40px;font-size:var(--t-base)}
+.si-out{align-self:flex-start;margin-top:var(--s-2)}
+.si-help{margin:var(--s-4) 0 0;max-width:44ch}
+@media (max-width:760px){
+  .si,.si-box{grid-template-columns:1fr}
+  .si-box{min-height:0}
+  .si-brand{padding:var(--s-5) var(--s-4)}
+  #siBody{padding:var(--s-5) var(--s-4)}
+}
+
+/* ---------- A refusal from the server, next to the control that asked ---------- */
+.lv-err{flex-basis:100%;margin:6px 0 0;font-size:var(--t-sm);line-height:1.4;color:var(--bad);font-weight:500;max-width:56ch}
+.rail .lv-err{color:var(--marigold)}
+[aria-busy="true"]{cursor:progress}
+
+/* ---------- Small inline forms (schedule, rules, team) ---------- */
+.lv-form{display:flex;flex-direction:column;gap:4px;margin:var(--s-3) 0;padding:var(--s-3);background:var(--surface-2);border:1px solid var(--line);border-radius:var(--r-sm);max-width:520px}
+.lv-form label{font-size:var(--t-xs);color:var(--ink-2);margin-top:4px}
+.lv-form .search{min-width:0;width:100%}
+.lv-fh{margin:0;font-size:var(--t-sm);font-weight:600}
+.lv-fa{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-2) var(--s-3);margin-top:var(--s-2)}
+.lv-conn{color:var(--ink-3)}
+.lv-toggle{display:inline-flex;align-items:center;gap:8px;font-size:var(--t-sm);font-weight:500;color:var(--ink-2);cursor:pointer;min-height:34px}
+.lv-toggle input{width:16px;height:16px;accent-color:var(--plum)}
+
+/* ---------- The person signed in, in the rail ---------- */
+.userbox .lv-who{display:flex;flex-direction:column;gap:2px}
+.userbox .lv-who-n{font-weight:600;font-size:var(--t-sm);color:var(--on-dark)}
+.userbox .lv-out{margin-top:var(--s-2)}
+@media (max-width:1000px){
+  .userbox .lv-who{display:none}
+  .userbox .lv-out{margin-top:0}
+}
+
+/* ---------- Reminder schedule: the actions beside the customer's name ---------- */
+#view-schedule .sc-acts{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:var(--s-2)}
+#view-schedule .sc-dncform{margin-top:0}
+
+/* ---------- Live call: calls in progress, the play toggle ---------- */
+#view-call .lc-list{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-2);margin:0 0 var(--s-4)}
+#view-call .lc-list-k{font-size:var(--t-xs);color:var(--ink-3);margin-right:var(--s-2)}
+#view-call .lc-item{display:inline-flex;align-items:center;gap:var(--s-2);border:1px solid var(--line-2);background:var(--surface);border-radius:var(--r);padding:6px 11px;font-size:var(--t-sm);cursor:pointer}
+#view-call .lc-item[aria-pressed="true"]{border-color:var(--plum);box-shadow:inset 0 0 0 1px var(--plum)}
+#view-call .cl-f-play{align-self:end}
+#view-call .cl-f-sound{align-self:end;display:flex;flex-direction:column;gap:2px}
+#view-call .cl-sound-note{font-size:var(--t-xs);color:var(--ink-3);max-width:34ch}
+#view-call .cl-tray .lv-err{margin:var(--s-2) 0 0}
+#view-call .cl-env{display:flex;flex-wrap:wrap;gap:var(--s-3);justify-content:flex-end}
+
+/* ---------- Rules: languages, team and accounts ---------- */
+#view-rules .ru-check{display:inline-flex;align-items:center;gap:6px;font-size:var(--t-sm);cursor:pointer}
+#view-rules .ru-check input{width:16px;height:16px;accent-color:var(--plum)}
+#view-rules .ru-langs,#view-rules .ru-team{margin-bottom:var(--s-4)}
+#view-rules .ru-team select{min-width:150px}
+#view-rules .lv-pass{margin-top:6px;font-size:var(--t-sm);color:var(--ink);background:var(--plum-soft);border:1px solid var(--plum-line);border-radius:var(--r-sm);padding:6px 9px;display:inline-block}
+#view-rules .lv-pass .mono{font-weight:600;user-select:all}
+#view-rules .ru-add{max-width:none}
+#view-rules .ru-add h3{margin:0 0 var(--s-2)}
+#view-rules .ru-add-g{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--s-3)}
+#view-rules .ru-add-g label{display:flex;flex-direction:column;gap:4px;font-size:var(--t-xs);color:var(--ink-2)}
+#view-rules .ru-add-g .search,#view-rules .ru-add-g select{width:100%;min-width:0;height:34px}
+@media (max-width:900px){ #view-rules .ru-add-g{grid-template-columns:1fr 1fr} }
+@media (max-width:520px){ #view-rules .ru-add-g{grid-template-columns:1fr} }
+
+/* ---------- Complaints: moving one on ---------- */
+#view-compliance .cp-inc-a{display:flex;gap:var(--s-3);margin:4px 0}
+
+/* a quiet text button (Cancel, Sign out) wherever an inline form is */
+.ld-link{border:0;background:none;padding:0;margin:0;font:inherit;font-size:var(--t-sm);font-weight:500;color:var(--plum);cursor:pointer;white-space:nowrap;line-height:1.3}
+.ld-link:hover{text-decoration:underline;text-underline-offset:3px}
+/* a screen-reader-only heading inside a table that scrolls sideways stays inside it */
+.table-wrap{position:relative}
+
+/* a re-draw does not replay the entrance of lines already on screen */
+#view-call .cl-old{animation:none}
+
+/* ---------- One bar above every screen: the server cannot be reached, or all calling is stopped ---------- */
+.lv-bar{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-2) var(--s-4);box-sizing:border-box;width:calc(100% - 2 * var(--s-6));max-width:calc(1320px - 2 * var(--s-6));margin:var(--s-4) auto 0;padding:10px 14px;border-radius:var(--r);background:var(--warn-soft);color:var(--warn);font-size:var(--t-sm);line-height:1.45}
+.lv-bar[hidden]{display:none}
+.lv-bar .lv-bar-t{margin:0;flex:1 1 320px;color:var(--ink)}
+.lv-bar .lv-bar-t b{color:var(--warn)}
+@media (max-width:760px){ .lv-bar{width:calc(100% - 2 * var(--s-3));margin:var(--s-3) auto 0} }
+/* why Start AI call is not offered just now (outside calling hours, all calling stopped) */
+.lv-block{margin:0 0 var(--s-3);font-size:var(--t-sm);color:var(--warn);line-height:1.45;max-width:72ch}
+/* a long list drawn in pages */
+.rn-more{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-2) var(--s-4);padding:var(--s-4) 0 var(--s-2)}
+.rn-more p{margin:0}
+/* Rules: stop all calling */
+#view-rules .ru-stop-st{margin:0 0 var(--s-2);display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--s-2)}
+#view-rules .ru-stop-why{margin:0 0 var(--s-2);font-size:var(--t-sm);color:var(--ink-2)}
+#view-rules .ru-stop-f.lv-form{margin:0;max-width:360px}
+#view-rules .ru-stop:focus{outline:none}
+/* Live call: what else the customer can do when a person plays them */
+#view-call .cl-more{display:flex;flex-wrap:wrap;align-items:flex-end;gap:var(--s-3) var(--s-5);margin-top:var(--s-3);padding-top:var(--s-3);border-top:1px solid var(--line)}
+#view-call .cl-time{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-2)}
+#view-call .cl-time label{flex-basis:100%;font-size:var(--t-xs);color:var(--ink-2)}
+#view-call .cl-time select{min-width:0;height:32px}
+#view-call .cl-time input{min-width:0;width:auto;flex:1 1 16ch;max-width:32ch;height:32px}
+#view-call .cl-qs{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--s-2) var(--s-3)}
+/* a value filled in when the message is sent, shown as words in a sent message */
+.bubble .var{text-decoration:underline;text-decoration-color:var(--plum);text-decoration-thickness:2px;text-underline-offset:4px;text-decoration-skip-ink:none}
+#view-rules .ru-stop-c{display:flex;flex-direction:column;align-items:stretch;gap:var(--s-2);width:min(100%,340px)}
+#view-rules .ru-stop-c .ru-stop-st{flex-direction:column;align-items:flex-start;gap:2px}
+#view-rules .ru-stop-f.lv-form{max-width:none}
+/* a very long customer name wraps inside its column instead of running into the next */
+.nm,.ld-name,.cl-name,.lg-pick,.sc-name,.tk-pn{overflow-wrap:anywhere}

@@ -1,0 +1,119 @@
+/* Live updates as server-sent events.
+
+   `changed` goes to everyone (without the policy number when the person may not see that
+   policy); `call` and `handover` go only to people who may see the policy, judged by the
+   composition's mayAct with the policy's owner (looked up and kept for a short while).
+   Each heartbeat also checks that the session is still valid and ends the stream if not. */
+import type { FastifyInstance } from 'fastify';
+import type { Actor } from '../../core/kernel.js';
+import type { ServerEvent } from '../contracts.js';
+import type { AppDeps } from './context.js';
+import { actorOf, stripSecrets } from './context.js';
+import { HttpRefusal } from './errors.js';
+import { maskLogLine } from './logger.js';
+
+const OWNER_TTL_MS = 30_000;
+/* Each open stream holds a socket, a timer and a listener on the bus; a script with one
+   stolen or own session must not be able to open them without end. */
+export const STREAMS_PER_PERSON = 8;
+export const STREAMS_IN_ALL = 500;
+
+type LooseStore = { get(kind: string, id: string): Promise<unknown> };
+
+export function defaultPolicyOwner(deps: Pick<AppDeps, 'runner'>): (policyNo: string) => Promise<string | undefined> {
+  return (policyNo) => deps.runner.read(async (store) => {
+    // the record kinds are declared by the core areas; 'policy' with agent (or owner) is the demo's shape
+    const p = await (store as unknown as LooseStore).get('policy', policyNo) as { agent?: unknown; owner?: unknown } | undefined;
+    const owner = p?.agent ?? p?.owner;
+    return typeof owner === 'string' ? owner : undefined;
+  });
+}
+
+export function registerEventRoutes(app: FastifyInstance, deps: AppDeps, o: { cookieName: string; headers: Record<string, string>; now: () => Date }): void {
+  const heartbeatMs = deps.heartbeatMs ?? 25_000;
+  const lookup = deps.policyOwner ?? defaultPolicyOwner(deps);
+  const cache = new Map<string, { owner: string | undefined; until: number }>();
+  const open = new Set<() => void>();
+  const perPerson = new Map<string, number>();
+  const maxPerPerson = deps.streamLimits?.perPerson ?? STREAMS_PER_PERSON;
+  const maxInAll = deps.streamLimits?.inAll ?? STREAMS_IN_ALL;
+
+  async function ownerOf(policyNo: string): Promise<string | undefined> {
+    const t = Date.now();
+    const hit = cache.get(policyNo);
+    if (hit && hit.until > t) return hit.owner;
+    const owner = await lookup(policyNo);
+    if (cache.size > 5000) cache.clear();
+    cache.set(policyNo, { owner, until: t + OWNER_TTL_MS });
+    return owner;
+  }
+
+  async function visible(actor: Actor, e: ServerEvent): Promise<ServerEvent | undefined> {
+    const sees = async (policyNo: string) => deps.composition.mayAct(actor, await ownerOf(policyNo));
+    if (e.type === 'changed') {
+      // only the number and, for someone who may see it, the policy: never what was written
+      const version = typeof e.version === 'number' ? { version: e.version } : {};
+      if (e.policyNo && (await sees(e.policyNo))) return { type: 'changed', policyNo: e.policyNo, ...version };
+      return { type: 'changed', ...version };
+    }
+    if (e.type === 'handover' && e.target === actor.name) return e;
+    return (await sees(e.policyNo)) ? e : undefined;
+  }
+
+  app.addHook('preClose', async () => { for (const end of [...open]) end(); });
+
+  app.get('/api/events', { config: { session: true } }, async (req, reply) => {
+    const actor = actorOf(req);
+    const token = req.cookies[o.cookieName];
+    if (open.size >= maxInAll) throw new HttpRefusal(503, 'busy', 'Too many live update connections are open. Try again in a minute.', 60);
+    if ((perPerson.get(actor.id) ?? 0) >= maxPerPerson) {
+      throw new HttpRefusal(429, 'rate_limited', `You have ${maxPerPerson} live update connections open already. Close some of the tabs of this application.`, 30);
+    }
+    perPerson.set(actor.id, (perPerson.get(actor.id) ?? 0) + 1);
+    reply.hijack();
+    const res = reply.raw;
+    res.writeHead(200, {
+      ...o.headers,
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-store, no-transform',
+      connection: 'keep-alive',
+      'x-accel-buffering': 'no',
+      'x-request-id': req.id,
+    });
+    res.write('retry: 5000\n\n');
+
+    let chain = Promise.resolve();
+    let ended = false;
+    const write = (event: string, data: unknown) => {
+      if (ended) return;
+      res.write(`event: ${event}\ndata: ${maskLogLine(JSON.stringify(stripSecrets(data)))}\n\n`);
+    };
+    const unsubscribe = deps.bus.subscribe((e) => {
+      // one chain per stream keeps events in the order they were published
+      chain = chain.then(async () => {
+        const out = await visible(actor, e);
+        if (out) write(out.type, out);
+      }).catch((err) => { req.log.error({ err }, 'live update could not be filtered; it was not sent'); });
+    });
+    const end = () => {
+      if (ended) return;
+      ended = true;
+      clearInterval(timer);
+      unsubscribe();
+      open.delete(end);
+      const left = (perPerson.get(actor.id) ?? 1) - 1;
+      if (left > 0) perPerson.set(actor.id, left); else perPerson.delete(actor.id);
+      res.end();
+    };
+    const timer = setInterval(() => {
+      void auth().then((ok) => {
+        if (!ok) { write('signed_out', { type: 'signed_out' }); end(); return; }
+        if (!ended) res.write(': heartbeat\n\n');
+      }).catch((err) => { req.log.error({ err }, 'live update heartbeat failed'); end(); });
+    }, heartbeatMs);
+    const auth = async () => !!(await deps.auth.resolve(token, { touch: false }));
+    open.add(end);
+    req.raw.on('close', end);
+    write('ready', { type: 'ready', at: o.now().toISOString() });
+  });
+}

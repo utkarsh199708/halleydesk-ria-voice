@@ -1,0 +1,139 @@
+/* Dashboard (owned by the dashboard team). Everything is scoped to #view-dashboard. */
+
+/* ---------- Figures band: six headline numbers, hairline dividers, no boxes ---------- */
+#view-dashboard .db-figs{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.3fr) minmax(0,1.3fr) repeat(3,minmax(0,.85fr));border-top:1px solid var(--ink)}
+#view-dashboard .db-fig{position:relative;padding:var(--s-5) var(--s-5) var(--s-5);border-left:1px solid var(--line);min-width:0}
+#view-dashboard .db-fig:first-child{border-left:0;padding-left:0}
+#view-dashboard .db-fig .v{font-size:var(--t-3xl);font-weight:600;line-height:1;color:var(--ink);white-space:nowrap;transition:color .6s ease}
+#view-dashboard .db-fig .k{font-size:var(--t-sm);font-weight:500;color:var(--ink);margin-top:var(--s-3)}
+#view-dashboard .db-fig .d{font-size:var(--t-xs);color:var(--ink-3);margin-top:2px;line-height:1.4}
+/* A figure that just changed: a short plum rule draws across the top and the numeral settles from plum to ink. */
+#view-dashboard .db-fig::before{content:"";position:absolute;left:0;right:0;top:-1px;height:2px;background:var(--plum);transform:scaleX(0);transform-origin:left;opacity:0}
+#view-dashboard .db-fig:not(:first-child)::before{left:-1px}
+#view-dashboard .db-fig.bump::before{animation:db-rule 1.8s ease forwards}
+#view-dashboard .db-fig.bump .v{animation:db-ink 1.8s ease}
+@keyframes db-rule{0%{transform:scaleX(0);opacity:1}35%{transform:scaleX(1);opacity:1}100%{transform:scaleX(1);opacity:0}}
+@keyframes db-ink{0%,40%{color:var(--plum)}100%{color:var(--ink)}}
+
+/* ---------- Sections: a hairline and a heading, no cards ---------- */
+#view-dashboard .db-sec{margin-top:var(--s-7);min-width:0}
+#view-dashboard .db-head{display:flex;align-items:baseline;justify-content:space-between;gap:var(--s-2) var(--s-4);flex-wrap:wrap;padding-top:var(--s-4);border-top:1px solid var(--line);margin-bottom:var(--s-4)}
+#view-dashboard .db-head h2{margin:0}
+#view-dashboard .db-note{font-size:var(--t-sm);color:var(--ink-3)}
+#view-dashboard .db-pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 var(--s-7)}
+
+/* ---------- Calls per day ---------- */
+#view-dashboard .db-chart{width:100%;min-width:0;overflow:hidden}
+#view-dashboard .db-chart svg{display:block;max-width:100%;height:auto}
+#view-dashboard .db-grid{stroke:var(--line);stroke-width:1}
+#view-dashboard .db-base{stroke:var(--line-2);stroke-width:1}
+#view-dashboard .db-ax{font-size:var(--t-xs);fill:var(--ink-3);font-variant-numeric:tabular-nums}
+#view-dashboard .db-today{fill:var(--ink);font-weight:600}
+#view-dashboard .db-val{font-size:var(--t-xs);fill:var(--ink-2);font-weight:600;font-variant-numeric:tabular-nums}
+#view-dashboard .db-rate{font-size:var(--t-xs);fill:var(--ink-3);font-variant-numeric:tabular-nums}
+#view-dashboard .db-key{font-size:var(--t-xs);fill:var(--ink-3)}
+#view-dashboard .db-key-c{fill:var(--ink-2)}
+#view-dashboard .db-conn{fill:var(--series-1)}
+#view-dashboard .db-miss{fill:var(--series-1-light)}
+#view-dashboard .db-day:hover .db-conn{fill:var(--plum-deep)}
+#view-dashboard .db-day:hover .db-miss{fill:var(--plum-line)}
+
+/* ---------- Horizontal bars: outcomes and funnel share one grid ---------- */
+#view-dashboard .hbar{display:grid;grid-template-columns:minmax(0,200px) minmax(0,1fr) 92px;gap:var(--s-4);align-items:center;font-size:var(--t-base);color:var(--ink-2)}
+#view-dashboard .db-lab{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#view-dashboard .hbar .track{position:relative;display:flex;align-items:center;height:100%}
+#view-dashboard .hbar .fill{display:block;height:8px;background:var(--series-1);border-radius:1px;transition:width .5s ease}
+#view-dashboard .hbar .val{display:flex;justify-content:flex-end;align-items:baseline;gap:var(--s-2);font-variant-numeric:tabular-nums;white-space:nowrap}
+#view-dashboard .hbar .val b{font-weight:600;color:var(--ink)}
+#view-dashboard .hbar .val span{color:var(--ink-3);font-size:var(--t-sm);min-width:36px;text-align:right}
+#view-dashboard .db-bar{padding:6px 0}
+#view-dashboard .db-bar:hover .fill,#view-dashboard .db-stage:hover .fill{background:var(--plum-deep)}
+
+#view-dashboard .db-stage .fill{height:22px;min-width:2px}
+#view-dashboard .db-stage{padding:5px 0}
+#view-dashboard .db-stage .track{justify-content:flex-start}
+#view-dashboard .db-dropv{color:var(--ink-3);font-weight:400;font-size:var(--t-sm)}
+
+/* ---------- Recent calls ---------- */
+#view-dashboard .db-recent{width:100%}
+#view-dashboard .db-recent td{padding:9px 8px;vertical-align:top;font-size:var(--t-base)}
+#view-dashboard .db-recent th{font-size:var(--t-xs);padding-left:8px;padding-right:8px}
+#view-dashboard .db-recent th:first-child,#view-dashboard .db-recent td:first-child{padding-left:0}
+#view-dashboard .db-recent th:last-child,#view-dashboard .db-recent td:last-child{padding-right:0;white-space:nowrap}
+#view-dashboard .db-time{color:var(--ink);white-space:nowrap;font-variant-numeric:tabular-nums}
+#view-dashboard .db-cust .nm{display:block}
+#view-dashboard .db-lang{display:block;color:var(--ink-3);font-size:var(--t-xs)}
+#view-dashboard .db-dur{width:64px;font-variant-numeric:tabular-nums}
+#view-dashboard .db-sub{display:flex;justify-content:space-between;gap:var(--s-3);padding:6px 0 10px;margin-bottom:6px;border-bottom:1px solid var(--line);font-size:var(--t-sm);color:var(--ink-3)}
+#view-dashboard .db-sub b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
+
+/* ---------- Breakpoints ---------- */
+@media (max-width:1320px){
+  #view-dashboard .db-figs{grid-template-columns:repeat(3,minmax(0,1fr))}
+  #view-dashboard .db-fig:nth-child(3n+1){border-left:0;padding-left:0}
+  #view-dashboard .db-fig:nth-child(n+4){border-top:1px solid var(--line)}
+  #view-dashboard .db-fig{padding-top:var(--s-4);padding-bottom:var(--s-4)}
+  #view-dashboard .db-fig .k{margin-top:var(--s-2)}
+}
+@media (max-width:1180px){
+  #view-dashboard .db-pair{grid-template-columns:minmax(0,1fr)}
+}
+@media (max-width:640px){
+  #view-dashboard .db-figs{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #view-dashboard .db-fig{padding:var(--s-4) var(--s-3) var(--s-4) var(--s-4)}
+  #view-dashboard .db-fig:nth-child(3n+1){border-left:1px solid var(--line);padding-left:var(--s-4)}
+  #view-dashboard .db-fig:nth-child(2n+1){border-left:0;padding-left:0}
+  #view-dashboard .db-fig:nth-child(n+3){border-top:1px solid var(--line)}
+  #view-dashboard .db-fig .v{font-size:var(--t-2xl)}
+  #view-dashboard .db-sec{margin-top:var(--s-6)}
+  #view-dashboard .hbar{grid-template-columns:128px minmax(0,1fr) 72px;gap:var(--s-3)}
+  #view-dashboard .db-lab{font-size:var(--t-sm);white-space:normal;line-height:1.3}
+  #view-dashboard .db-stage{padding:var(--s-1) 0}
+  #view-dashboard .db-stage .fill{height:22px}
+  #view-dashboard .db-recent thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+  #view-dashboard .db-recent tr{display:grid;grid-template-columns:auto auto minmax(0,1fr);grid-template-areas:"cust cust out" "time dur .";column-gap:var(--s-3);padding:var(--s-3) 0;border-bottom:1px solid var(--line)}
+  #view-dashboard .db-recent tr:last-child{border-bottom:0}
+  #view-dashboard .db-recent td{display:block;padding:0 !important;border:0;width:auto}
+  #view-dashboard .db-cust{grid-area:cust;white-space:normal}
+  #view-dashboard .db-out{grid-area:out;justify-self:end}
+  #view-dashboard .db-time{grid-area:time;font-size:var(--t-xs)}
+  #view-dashboard .db-dur{grid-area:dur;font-size:var(--t-xs);color:var(--ink-3);text-align:left}
+}
+
+/* ---------- Small money tables: open on the paper, a 1 px ink rule under the header, hairline rows ---------- */
+#view-dashboard .db-lede{max-width:860px}
+#view-dashboard .db-tbl{width:100%;border-collapse:collapse;font-size:var(--t-base);font-variant-numeric:tabular-nums}
+#view-dashboard .db-tbl th,#view-dashboard .db-tbl td{white-space:normal;padding:9px 0;border-bottom:1px solid var(--line);text-align:left;font-weight:400;font-size:var(--t-base);text-transform:none;letter-spacing:0;color:var(--ink-2);vertical-align:top}
+#view-dashboard .db-tbl thead th{font-size:var(--t-xs);color:var(--ink-3);padding-bottom:6px;border-bottom:1px solid var(--ink);padding-top:0;vertical-align:bottom}
+#view-dashboard .db-tbl .num{text-align:right;width:112px;padding-left:var(--s-4);white-space:nowrap}
+#view-dashboard .db-tbl thead th.num{white-space:normal}
+#view-dashboard .db-tbl td.num{color:var(--ink)}
+#view-dashboard .db-tbl th span,#view-dashboard .db-tbl td span{display:block;font-size:var(--t-xs);color:var(--ink-3);margin-top:1px}
+#view-dashboard .db-tbl td i{font-style:normal;color:var(--ink-3);font-size:var(--t-sm)}
+#view-dashboard .db-tbl .db-total th,#view-dashboard .db-tbl .db-total td{border-top:1px solid var(--ink);border-bottom:0;color:var(--ink);font-weight:600}
+#view-dashboard .db-tbl .db-split th,#view-dashboard .db-tbl .db-split td{padding-top:var(--s-4)}
+#view-dashboard .db-staff .num{width:auto;min-width:72px;white-space:normal;overflow-wrap:anywhere}
+#view-dashboard .db-tbl .db-split th{color:var(--ink-2)}
+#view-dashboard .db-tbl tr.db-flag th::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--warn);margin-right:8px;vertical-align:1px}
+#view-dashboard .db-tbl .db-miss-t{color:var(--warn)}
+#view-dashboard .db-tbl .db-total + tr th,#view-dashboard .db-tbl .db-total + tr td{border-top:0}
+#view-dashboard>.empty-note{max-width:none}
+#view-dashboard .db-fine{margin-top:var(--s-3);font-size:var(--t-sm);color:var(--ink-3);line-height:1.5;max-width:620px}
+#view-dashboard .db-fine p{margin:0 0 var(--s-2)}
+#view-dashboard .db-quiet{margin:0;font-size:var(--t-base);color:var(--ink-2);max-width:520px}
+#view-dashboard .db-h3{font-size:var(--t-base);font-weight:600;margin:var(--s-5) 0 var(--s-3);color:var(--ink)}
+#view-dashboard .db-staff td.num span{display:block}
+#view-dashboard .db-pair>.db-sec{align-self:start}
+/* Calls band: activity is a separate count, introduced once */
+#view-dashboard .db-band{margin-top:var(--s-7);padding-top:var(--s-5);border-top:1px solid var(--ink)}
+#view-dashboard .db-bandh{font-size:var(--t-xl);margin:0}
+#view-dashboard .db-band .db-note{margin:var(--s-1) 0 0}
+#view-dashboard .db-band + .db-sec{margin-top:var(--s-5)}
+#view-dashboard .db-sub1{border-bottom:0;margin-bottom:0;padding-bottom:2px}
+#view-dashboard .db-sub2{padding-top:0;font-size:var(--t-xs)}
+@media (max-width:640px){
+  #view-dashboard .db-tbl .num{width:auto;min-width:64px;padding-left:var(--s-3)}
+  #view-dashboard .db-tbl th,#view-dashboard .db-tbl td{font-size:var(--t-sm)}
+  #view-dashboard .db-bandh{font-size:var(--t-lg)}
+}
+#view-dashboard .db-enter{margin:var(--s-4) 0 0}

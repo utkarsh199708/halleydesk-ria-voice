@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install
+        run: npm ci
+      - name: Type check
+        run: npm run typecheck
+      - name: Unit tests
+        run: npm test
+      - name: Build the server
+        run: npm run build
+      - name: Build the admin tool
+        run: npm run build:admin
+      - name: Build the web app
+        run: npm run build:web
+      - name: Check the build output
+        run: |
+          test -f dist/server/main.js
+          test -f dist/server/db/migrations/001_init.sql
+          test -f dist-admin/tools/admin.js
+          test -f src/web/dist/index.html
+
+  image:
+    # Builds the container image the way deploy/docker-compose.yml does. Nothing is pushed.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: check
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the image
+        run: docker build -f deploy/Dockerfile -t halleydesk-renewal-voice:ci .
+      - name: Start it in demo mode and check /healthz
+        run: |
+          docker run -d --name hd -p 18080:8080 -e APP_ENV=development -e DEMO=true -e DATA_DIR=/tmp/data halleydesk-renewal-voice:ci
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18080/healthz; then exit 0; fi
+            sleep 2
+          done
+          docker logs hd
+          exit 1

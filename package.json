@@ -1,0 +1,42 @@
+{
+  "name": "halleydesk-renewal-voice",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Halley Desk Renewal Voice: AI renewal calling for insurance brokers (server, voice runtime and web app)",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "build": "tsc -p deploy/tsconfig.server.json && node deploy/copy-migrations.mjs server",
+    "build:web": "node deploy/build-web.mjs",
+    "build:admin": "tsc -p deploy/tsconfig.admin.json && node deploy/copy-migrations.mjs admin",
+    "build:all": "npm run build && npm run build:web && npm run build:admin",
+    "dev": "tsx watch src/server/main.ts",
+    "start": "node dist/server/main.js",
+    "demo": "tsx deploy/demo.ts",
+    "admin": "tsx tools/admin.ts"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.2.17",
+    "@fastify/cookie": "^11.0.2",
+    "@fastify/static": "^10.1.12",
+    "@fastify/websocket": "^11.0.2",
+    "fastify": "^5.2.0",
+    "pg": "^8.13.1",
+    "pino": "^9.6.0",
+    "ws": "^8.18.0",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.5",
+    "@types/pg": "^8.11.10",
+    "@types/ws": "^8.5.13",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3",
+    "vitest": "^2.1.8"
+  }
+}

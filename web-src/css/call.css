@@ -1,0 +1,381 @@
+/* =====================================================================
+   Live call (call team). Everything is scoped under #view-call.
+   A light desk around one dark plum call stage; marigold is Ria's voice.
+   On desktop the call panel fills the window below the controls: the stage
+   and the response tray keep their size and the transcript scrolls between them.
+   ===================================================================== */
+#view-call{--gut:84px}
+#view-call .cl-head{margin-bottom:var(--s-4)}
+#view-call .cl-head h1{margin:0}
+
+/* ---------- Call set-up: one row, one label line, one control height ---------- */
+#view-call .cl-setup{display:flex;align-items:flex-end;gap:var(--s-3);flex-wrap:wrap;padding-bottom:var(--s-4);margin-bottom:var(--s-4);border-bottom:1px solid var(--line)}
+#view-call .cl-field{display:flex;flex-direction:column;gap:6px;min-width:0}
+#view-call .cl-field label,#view-call .cl-lbl{font-size:var(--t-xs);line-height:16px;color:var(--ink-3);font-weight:500}
+#view-call .cl-f-cust{flex:1 1 220px;max-width:400px;margin-right:var(--s-1)}
+#view-call .cl-f-cust select{width:100%;min-width:0;height:36px;padding:0 11px;font-size:var(--t-sm);color:var(--ink)}
+#view-call .cl-setup .btn{height:36px;padding:0 14px}
+#view-call .cl-setup .seg{height:36px}
+#view-call .cl-setup .seg button{height:34px;padding:0 14px}
+#view-call .cl-start{padding:0 18px;font-size:var(--t-base)}
+#view-call .cl-f-lang{margin-left:var(--s-3)}
+#view-call .cl-f-na{margin-left:auto}
+#view-call .cl-mute{min-width:64px}
+#view-call .cl-mute[aria-pressed="true"]{background:var(--plum-soft);border-color:var(--plum);color:var(--plum);font-weight:600}
+
+/* ---------- Layout ---------- */
+#view-call .cl-grid{display:grid;grid-template-columns:minmax(0,1fr) 352px;gap:var(--s-5);align-items:start}
+#view-call .cl-call{overflow:hidden;display:flex;flex-direction:column;border-color:var(--line);height:var(--cl-h,auto);position:sticky;top:var(--s-4)}
+
+/* ---------- The call stage ---------- */
+#view-call .cl-stage{flex:none;display:flex;flex-direction:column;background:var(--plum-deep);color:var(--on-dark);padding:var(--s-4) var(--s-5) var(--s-4)}
+#view-call .cl-stage :focus-visible{outline-color:var(--marigold)}
+#view-call .cl-top{display:flex;justify-content:space-between;align-items:baseline;gap:var(--s-1) var(--s-4);flex-wrap:wrap;font-size:var(--t-sm)}
+#view-call .cl-top-l{display:flex;align-items:baseline;gap:var(--s-3);min-width:0}
+#view-call .cl-status{display:inline-flex;align-items:center;gap:8px;font-weight:600;color:var(--on-dark)}
+#view-call .cl-status::before{content:"";width:9px;height:9px;border-radius:50%;flex:none;border:1.5px solid var(--on-dark-2);box-sizing:border-box}
+#view-call .cl-status.idle,#view-call .cl-status.ended{color:var(--on-dark-2);font-weight:500}
+#view-call .cl-status.ringing::before{background:var(--marigold);border-color:var(--marigold);animation:cl-ring 1.1s ease-out infinite}
+#view-call .cl-status.connected::before{background:color-mix(in srgb,var(--good) 55%,#fff);border-color:transparent;box-shadow:0 0 0 3px rgba(255,255,255,.08)}
+@keyframes cl-ring{0%{box-shadow:0 0 0 0 rgba(245,179,1,.55)}80%,100%{box-shadow:0 0 0 8px rgba(245,179,1,0)}}
+#view-call .cl-stagetxt{color:var(--on-dark-2);padding-left:var(--s-3);border-left:1px solid var(--dark-line)}
+#view-call .cl-call.is-ended .cl-stagetxt,#view-call .cl-call.is-idle .cl-stagetxt,#view-call .cl-call.is-ringing .cl-stagetxt{display:none}
+#view-call .cl-env{display:flex;flex-wrap:wrap;gap:2px 0;font-size:var(--t-xs);color:var(--on-dark-2)}
+#view-call .cl-env > span{padding:0 0 0 var(--s-3);margin-left:var(--s-3);border-left:1px solid var(--dark-line)}
+#view-call .cl-env > span:first-child{padding-left:0;margin-left:0;border-left:0}
+#view-call .cl-env > span:empty{display:none}
+#view-call .cl-env > span[title]:not([title=""]){cursor:help}
+#view-call .cl-mid{display:flex;justify-content:space-between;align-items:flex-end;gap:var(--s-4);margin-top:var(--s-3)}
+#view-call .cl-who{min-width:0}
+#view-call .cl-name{font-family:var(--display);font-size:var(--t-3xl);font-weight:600;line-height:1.05;letter-spacing:-.025em;overflow-wrap:anywhere}
+#view-call .cl-meta{display:flex;flex-wrap:wrap;gap:4px 0;margin-top:var(--s-2);font-size:var(--t-sm);color:var(--on-dark-2)}
+#view-call .cl-meta > span{padding:0 var(--s-3);border-left:1px solid var(--dark-line)}
+#view-call .cl-meta > span:first-child{padding-left:0;border-left:0}
+#view-call .cl-timer{font-size:var(--t-3xl);font-weight:400;line-height:1;color:var(--on-dark);flex:none;min-width:3.2ch;text-align:right}
+#view-call .cl-call.is-idle .cl-timer{color:var(--on-dark-2)}
+
+/* Idle: who Ria will call, how soon and what she will do */
+#view-call .cl-plan{order:3}
+#view-call .cl-facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin:0}
+#view-call .cl-facts > div{padding:0 var(--s-4);border-left:1px solid var(--dark-line);min-width:0}
+#view-call .cl-facts > div:first-child{padding-left:0;border-left:0}
+#view-call .cl-facts dt{font-size:var(--t-xs);color:var(--on-dark-2)}
+#view-call .cl-facts dd{margin:2px 0 0;font-family:var(--display);font-size:var(--t-lg);font-weight:600;line-height:1.2;color:var(--on-dark)}
+#view-call .cl-facts dd.cl-soon{display:flex;align-items:center;gap:8px}
+#view-call .cl-facts dd.cl-soon::before{content:"";width:8px;height:8px;border-radius:50%;background:#e6a640;flex:none}
+#view-call .cl-will{margin:var(--s-4) 0 var(--s-1);font-size:var(--t-base);line-height:1.5;color:var(--on-dark-2);max-width:72ch}
+
+/* The voice: 48 fine marigold bars with rounded caps, driven by a smoothed envelope (call.js) while Ria speaks;
+   a 2 px line while she listens. Shown only during a call. */
+#view-call .cl-voice{order:2;display:flex;align-items:center;gap:var(--s-4);margin-top:var(--s-4);min-height:40px}
+#view-call .cl-wave{flex:none;display:flex;align-items:center;gap:3px;height:40px;width:calc(48 * 6px - 3px);position:relative}
+#view-call .cl-wave::before{content:"";position:absolute;left:0;right:0;top:50%;height:2px;margin-top:-1px;border-radius:1px;background:var(--marigold);opacity:.4}
+#view-call .cl-wave i{position:relative;flex:none;width:3px;height:2px;border-radius:1.5px;background:var(--marigold);opacity:0;transition:height .05s linear}
+#view-call .cl-wavelbl{min-width:0;font-size:var(--t-sm);line-height:20px;color:var(--on-dark-2)}
+#view-call .cl-wl-spk{display:none;color:var(--marigold);font-weight:600}
+#view-call .cl-wave.on ~ .cl-wavelbl .cl-wl-spk{display:inline}
+#view-call .cl-wave.on ~ .cl-wavelbl .cl-wl-other{display:none}
+#view-call .cl-call.is-idle .cl-voice,#view-call .cl-call.is-ended .cl-voice{display:none}
+#view-call .cl-plan,#view-call #sumBox{margin-top:var(--s-4);padding-top:var(--s-4);border-top:1px solid var(--dark-line)}
+#view-call .cl-call.is-ended #sumBox{margin-top:var(--s-3);padding-top:var(--s-3)}
+#view-call #sumBox{order:4}
+#view-call #sumBox:empty{display:none}
+
+/* Ended: the stage becomes the result */
+#view-call .cl-call.is-ended .cl-name{font-size:var(--t-lg);line-height:1.2;letter-spacing:-.012em}
+#view-call .cl-call.is-ended .cl-who{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--s-1) var(--s-4)}
+#view-call .cl-call.is-ended .cl-meta{margin-top:0}
+#view-call .cl-call.is-ended .cl-mid{align-items:baseline;margin-top:var(--s-2)}
+#view-call .cl-call.is-ended .cl-timer{font-size:var(--t-lg);color:var(--on-dark-2)}
+#view-call .cl-sum{animation:cl-in .3s ease}
+#view-call .cl-sum-top{display:flex;align-items:baseline;gap:var(--s-2) var(--s-4);flex-wrap:wrap}
+#view-call .cl-sum-out{font-family:var(--display);font-size:var(--t-3xl);font-weight:600;line-height:1.05;letter-spacing:-.025em;color:var(--on-dark);margin:0}
+#view-call .cl-stage .pill{color:var(--on-dark);font-size:var(--t-base)}
+#view-call .cl-stage .pill::before{width:8px;height:8px}
+#view-call .cl-stage .p-hot::before{background:#d6a5ec}
+#view-call .cl-stage .p-warm::before{background:#e6a640}
+#view-call .cl-stage .p-cold::before{background:#9db3d3}
+#view-call .cl-stage .p-won::before{background:#7fd0a2}
+#view-call .cl-stage .p-lost::before,#view-call .cl-stage .p-neutral::before{background:var(--on-dark-2)}
+#view-call .cl-stage .p-stop::before{background:#f08a80}
+#view-call .cl-sum-what{margin:var(--s-1) 0 var(--s-3);font-size:var(--t-base);line-height:1.5;color:var(--on-dark-2);max-width:80ch}
+#view-call .cl-sum-kv{display:grid;grid-template-columns:auto minmax(0,1.7fr) minmax(0,1fr);margin:0;padding-top:var(--s-3);border-top:1px solid var(--dark-line)}
+#view-call .cl-sum-kv > div{padding:0 var(--s-4);border-left:1px solid var(--dark-line);min-width:0}
+#view-call .cl-sum-kv > div:first-child{padding-left:0;border-left:0}
+#view-call .cl-sum-kv dt{font-size:var(--t-xs);color:var(--on-dark-2)}
+#view-call .cl-sum-kv dd{margin:2px 0 0;font-size:var(--t-sm);line-height:1.45;color:var(--on-dark)}
+#view-call .cl-sum-kv dd.fig{font-family:var(--display);font-size:var(--t-lg);font-weight:600;line-height:1.2}
+#view-call .cl-sum-kv dd span{display:block;font-size:var(--t-xs);color:var(--on-dark-2)}
+#view-call .cl-sum-act{display:flex;flex-wrap:wrap;gap:var(--s-2);margin-top:var(--s-3)}
+#view-call .cl-stage .btn{height:36px;background:transparent;border-color:#6d4f7c;color:var(--on-dark)}
+#view-call .cl-stage .btn:hover{background:rgba(255,255,255,.08);border-color:var(--on-dark-2)}
+#view-call .cl-stage .btn.cl-b1{background:var(--on-dark);border-color:var(--on-dark);color:var(--plum-deep);font-weight:600}
+#view-call .cl-stage .btn.cl-b1:hover{background:#fff}
+
+/* ---------- Transcript: reads like a call record, scrolls inside the panel ---------- */
+#view-call .cl-tr{--cl-px:var(--s-5);--cl-pt:var(--s-6);flex:1 1 auto;min-height:120px;overflow-y:auto;display:flex;flex-direction:column;gap:var(--s-4);padding:var(--cl-pt) var(--cl-px) var(--s-5);background:var(--surface);
+  --cl-fade:linear-gradient(to bottom,transparent 0,#000 var(--s-5),#000 calc(100% - var(--s-3)),transparent 100%);-webkit-mask-image:var(--cl-fade);mask-image:var(--cl-fade)}
+#view-call .cl-tr.cl-has-card{-webkit-mask-image:none;mask-image:none}
+#view-call .cl-tr > *{flex:none}
+#view-call .line{display:grid;grid-template-columns:var(--gut) minmax(0,1fr);animation:cl-in .22s ease}
+@keyframes cl-in{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
+#view-call .cl-spk{display:flex;flex-direction:column;line-height:1.3;padding-top:2px}
+#view-call .cl-spk{min-width:0;padding-right:var(--s-2)}
+#view-call .cl-spk .who{font-size:var(--t-sm);font-weight:600;color:var(--ink);overflow-wrap:anywhere}
+#view-call .cl-ts{font-size:var(--t-xs);color:var(--ink-3)}
+#view-call .cl-ts:empty{display:none}
+#view-call .cl-body{display:flex;flex-direction:column;gap:4px;padding-left:var(--s-4);border-left:2px solid var(--line-2)}
+#view-call .line .txt{font-size:var(--t-md);line-height:1.5;color:var(--ink)}
+#view-call .line.agent .who{color:var(--plum)}
+#view-call .line.agent .cl-body{border-left-color:var(--plum)}
+#view-call .line.cust .txt{color:var(--ink-2)}
+#view-call .line .txt[lang="ta"]{font-size:var(--t-md);line-height:1.7}
+#view-call .line .intent{font-size:var(--t-xs);color:var(--ink-3)}
+#view-call .line .intent b{font-weight:600;color:var(--ink-2)}
+
+/* System events: quiet inline notes in the text column */
+#view-call .sys{margin-left:calc(var(--gut) + 2px);padding-left:var(--s-4);display:flex;flex-wrap:wrap;align-items:baseline;gap:2px var(--s-3);font-size:var(--t-xs);color:var(--ink-3);line-height:1.45;animation:cl-in .22s ease}
+#view-call .cl-note-m{position:relative;color:var(--ink-2);font-weight:500}
+#view-call .cl-note-m::before{content:"";position:absolute;left:-14px;top:.5em;width:6px;height:6px;border-radius:50%;background:var(--line-2)}
+#view-call .sys.good .cl-note-m::before{background:var(--plum)}
+#view-call .sys.warn .cl-note-m::before{background:var(--warn)}
+#view-call .cl-note-s{padding-left:var(--s-3);border-left:1px solid var(--line-2)}
+
+/* Ria is about to speak */
+#view-call .typing{display:grid;grid-template-columns:var(--gut) minmax(0,1fr);align-items:center}
+#view-call .typing .cl-spk .who{color:var(--plum)}
+#view-call .cl-dots{display:flex;gap:5px;padding:6px 0 6px calc(var(--s-4) + 2px)}
+#view-call .cl-dots i{width:6px;height:6px;border-radius:50%;background:var(--plum-line);animation:cl-blink 1s ease-in-out infinite}
+#view-call .cl-dots i:nth-child(2){animation-delay:.15s}
+#view-call .cl-dots i:nth-child(3){animation-delay:.3s}
+@keyframes cl-blink{50%{background:var(--plum)}}
+
+/* Rich blocks: quotes, handover */
+#view-call .rich{margin-left:calc(var(--gut) + 2px);padding-left:var(--s-4);animation:cl-in .22s ease}
+/* While the quotes are on offer the card is pinned to the top of the transcript, over the full width,
+   and the lines that follow run beneath it. */
+#view-call .rich.cl-quotes{margin-left:0;padding-left:0}
+#view-call .rich.cl-pin{position:sticky;top:calc(-1 * var(--cl-pt));z-index:2;margin:0 calc(-1 * var(--cl-px));padding:var(--s-3) var(--cl-px);background:var(--surface);border-bottom:1px solid var(--line);animation:none}
+#view-call .cl-quotes-h{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px var(--s-3);margin-bottom:var(--s-2)}
+#view-call .cl-quotes-h b{font-size:var(--t-sm);font-weight:600;color:var(--ink)}
+#view-call .cl-quotes-h span{font-size:var(--t-xs);color:var(--ink-3)}
+#view-call .quotes{display:grid;grid-template-columns:auto auto minmax(0,1fr) auto;border:1px solid var(--line);border-radius:var(--r)}
+#view-call .quote{grid-column:1/-1;display:grid;grid-template-columns:subgrid;align-items:baseline;column-gap:var(--s-4);padding:7px var(--s-4);border-top:1px solid var(--line);position:relative;transition:background .2s}
+#view-call .quote:first-child{border-top:0;border-radius:var(--r) var(--r) 0 0}
+#view-call .quote:last-child{border-radius:0 0 var(--r) var(--r)}
+#view-call .quote.current{background:var(--surface-2)}
+#view-call .quote .qn{display:flex;flex-direction:column;font-size:var(--t-sm);color:var(--ink-2);font-weight:500;line-height:1.3;min-width:6.5em}
+#view-call .cl-q-ins{font-size:var(--t-sm);font-weight:600;color:var(--ink)}
+#view-call .cl-q-hl{font-size:var(--t-sm);color:var(--ink-3);line-height:1.35}
+#view-call .quote .qp{font-size:var(--t-lg);font-weight:600;line-height:1.2;color:var(--ink);text-align:right;justify-self:end}
+#view-call .cl-q-pick{display:none;font-size:var(--t-xs);color:var(--plum);font-weight:600}
+#view-call .quote.chosen{background:var(--plum-soft);box-shadow:inset 0 0 0 2px var(--plum);border-radius:var(--r);border-top-color:transparent}
+#view-call .quote.chosen + .quote{border-top-color:transparent}
+#view-call .quote.chosen .cl-q-pick{display:inline}
+#view-call .quote.chosen .qn{color:var(--plum)}
+#view-call .quote.chosen .qp{color:var(--plum)}
+
+#view-call .cl-hand{border:1px solid var(--line);border-left:3px solid var(--plum);border-radius:0 var(--r) var(--r) 0;padding:var(--s-3) var(--s-4)}
+#view-call .cl-hand-h{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px var(--s-3);margin-bottom:var(--s-2)}
+#view-call .cl-hand-h b{font-size:var(--t-sm);font-weight:600}
+#view-call .cl-hand-h span{font-size:var(--t-xs);color:var(--ink-3)}
+#view-call .cl-hkv{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px var(--s-5);margin:0;font-size:var(--t-sm)}
+#view-call .cl-hkv > div{display:grid;grid-template-columns:8.75em minmax(0,1fr);gap:var(--s-3);min-width:0}
+#view-call .cl-hkv > .cl-hw{grid-column:1/-1}
+#view-call .rich:has(.cl-hand){container-type:inline-size}
+@container (max-width:620px){#view-call .cl-hkv{grid-template-columns:minmax(0,1fr)}}
+#view-call .cl-hkv dt{color:var(--ink-3)}
+#view-call .cl-hkv dd{margin:0;color:var(--ink)}
+#view-call .cl-hkv q{quotes:"“" "”"}
+#view-call .cl-hkv q[lang="ta"]{line-height:1.6}
+
+/* The closing note: outcome saved */
+#view-call .sys.cl-out{margin-top:var(--s-2);padding-top:var(--s-3);border-top:1px solid var(--line-2);font-size:var(--t-sm)}
+#view-call .sys.cl-out .cl-note-m{color:var(--ink);font-weight:600}
+#view-call .sys.cl-out .cl-note-m::before{background:var(--plum)}
+
+/* Idle: how the person at the keyboard takes part */
+#view-call .cl-call.is-idle .cl-tr{-webkit-mask-image:none;mask-image:none;--cl-pt:var(--s-5)}
+#view-call .cl-idle{margin:0 0 auto;padding:0 0 0 var(--gut);max-width:calc(var(--gut) + 560px)}
+#view-call .cl-idle-h{font-size:var(--t-sm);font-weight:600;margin:0 0 var(--s-2);color:var(--ink-3)}
+#view-call .cl-steps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+#view-call .cl-steps li{display:grid;grid-template-columns:32px minmax(0,1fr);gap:var(--s-2);padding:var(--s-3) 0;border-top:1px solid var(--line);color:var(--ink-2)}
+#view-call .cl-steps li:last-child{border-bottom:1px solid var(--line)}
+#view-call .cl-steps .fig{font-size:var(--t-lg);color:var(--plum);line-height:1.2}
+#view-call .cl-steps b{color:var(--ink);font-weight:600}
+
+/* ---------- Response tray: you play the customer (only during a call) ---------- */
+#view-call .cl-tray{flex:none;border-top:1px solid var(--line);padding:var(--s-3) var(--s-5) var(--s-4);background:var(--surface-2)}
+#view-call .cl-call.is-idle .cl-tray,#view-call .cl-call.is-ended .cl-tray{display:none}
+#view-call .cl-tray-h{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:var(--s-4);margin-bottom:var(--s-3)}
+#view-call .cl-tray-t{display:flex;flex-direction:column;gap:1px;min-width:0}
+#view-call .cl-tray-t b{font-size:var(--t-sm);font-weight:600}
+#view-call .cl-keys{font-size:var(--t-xs);color:var(--ink-3)}
+#view-call kbd{font-family:var(--font);font-variant-numeric:tabular-nums;font-size:var(--t-xs);font-weight:600;display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 4px;border:1px solid var(--line-2);border-bottom-width:2px;border-radius:4px;background:var(--surface);color:var(--ink-2);line-height:1}
+#view-call .cl-tray-a{display:flex;gap:var(--s-2);align-items:center}
+#view-call .cl-tray-a .btn{height:32px}
+#view-call .cl-opts{display:grid;grid-template-columns:repeat(auto-fill,minmax(172px,1fr));gap:var(--s-2)}
+#view-call .cl-opts:focus{outline:none}
+@media (max-height:860px) and (min-width:761px){
+  #view-call .opt:not(.cl-opt-q) .s{display:none}
+  #view-call .opt:not(.cl-opt-q){align-items:center;min-height:38px}
+}
+#view-call .opt.cl-opt-q .s{color:var(--ink-2);font-variant-numeric:tabular-nums}
+#view-call .opt{display:flex;gap:10px;align-items:flex-start;text-align:left;border:1px solid var(--line-2);background:var(--surface);border-radius:var(--r);padding:8px 10px;cursor:pointer;font-size:var(--t-sm);line-height:1.3;transition:border-color .12s,background .12s;animation:cl-fade .2s ease}
+@keyframes cl-fade{from{opacity:0}to{opacity:1}}
+#view-call .cl-opts:not(.cl-fresh) .opt:hover{border-color:var(--plum)}
+#view-call .cl-opts:not(.cl-fresh) .opt:hover kbd{border-color:var(--plum-line);color:var(--plum)}
+#view-call .opt .k{flex:none;margin-top:1px}
+#view-call .cl-ot{display:flex;flex-direction:column;gap:1px;min-width:0}
+#view-call .opt b{font-weight:600;color:var(--ink)}
+#view-call .opt .s{font-size:var(--t-xs);color:var(--ink-3)}
+#view-call .opt.pressed{border-color:var(--plum);background:var(--plum-soft);box-shadow:0 0 0 3px rgba(75,29,94,.22)}
+#view-call .cl-wait{grid-column:1/-1;font-size:var(--t-sm);color:var(--ink-3);padding:6px 0}
+
+/* ---------- Right column: one panel, ruled sections ---------- */
+#view-call .cl-side{padding:0 var(--s-5)}
+#view-call .cl-sec{padding:var(--s-5) 0;border-top:1px solid var(--line)}
+#view-call .cl-side > .cl-sec:first-child{border-top:0}
+#view-call .cl-sec h3{margin-bottom:var(--s-3)}
+#view-call .cl-kv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:7px var(--s-4);margin:0;font-size:var(--t-sm)}
+#view-call .cl-kv dt{color:var(--ink-3)}
+#view-call .cl-kv dd{margin:0;text-align:right;font-weight:500;color:var(--ink)}
+#view-call .cl-kv dd > span:not(.pill){display:block;font-weight:400;color:var(--ink-3);font-size:var(--t-xs)}
+#view-call .cl-kv dd > span.cl-urg{color:var(--warn);font-weight:500}
+#view-call .cl-kv dd > span.cl-q1{display:flex;justify-content:flex-end;gap:var(--s-3);font-size:var(--t-sm);color:var(--ink);font-weight:500}
+#view-call .cl-kv.cl-money{padding-bottom:var(--s-3);margin-bottom:var(--s-3);border-bottom:1px solid var(--line)}
+#view-call .cl-empty{margin:0;font-size:var(--t-sm);color:var(--ink-3)}
+
+/* Disclosures: more call data, guardrails */
+#view-call .cl-side summary{cursor:pointer;list-style:none;display:flex;align-items:baseline;gap:var(--s-2);border-radius:var(--r-sm)}
+#view-call .cl-side summary::-webkit-details-marker{display:none}
+#view-call .cl-side summary::after{content:"";width:6px;height:6px;border:solid var(--ink-3);border-width:0 1.5px 1.5px 0;transform:translateY(-2px) rotate(45deg);transition:transform .15s;flex:none}
+#view-call .cl-side details[open] > summary::after{transform:translateY(1px) rotate(-135deg)}
+#view-call .cl-more{margin-top:7px}
+#view-call .cl-more > summary{font-size:var(--t-sm);color:var(--plum);font-weight:500;padding:2px 0}
+#view-call .cl-more[open] > summary{margin-bottom:7px}
+#view-call .cl-gd > summary h3{margin:0}
+#view-call .cl-gd-n{margin-left:auto;font-size:var(--t-sm);color:var(--ink-2)}
+#view-call .cl-gd[open] > summary{margin-bottom:var(--s-3)}
+
+#view-call .cl-checks{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:9px;font-size:var(--t-sm);color:var(--ink-2)}
+#view-call .cl-checks li{display:grid;grid-template-columns:16px minmax(0,1fr);gap:10px;align-items:start}
+#view-call .cl-checks li.is-on,#view-call .cl-checks li.is-warn{color:var(--ink)}
+#view-call .cl-checks li.is-na{color:var(--ink-3)}
+#view-call .cl-na{display:block;font-size:var(--t-xs);color:var(--ink-3)}
+#view-call .cl-ck{width:16px;height:16px;border-radius:50%;margin-top:2px;position:relative;transition:background .2s,border-color .2s}
+#view-call .is-wait .cl-ck::after{content:"";position:absolute;left:5px;top:5px;width:6px;height:6px;border-radius:50%;background:var(--line-2)}
+#view-call .is-na .cl-ck{visibility:hidden}
+#view-call .is-on .cl-ck{background:var(--good)}
+#view-call .is-on .cl-ck::after{content:"";position:absolute;left:5.5px;top:3px;width:3.5px;height:7.5px;border:solid #fff;border-width:0 1.75px 1.75px 0;transform:rotate(45deg)}
+/* The one warning glyph: a filled ochre disc with a white mark (same as the call log) */
+#view-call .is-warn .cl-ck{background:var(--warn)}
+#view-call .is-warn .cl-ck::after{content:"!";position:absolute;inset:0;color:#fff;font-size:var(--t-xs);font-weight:600;line-height:16px;text-align:center}
+
+/* Messages sent */
+#view-call .cl-msghead{display:flex;justify-content:space-between;gap:var(--s-2);font-size:var(--t-xs);color:var(--ink-3);margin-bottom:var(--s-2)}
+#view-call .cl-msg + .cl-msg{margin-top:var(--s-3)}
+#view-call .cl-msg-c{display:flex;gap:var(--s-2);font-size:var(--t-xs);color:var(--ink-3);margin-bottom:4px}
+#view-call .cl-chan{font-weight:600;color:var(--ink-2)}
+#view-call .cl-bub{margin:0;background:var(--surface-2);border-color:var(--line);border-radius:12px;border-top-left-radius:3px;font-size:var(--t-sm);line-height:1.5;color:var(--ink)}
+#view-call .cl-bub[lang="ta"]{line-height:1.65}
+#view-call .cl-msg-m{display:flex;justify-content:flex-end;gap:var(--s-2);font-size:var(--t-xs);color:var(--ink-3);margin-top:3px}
+#view-call .cl-bub .cl-lnk{word-break:normal;overflow-wrap:normal}
+#view-call .cl-bub .cl-lnk > span{white-space:nowrap}
+
+/* Laptop heights: during the call the stage tightens so the transcript keeps its room. */
+@media (max-height:860px) and (min-width:761px){
+  #view-call .cl-call:not(.is-idle):not(.is-ended) .cl-stage{padding-top:var(--s-3);padding-bottom:var(--s-3)}
+  #view-call .cl-call:not(.is-idle):not(.is-ended) .cl-mid{margin-top:var(--s-2)}
+  #view-call .cl-call:not(.is-idle):not(.is-ended) .cl-name,#view-call .cl-call:not(.is-idle):not(.is-ended) .cl-timer{font-size:var(--t-2xl)}
+  #view-call .cl-call:not(.is-idle):not(.is-ended) .cl-meta{margin-top:var(--s-1)}
+  #view-call .cl-voice{margin-top:var(--s-2);min-height:36px}
+  #view-call .cl-wave{height:36px}
+  #view-call .cl-tr{--cl-pt:var(--s-5)}
+  #view-call .cl-tray{padding-top:var(--s-2);padding-bottom:var(--s-3)}
+  #view-call .cl-tray-h{margin-bottom:var(--s-2)}
+}
+
+/* ---------- Breakpoints ---------- */
+@media (max-width:1360px){
+  #view-call .cl-grid{grid-template-columns:minmax(0,1fr) 320px}
+  #view-call .cl-side{padding:0 var(--s-4)}
+}
+@media (max-width:1180px){
+  #view-call .cl-grid{grid-template-columns:minmax(0,1fr)}
+  #view-call .cl-call{position:static}
+  #view-call .cl-side{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:var(--s-6);padding:0 var(--s-5)}
+  #view-call .cl-data{grid-row:span 3}
+  #view-call .cl-side > .cl-sec:nth-child(2){border-top:0}
+  #view-call .cl-f-lang{margin-left:0}
+  #view-call .cl-f-cust{flex-basis:200px}
+  #view-call .cl-setup .seg button{padding:0 11px}
+  #view-call .cl-start{padding:0 14px}
+}
+@media (max-width:760px){
+  /* Phone: the stage comes first, the controls sit under it, then the transcript and responses.
+     During a call the stage stays at the top of the screen, and stage, transcript and responses share the
+     window (call.js sets the transcript height); the transcript scrolls inside its own box. */
+  #view-call{--gut:0px;display:flex;flex-direction:column}
+  #view-call .cl-grid,#view-call .cl-call{display:contents}
+  #view-call .cl-head{order:1;margin-bottom:var(--s-3)}
+  #view-call .cl-stage{order:2;border-radius:var(--r-lg);padding:var(--s-4)}
+  #view-call .cl-setup{order:3;margin:var(--s-4) 0;gap:var(--s-3)}
+  #view-call .cl-tr{--cl-px:var(--s-4);--cl-pt:var(--s-5);order:4;border:1px solid var(--line);border-bottom:0;border-radius:var(--r-lg) var(--r-lg) 0 0;padding:var(--cl-pt) var(--s-4) var(--s-4);height:var(--cl-trh,clamp(260px,52vh,460px));flex:none;overscroll-behavior:contain}
+  #view-call .cl-call.is-idle .cl-tr{height:auto;border-bottom:1px solid var(--line);border-radius:var(--r-lg)}
+  #view-call .cl-call.is-ended .cl-tr{border-bottom:1px solid var(--line);border-radius:var(--r-lg);height:clamp(300px,56vh,480px);margin-top:var(--s-4)}
+  #view-call .cl-tray{order:5;border:1px solid var(--line);border-radius:0 0 var(--r-lg) var(--r-lg);padding:var(--s-3) var(--s-4) var(--s-3)}
+  #view-call .cl-side{order:7;margin-top:var(--s-4);display:block;padding:0 var(--s-4)}
+  #view-call .cl-side > .cl-sec:nth-child(2){border-top:1px solid var(--line)}
+  #view-call.cl-on,#view-call.cl-on *{overflow-anchor:none}
+  #view-call.cl-on .cl-stage{position:sticky;top:var(--cl-stick,0px);z-index:6;padding:var(--s-3) var(--s-4);margin-bottom:var(--s-2)}
+  #view-call.cl-on .cl-setup{order:6;margin:var(--s-4) 0 0;padding-bottom:0;border-bottom:0}
+  #view-call.cl-on .cl-name{font-size:var(--t-xl)}
+  #view-call.cl-on .cl-timer{font-size:var(--t-xl)}
+  #view-call.cl-on .cl-mid{margin-top:var(--s-2)}
+  #view-call.cl-on .cl-meta{margin-top:2px;font-size:var(--t-xs)}
+  #view-call.cl-on .cl-env{display:none}
+  #view-call.cl-on .cl-voice{margin-top:var(--s-2);min-height:28px}
+  #view-call.cl-on .cl-wave{height:28px}
+  #view-call .cl-voice{gap:var(--s-3)}
+  #view-call .cl-wave{width:calc(40 * 6px - 3px);overflow:hidden}
+  #view-call .cl-f-cust{flex:1 1 100%;max-width:none}
+  #view-call .cl-f-start{flex:1 1 100%}
+  #view-call .cl-f-start .btn{width:100%}
+  #view-call .cl-f-na{margin-left:auto}
+  #view-call.cl-on .cl-f-cust,#view-call.cl-on .cl-f-start,#view-call.cl-on .cl-f-na{display:none}
+  #view-call .cl-name{font-size:var(--t-2xl)}
+  #view-call .cl-timer{font-size:var(--t-2xl)}
+  #view-call .cl-meta{gap:2px var(--s-3)}
+  #view-call .cl-meta > span{padding:0;border-left:0}
+  #view-call .cl-facts{grid-template-columns:minmax(0,1fr) minmax(0,1fr);row-gap:var(--s-3)}
+  #view-call .cl-facts > div:nth-child(3){grid-column:1/-1;padding-left:0;border-left:0}
+  #view-call .cl-sum-out{font-size:var(--t-2xl)}
+  #view-call .cl-sum-kv{grid-template-columns:minmax(0,1fr);row-gap:var(--s-3)}
+  #view-call .cl-sum-kv > div{padding:0;border-left:0}
+  #view-call .cl-sum-act .btn{flex:1 1 auto}
+  #view-call .line,#view-call .typing{grid-template-columns:minmax(0,1fr);gap:4px}
+  #view-call .cl-spk{flex-direction:row;gap:var(--s-2);align-items:baseline}
+  #view-call .sys,#view-call .rich{margin-left:0;padding-left:var(--s-4)}
+  #view-call .rich.cl-quotes:not(.cl-pin),#view-call .rich:has(.cl-hand){padding-left:0}
+  #view-call .sys{padding-left:calc(var(--s-4) + 2px)}
+  #view-call .cl-idle{padding:0}
+  #view-call .quotes{display:block}
+  #view-call .quote{grid-template-columns:subgrid;row-gap:0;padding:6px var(--s-3)}
+  #view-call .quote{grid-template-columns:auto minmax(0,1fr) auto;column-gap:var(--s-2)}
+  #view-call .quote .qn{grid-column:1;grid-row:1;flex-direction:row;gap:var(--s-2);align-items:baseline;min-width:0}
+  #view-call .cl-q-ins{grid-column:2;grid-row:1}
+  #view-call .cl-q-hl{grid-column:1/-1;grid-row:2;font-size:var(--t-xs)}
+  #view-call .quote .qp{grid-column:3;grid-row:1;font-size:var(--t-md)}
+  #view-call .cl-hkv{grid-template-columns:minmax(0,1fr)}
+  #view-call .cl-hkv > div{grid-template-columns:7em minmax(0,1fr)}
+  #view-call .cl-tray-h{grid-template-columns:minmax(0,1fr);gap:var(--s-2);margin-bottom:var(--s-2)}
+  #view-call .cl-opts{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  #view-call .opt{align-items:center;min-height:44px}
+  #view-call .opt:not(.cl-opt-q) .s{display:none}
+  #view-call .cl-call.is-ended .cl-meta{display:none}
+}
+@media (prefers-reduced-motion:reduce){
+  /* base.css stops all animation; call.js then draws a still voice shape while Ria speaks. */
+  #view-call .cl-wave i{transition:none}
+}

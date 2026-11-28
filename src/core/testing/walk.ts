@@ -1,0 +1,31 @@
+/* Walks every branch of a call for tests: replays the conversation from the start for each path of answers
+   and calls `visit` on every turn. Other times, language changes and the "no, another time" loop are skipped
+   unless asked for. */
+import type { Turn } from '../kernel.js';
+import type { DialogueInput } from '../types.js';
+import { createDialogue } from '../script/index.js';
+import type { ScriptDialogue } from '../script/index.js';
+
+export interface WalkOpts { maxDepth?: number; withLanguage?: boolean; skip?: (id: string, t: Turn) => boolean }
+
+export function walkDialogue(input: DialogueInput, visit: (t: Turn, d: ScriptDialogue, path: string[]) => void, opts: WalkOpts = {}): number {
+  const max = opts.maxDepth ?? 12;
+  let paths = 0;
+  const run = (path: string[]): void => {
+    const d = createDialogue(input) as ScriptDialogue;
+    paths++;
+    let t = d.start();
+    visit(t, d, []);
+    for (let i = 0; i < path.length; i++) { t = d.handle(path[i]); visit(t, d, path.slice(0, i + 1)); }
+    if (t.end || path.length >= max) return;
+    for (const o of t.expect) {
+      if (o.id === 'time') continue;
+      if (o.id.startsWith('lang:') && (!opts.withLanguage || path.some(x => x.startsWith('lang:')))) continue;
+      if (o.id === 'no' && t.expect.some(x => x.id === 'right')) continue;
+      if (opts.skip?.(o.id, t)) continue;
+      run([...path, o.id]);
+    }
+  };
+  run([]);
+  return paths;
+}

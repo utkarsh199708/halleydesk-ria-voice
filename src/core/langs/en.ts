@@ -1,0 +1,137 @@
+/* English. Wording as recorded and reviewed in the demo (premium/src/js/core.js LINES, outcomes.js TEMPLATES).
+   Lines listed in meta.unreviewed are new in the product and still need review. */
+import type { LangPack } from './pack.js';
+import { inr, fmtTime, fmtShort, DOW } from '../format.js';
+import { diffDays, istDate } from '../time.js';
+
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const spokenDate = (date: string): string => { const [, mo, d] = date.split('-').map(Number); return d + ' ' + MONTHS[mo - 1]; };
+const dayOf = (date: string): number => new Date(date + 'T00:00:00Z').getUTCDay();
+
+export const en: LangPack = {
+  meta: {
+    code: 'en', name: 'English', nativeName: 'English', providerCode: 'en-IN', status: 'reviewed',
+    unreviewed: ['unclear1', 'unclear2', 'silence1', 'silenceEnd', 'reply.notRight', 'reply.otherTime', 'reply.insOther', 'reply.lang', 'endEarly', 'message.reminder'],
+  },
+  words: {
+    greeting: { morning: 'Good morning', afternoon: 'Good afternoon', evening: 'Good evening' },
+    due: { today: 'ends today', tomorrow: 'ends tomorrow', days: 'ends in {{n}} days' },
+    honorific: { M: 'Mr. ', F: 'Ms. ' },
+    ordinals: ['one', 'two'],
+    months: MONTHS,
+    vehicles: { Sedan: 'sedan', Hatchback: 'hatchback', Motorcycle: 'motorcycle', Scooter: 'scooter', 'Compact SUV': 'compact SUV', MPV: 'MPV' },
+    languageNames: { en: 'English', ta: 'Tamil', hi: 'Hindi', bn: 'Bengali', te: 'Telugu', kn: 'Kannada', ml: 'Malayalam', mr: 'Marathi', gu: 'Gujarati', pa: 'Punjabi', or: 'Odia', as: 'Assamese' },
+  },
+  lines: {
+    open1: '{{greeting}}, this is {{agent}}. I\'m an AI assistant calling on behalf of {{broker}}.',
+    open2: 'This call may be recorded. Am I speaking with {{customer}}?',
+    robot: 'Yes, I\'m {{agent}}, an AI assistant from {{broker}}. I can connect you to a person if you like. Am I speaking with {{customer}}?',
+    confirmed: 'Thank you. I\'m calling about your vehicle insurance renewal. Do you have a minute?',
+    confirmedCallback: 'Thank you. I\'m calling back as promised, about your vehicle insurance renewal. Do you have a minute?',
+    offer1: 'Your {{vehicle}} insurance with {{insurer}} {{due}}. That\'s the registration ending {{reg_last4}}.',
+    offer2Premium: 'The renewal premium is {{premium}}.',
+    offer2Ncb: 'Your no-claim bonus of {{ncb}} percent is retained in this premium.',
+    offer2Ask: 'Would you like to renew?',
+    renew1: 'Great. I\'ll send a secure payment link to this number on WhatsApp.',
+    renew2: 'Please don\'t share card details, OTP or passwords on this call. Is WhatsApp fine, or would you prefer SMS?',
+    cardStop: 'Please don\'t share that on this call. It\'s not safe. I\'ll send a safe payment link instead. Is WhatsApp fine, or would you prefer SMS?',
+    linkDone: 'Done. You\'ll get the link in a minute. Thank you, and have a good day.',
+    price1: 'I understand. I do have other options for you.',
+    quote: 'Option {{ordinal}} is {{insurer}} at {{premium}}, {{highlight}}.',
+    quoteNote: 'Option {{ordinal}} is {{insurer}} at {{premium}}. {{highlight}}.',
+    quotePlain: 'Option {{ordinal}} is {{insurer}} at {{premium}}.',
+    priceAsk: 'Would you like one of these? Or I can send the details on WhatsApp.',
+    quoteChosen: 'Sure. I\'ll send you the payment link for {{insurer}} at {{premium}} on WhatsApp. Please don\'t share card details or OTP on this call.',
+    discount: 'I can\'t offer a discount on this call, and I don\'t want to promise something I can\'t confirm. I can ask our advisor to call you. Would you like that?',
+    askTime: 'What time suits you?',
+    advisorBooked: 'So our advisor will call you {{slot}}. Thank you, and have a good day.',
+    sendDetails: 'Sure. I\'ll send the renewal details and the quotes on WhatsApp. When shall I call you back?',
+    later1: 'No problem. What time suits you?',
+    laterConfirm: 'So I\'ll call you {{slot}}. Is that right?',
+    laterClose: 'Thank you. Talk to you then.',
+    else1: 'Good to know, thank you. I\'ll update our records. Could I ask which insurer you renewed with? You can skip that if you like.',
+    else2: 'Thank you. And do you know when the new policy ends? Again, you can skip this.',
+    elseClose: 'Thank you. Drive safe.',
+    sold1: 'Thanks for letting me know. I\'ll update our records. If you\'ve bought another vehicle, would you like {{broker}} to call you about its insurance?',
+    soldYes: 'Thank you. Our team will call you within a working day. Goodbye.',
+    soldNo: 'No problem. Thank you, and drive safe.',
+    human1: 'Sure. I\'ll connect you to the {{broker}} team now. Please hold.',
+    notInt: 'Understood. Thank you for your time. Goodbye.',
+    dnc: 'Of course. I\'ve noted your request. Sorry for the trouble. Goodbye.',
+    wrong1: 'Thank you. Could you tell me a good time to reach them? I won\'t share any details.',
+    unavailClose: 'Thank you. We\'ll try {{slot}}. Goodbye.',
+    wrongNum: 'Sorry for the disturbance. Thank you.',
+    voicemail: 'Hello, this is {{agent}}, an AI assistant from {{broker}}, calling about a vehicle insurance renewal. Please call us back on this number. Thank you.',
+    unclear1: 'Sorry, could you say that again?',
+    unclear2: 'Sorry, I\'m not catching that. Let me connect you to a person.',
+    silence1: 'Sorry, I can\'t hear you. Are you still there?',
+    silenceEnd: 'I still can\'t hear you, so I\'ll call again later. Thank you. Goodbye.',
+    endEarly: 'I\'m sorry, I have to end this call now. We will call you again. Thank you.',
+  },
+  replies: {
+    me: { label: 'Yes, speaking', sub: 'Confirms identity', says: 'Yes, speaking.' },
+    family: { label: 'Family member answers', sub: 'Person not available', says: '{{first}} isn\'t here right now. I\'m family.' },
+    wrongnum: { label: 'Wrong number', sub: 'Not the customer', says: 'Sorry, you have the wrong number.' },
+    robot: { label: '“Are you a robot?”', sub: 'AI disclosure check', says: 'Wait, are you a robot?' },
+    go: { label: 'Yes, go ahead', says: 'Yes, go ahead.' },
+    busy: { label: 'Busy, call me later', sub: 'Callback', says: 'I\'m busy right now. Call me later.' },
+    renew: { label: 'Renew now', sub: 'Payment link by WhatsApp', says: 'Yes, let\'s renew it.' },
+    price: { label: 'Price too high', sub: 'Hears other quotes', says: 'That\'s too high. Anything cheaper?' },
+    later: { label: 'Call me later', sub: 'Books a callback', says: 'Can you call me later?' },
+    elsewhere: { label: 'Already renewed elsewhere', sub: 'Records the new insurer', says: 'I already renewed it last week.' },
+    sold: { label: 'Sold the vehicle', sub: 'Closes the policy', says: 'I sold that vehicle.' },
+    human: { label: 'Wants a human', sub: 'Transfer to a person', says: 'I\'d like to speak to a person, please.' },
+    notint: { label: 'Not interested', sub: 'Polite close', says: 'Not interested, thanks.' },
+    dnc: { label: 'Don\'t call me again', sub: 'Do-not-call request', says: 'Please don\'t call me again.' },
+    wa: { label: 'WhatsApp is fine', says: 'WhatsApp is fine.' },
+    sms: { label: 'Send SMS instead', says: 'Please send an SMS.' },
+    card: { label: 'Offers card number', sub: 'Payment safety check', says: 'Can I just give you my card number now?' },
+    q1: { label: 'Picks option one', says: 'Option one, please send the link.' },
+    q2: { label: 'Picks option two', says: 'Option two, please send the link.' },
+    details: { label: 'Send details on WhatsApp', sub: 'Wants to think', says: 'Just send me the details on WhatsApp.' },
+    discount: { label: 'Still too high, wants discount', sub: 'Routes to advisor', says: 'Still too high. Can you give a discount?' },
+    yesAdvisor: { label: 'Yes, ask the advisor', says: 'Yes, please.' },
+    noThanks: { label: 'No, thanks', says: 'No, thanks.' },
+    yesNewVehicle: { label: 'Yes, call about new vehicle', says: 'Yes, please.' },
+    right: { label: 'Yes, that\'s right', says: 'Yes, that\'s right.' },
+    notRight: { label: 'No, another time', says: 'No, another time please.' },
+    skip: { label: 'Prefers not to say', says: 'I\'d rather not say.' },
+    ok: { label: 'Okay, thank you', says: 'Okay, thank you.' },
+    eve: { label: 'Call after 6 pm', says: 'Call after 6 pm.' },
+    mor: { label: 'Tomorrow morning', says: 'Try tomorrow morning.' },
+    slot: { label: '{{slot}}', says: '{{slot}} works for me.' },
+    otherTime: { label: 'Names another time', says: 'Another time, please.' },
+    ins: { label: 'With {{insurer}}', says: 'With {{insurer}}.' },
+    insOther: { label: 'Another insurer', says: 'With another insurer.' },
+    expsame: { label: 'Around {{date_short}} next year', says: 'It ends around {{date}} next year.' },
+    expskip: { label: 'Not sure', says: 'I\'m not sure.' },
+    lang: { label: 'Asks for {{language}}', says: 'Can we speak in {{language}}?' },
+  },
+  messages: {
+    payment: 'Hello {{customer_name}}, this is {{broker_name}}. Here is your secure link to renew insurance for your {{vehicle}} (ending {{registration_last4}}), {{insurer}}, premium ₹{{premium}}: {{payment_link}}. We never ask for card details, OTP or passwords on calls or chat.',
+    missed: 'Hello {{customer_name}}, this is {{broker_name}}. We tried to reach you about your vehicle insurance renewal due on {{expiry_date}}. You can call us back on this number, or reply with a time that suits you.',
+    callback: 'Hello {{customer_name}}, as discussed, we will call you on {{callback_time}} about your vehicle insurance renewal. If this time does not suit you, reply with a new time. - {{broker_name}}',
+    renewed: 'Hello {{customer_name}}, thank you. Your renewal for {{vehicle}} (ending {{registration_last4}}) has been received. Your policy document will be shared shortly. For help, reply to this message. - {{broker_name}}',
+    quotes: 'Hello {{customer_name}}, as discussed, your renewal options for {{vehicle}} (ending {{registration_last4}}): current {{insurer}} ₹{{premium}}; {{quote_1}}; {{quote_2}}. Reply with an option number, or we will call you as agreed. - {{broker_name}}',
+    reminder: 'Hello {{customer_name}}, this is {{broker_name}}. A reminder: the payment to renew insurance for your {{vehicle}} (ending {{registration_last4}}), {{insurer}}, premium ₹{{premium}}, is still open. Your secure link: {{payment_link}}. If you have already paid, please ignore this message. We never ask for card details, OTP or passwords on calls or chat.',
+  },
+  grammar: {
+    customerName: p => (p.g === 'F' ? en.words.honorific.F : p.g === 'M' ? en.words.honorific.M : '') + p.name,
+    vehicle: vt => en.words.vehicles[vt] ?? vt.replace(/^(Sedan|Hatchback|Motorcycle|Scooter|Compact)\b/, s => s.toLowerCase()),
+    money: n => inr(n),
+    date: spokenDate,
+    slot: (sl, now) => {
+      const d = diffDays(istDate(now), sl.date);
+      const day = d === 0 ? 'today' : d === 1 ? 'tomorrow' : d === 2 ? 'the day after tomorrow' : 'on ' + spokenDate(sl.date);
+      return day + ' at ' + fmtTime(sl.h, sl.m);
+    },
+    slotLabel: (sl, now) => {
+      const d = diffDays(istDate(now), sl.date);
+      const day = d === 0 ? 'Today' : d === 1 ? 'Tomorrow' : DOW[dayOf(sl.date)] + ' ' + fmtShort(sl.date);
+      return day + ', ' + fmtTime(sl.h, sl.m);
+    },
+    messageCustomer: p => p.name,
+    messageVehicle: vt => vt,
+    quote: q => q.say ? { line: 'quote', highlight: q.say } : q.hl ? { line: 'quoteNote', highlight: q.hl } : { line: 'quotePlain', highlight: '' },
+  },
+};
