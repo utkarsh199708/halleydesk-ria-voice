@@ -1,7 +1,9 @@
 /* Routes for taking an AI call in the browser over LiveKit (signed in).
 
    GET /api/voice/livekit/settings          how calls reach a person on this server, for the call stage:
-                                            { ok, voiceCall: { livekit: { mode, url }, speech } }. No keys.
+                                            { ok, voiceCall: { livekit: { mode, url }, speech } | null }. No keys.
+                                            Served by every server (null without LiveKit), so the page never
+                                            meets a missing address.
    GET /api/voice/livekit/join?callId=...   a join token for the call, for the person who started it, while the
                                             call waits for their browser: { ok, join: LiveKitJoin }. 404 while
                                             the call is not (or no longer) waiting; the page asks again.
@@ -43,15 +45,21 @@ function errorWords(err: unknown): string {
   return maskPhoneNumbers((err.name + ': ' + err.message).replace(JWT, '[token]')).slice(0, 300);
 }
 
+/** how calls reach a person on this server; voiceCall is null when they do not go over LiveKit */
+export function voiceSettingsRoute(settings: VoiceCallSettings | null): RouteDef {
+  return {
+    method: 'GET', path: '/api/voice/livekit/settings', auth: 'session',
+    async handler(req) {
+      if (!req.actor) return refuse(401, 'signed_out', 'Please sign in.');
+      const voiceCall = settings ? { livekit: { mode: settings.livekit.mode, url: settings.livekit.url }, speech: settings.speech } : null;
+      return reply(200, { ok: true, voiceCall });
+    },
+  };
+}
+
 export function livekitRoutes(o: LiveKitRouteOptions): RouteDef[] {
   return [
-    {
-      method: 'GET', path: '/api/voice/livekit/settings', auth: 'session',
-      async handler(req) {
-        if (!req.actor) return refuse(401, 'signed_out', 'Please sign in.');
-        return reply(200, { ok: true, voiceCall: { livekit: { mode: o.settings.livekit.mode, url: o.settings.livekit.url }, speech: o.settings.speech } });
-      },
-    },
+    voiceSettingsRoute(o.settings),
     {
       method: 'GET', path: '/api/voice/livekit/join', auth: 'session',
       async handler(req) {

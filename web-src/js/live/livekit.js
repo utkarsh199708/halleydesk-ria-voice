@@ -47,12 +47,15 @@ const lkLiveStartBase = liveStart;
 liveStart = function () { lkLoadSettings(); return lkLiveStartBase.apply(this, arguments); };
 
 /* ---------- starting ---------- */
-function lkMicWords(e) {
+/* what went wrong with the microphone; `during`: the call goes on with typed words only */
+function lkMicWords(e, during) {
   const n = e && e.name;
-  if (n === 'NotAllowedError' || n === 'SecurityError') return 'The microphone is blocked for this page. Allow it in your browser\'s site settings (the icon at the left of the address bar), then press Start again.';
-  if (n === 'NotFoundError' || n === 'OverconstrainedError') return 'No microphone was found. Connect one, then press Start again.';
-  if (n === 'NotReadableError' || n === 'AbortError') return 'The microphone is in use by another program or could not be opened. Close that program, then press Start again.';
-  return 'The microphone could not be opened' + (e && e.message ? ': ' + e.message : '') + '.';
+  const why = n === 'NotAllowedError' || n === 'SecurityError' ? 'blocked' : n === 'NotFoundError' || n === 'OverconstrainedError' ? 'none' : 'busy';
+  if (during) return (why === 'blocked' ? 'The microphone is blocked for this page' : why === 'none' ? 'No microphone was found' : 'The microphone could not be opened') +
+    ', so ' + lkName() + ' cannot hear you. Type what you would say below.';
+  if (why === 'blocked') return 'The microphone is blocked for this page. Allow it in your browser\'s site settings (the icon at the left of the address bar), then press Start again.';
+  if (why === 'none') return 'No microphone was found. Connect one, then press Start again.';
+  return 'The microphone is in use by another program or could not be opened. Close that program, then press Start again.';
 }
 const lcStartBase = lcStart;
 lcStart = function (no, btn, from) { return lkBrowser() ? lkStart(no, btn, from) : lcStartBase(no, btn, from); };
@@ -71,9 +74,11 @@ async function lkStart(no, btn, from) {
   try {
     let mic = null, micErr = '';
     try { mic = await LivekitClient.createLocalAudioTrack({ echoCancellation: true, noiseSuppression: true, autoGainControl: true }); }
-    catch (e) { micErr = lkMicWords(e); }
-    /* without a speech service on this server the words can be typed, so a blocked microphone does not stop the call */
-    if (!mic && !lkOffline()) { liveShowError(btn, micErr); return; }
+    catch (e) {
+      /* without a speech service on this server the words can be typed, so a missing microphone does not stop the call */
+      if (!lkOffline()) { liveShowError(btn, lkMicWords(e)); return; }
+      micErr = lkMicWords(e, true);
+    }
     const lang = lcLangFor(p);
     const r = await cmd('calls.start', { policyNo: no, lang }, { el: btn });
     if (!r.ok) { if (mic) mic.stop(); return; }
@@ -113,7 +118,7 @@ function lkSession(c, mic, micErr) {
     '<span class="lk-mic"' + (mic ? '' : ' hidden') + '><span class="lk-mic-l">Your microphone</span><span class="lk-meter" id="lkMic" aria-hidden="true"><i></i></span></span>' +
     '<button type="button" class="btn btn-sm" id="lkPlay" hidden>Play ' + esc(name) + '\'s voice</button>' +
     '<button type="button" class="btn btn-sm lk-hang" id="lkHangup">Hang up</button>' +
-    '<p class="lk-note" id="lkNote" role="alert"' + (micErr ? '' : ' hidden') + '>' + (micErr ? esc(micErr + ' Type what you would say below.') : '') + '</p>');
+    '<p class="lk-note" id="lkNote" role="alert"' + (micErr ? '' : ' hidden') + '>' + (micErr ? esc(micErr) : '') + '</p>');
   if (offline) {
     const how = !mic ? 'Your words are not heard while the microphone is blocked. Type them and press Send.'
       : sr ? 'This browser recognises what you say and sends the words to ' + name + ' (Chrome uses Google\'s speech service for this). You can also type them.'
@@ -216,10 +221,11 @@ function lkTick(s) {
   s.level.mic = lkLevel(s.an.mic); s.level.rem = lkLevel(s.an.rem);
   const bar = s.bar && s.bar.querySelector('#lkMic i');
   if (bar) bar.style.transform = 'scaleX(' + Math.min(1, s.level.mic * 5).toFixed(3) + ')';
-  const c = LC.calls[s.callId];
-  const speaking = s.level.rem > 0.02 || s.riaActive;
-  if (speaking && c) c.speakUntil = Math.max(c.speakUntil || 0, Date.now() + 250);
-  if (s.state !== 'connecting') lkSetState(s, speaking ? 'speaking' : 'listening');
+  /* her real audio decides, for the waveform too (call.js otherwise guesses from the length of each line) */
+  const now = Date.now();
+  if (s.level.rem > 0.02 || s.riaActive) s.hold = now + 250;
+  const c = LC.calls[s.callId]; if (c) c.speakUntil = s.hold || 0;
+  if (s.state !== 'connecting') lkSetState(s, (s.hold || 0) > now ? 'speaking' : 'listening');
 }
 function lkEnd(s, how) {
   if (s.ended) return;

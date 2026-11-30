@@ -5,7 +5,7 @@ import type { Actor } from '../../src/core/kernel.js';
 import type { Policy } from '../../src/core/types.js';
 import type { CallStart } from '../../src/core/types.calls.js';
 import { MemoryStore } from '../../src/core/testing/memory-store.js';
-import { livekitRoutes, voiceCallSettings, type VoiceCallSettings } from '../../src/server/http/livekit-routes.js';
+import { livekitRoutes, voiceCallSettings, voiceSettingsRoute, type VoiceCallSettings } from '../../src/server/http/livekit-routes.js';
 import type { RouteDef } from '../../src/server/contracts.js';
 import type { HeardTextBus, LiveKitCalls, LiveKitJoin } from '../../src/voice/livekit/contracts.js';
 
@@ -138,6 +138,12 @@ describe('GET /api/voice/livekit/settings', () => {
     expect(r.status).toBe(200);
     expect(r.json).toEqual({ ok: true, voiceCall: { livekit: { mode: 'browser', url: 'ws://127.0.0.1:7880' }, speech: 'offline' } });
     expect((await get(routes, '/api/voice/livekit/settings', undefined)).status).toBe(401);
+  });
+
+  it('answers null on a server whose calls do not go over LiveKit', async () => {
+    const r = await get([voiceSettingsRoute(null)], '/api/voice/livekit/settings', POSP);
+    expect(r.status).toBe(200);
+    expect(r.json).toEqual({ ok: true, voiceCall: null });
   });
 
   it('is made from the configuration only when LiveKit is set', () => {
