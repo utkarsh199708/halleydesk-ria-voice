@@ -8,14 +8,22 @@
    audio cache in <DATA_DIR>/audio, understanding by rules and then the configured
    OpenAI-compatible model (or Sarvam's chat model), the configured carrier, and recordings in
    <DATA_DIR>/recordings when RECORD_CALLS is on. The team's number for transfers is the
-   carrier account setting transferTo (CARRIER_ACCOUNT_TRANSFER_TO). */
+   carrier account setting transferTo (CARRIER_ACCOUNT_TRANSFER_TO).
+
+   CARRIER=livekit: the LiveKit carrier runs in this process (one room per call). LIVEKIT_MODE=browser connects
+   a person's own browser and dials nobody; LIVEKIT_MODE=sip dials through a LiveKit SIP trunk. SPEECH=offline
+   (browser calls only) replaces Sarvam with offline speech: the browser's words and the recorded voice pack. */
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { CallRequest, VoiceRuntime } from '../../core/kernel.js';
 import { createDialogue } from '../../core/script/index.js';
 import { closingLine } from '../../core/langs/index.js';
 import type { ChatModel, NativeVoice, VoiceHttp } from '../../voice/contracts.js';
+import { NotConfiguredError } from '../../voice/contracts.js';
+import { displayText } from '../../core/format.js';
 import {
-  createNativeVoice, fileRecordings, realClock, SimulatedVoiceRuntime, voiceSelfCheck,
+  createNativeVoice, fileRecordings, looksLike1600, realClock, SimulatedVoiceRuntime, voiceSelfCheck,
   type CarrierName, type CheckItem, type Clock, type SimCustomer, type VoiceLog,
 } from '../../voice/index.js';
 import { createNlu } from '../../voice/nlu/index.js';
@@ -25,6 +33,8 @@ import { createVoice } from '../../voice/voice.js';
 import { OpenAiCompatibleChat, SarvamChat, SarvamSpeechToText, SarvamVoice, type BulbulModel } from '../../voice/providers/index.js';
 import type { AppConfig, ServerDeps } from '../contracts.js';
 import type { LiveKitCalls } from '../../voice/livekit/contracts.js';
+import { createLiveKitSdk, LiveKitCarrier, type LiveKitSdk } from '../../voice/livekit/index.js';
+import { createOfflineSpeech } from '../../voice/offline/index.js';
 import type { CallTracker } from '../scheduler/context.js';
 
 export interface SimulatorOptions {
@@ -64,22 +74,38 @@ export function buildSimulator(config: AppConfig, log: ServerDeps['log'], calls:
   });
 }
 
-export function buildNative(config: AppConfig, log: ServerDeps['log']): BuiltVoice {
+/** what tests put in place of the configured parts */
+export interface NativeOverrides {
+  /** CARRIER=livekit: a LiveKit SDK instead of the real one (no network in tests) */
+  livekitSdk?: LiveKitSdk;
+}
+
+export function buildNative(config: AppConfig, log: ServerDeps['log'], o: NativeOverrides = {}): BuiltVoice {
   const v = config.voice;
   const logger = { debug: (o: object, m: string) => log.debug(o, m), info: (o: object, m: string) => log.info(o, m), warn: (o: object, m: string) => log.warn(o, m), error: (o: object, m: string) => log.error(o, m) };
-  const stt = new SarvamSpeechToText({ apiKey: v.sarvamApiKey, logger });
-  const tts = new SarvamVoice({ apiKey: v.sarvamApiKey, logger, voice: { model: v.ttsModel as BulbulModel, speaker: v.ttsSpeaker, pace: v.ttsPace } });
+  const livekit = v.carrier === 'livekit' ? livekitCarrier(config, log, o) : undefined;
+  const offline = v.speech === 'offline';
+  if (offline && !(livekit && livekit.mode === 'browser')) throw new NotConfiguredError('CARRIER=livekit with LIVEKIT_MODE=browser (SPEECH=offline works only with it)');
+  const speech = offline
+    ? createOfflineSpeech({ packDir: voicePackDir(), heard: livekit!.heard })
+    : {
+      stt: new SarvamSpeechToText({ apiKey: v.sarvamApiKey, logger }),
+      tts: new SarvamVoice({ apiKey: v.sarvamApiKey, logger, voice: { model: v.ttsModel as BulbulModel, speaker: v.ttsSpeaker, pace: v.ttsPace } }),
+    };
+  const { stt, tts } = speech;
   const voice = createVoice({ tts, cache: audioCacheFor(config.dataDir), logger });
   const model: ChatModel | undefined = v.llm
     ? new OpenAiCompatibleChat({ baseUrl: v.llm.baseUrl, apiKey: v.llm.apiKey, model: v.llm.model, auth: 'bearer', logger })
     : v.sarvamApiKey ? new SarvamChat({ apiKey: v.sarvamApiKey, logger }) : undefined;
   const nlu = createNlu({ ...(model ? { model } : {}), logger });
   const transferTo = v.carrierAccount?.transferTo;
+  const browserCalls = livekit?.mode === 'browser';
   const native = createNativeVoice({
     carrier: v.carrier as CarrierName,
     carrierAccount: v.carrierAccount,
     publicUrl: config.publicUrl,
-    callerId: v.callerId,
+    // a browser call dials nobody, so it has no caller id; the runtime still asks for one and the carrier ignores it
+    callerId: v.callerId ?? (browserCalls ? BROWSER_CALLER_ID : undefined),
     maxConcurrentCalls: v.maxConcurrentCalls,
     recordCalls: v.recordCalls,
     ...(transferTo ? { transferTo } : {}),
@@ -88,13 +114,77 @@ export function buildNative(config: AppConfig, log: ServerDeps['log']): BuiltVoi
     // a call that must end early (a speech or voice service failed) says the approved closing line of its language
     closingLine,
     ...(v.recordCalls ? { saveRecording: fileRecordings(config.dataDir) } : {}),
+    ...(livekit ? { carrier: livekit } : {}),
   });
+  if (livekit) {
+    // the customer's browser shows what Ria says (captions, and the lines the voice pack has no recording of)
+    native.runtime.onEvent((e) => {
+      if (e.type !== 'line') return;
+      const line = e.data as { text?: unknown; lang?: unknown };
+      if (typeof line.text === 'string' && typeof line.lang === 'string') livekit.sendLine(e.callId, { text: displayText(line.text), lang: line.lang });
+    });
+  }
+  const sarvamSet = !offline && !!v.sarvamApiKey;
   const checks = voiceSelfCheck({
-    carrier: v.carrier as CarrierName, carrierAccount: v.carrierAccount, publicUrl: config.publicUrl, callerId: v.callerId,
+    ...(livekit ? {} : { carrier: v.carrier as CarrierName, callerId: v.callerId }),
+    carrierAccount: v.carrierAccount, publicUrl: config.publicUrl,
     maxConcurrentCalls: v.maxConcurrentCalls, recordCalls: v.recordCalls,
-  }, { stt: v.sarvamApiKey ? stt : null, tts: v.sarvamApiKey ? tts : null, model: model ?? null });
-  checks.push(transferTo
-    ? { part: 'Transfer to a person', ok: true, detail: 'Live transfers go to the number in CARRIER_ACCOUNT_TRANSFER_TO, when the carrier can transfer.' }
-    : { part: 'Transfer to a person', ok: false, detail: 'No transfer number (CARRIER_ACCOUNT_TRANSFER_TO): a customer who asks for a person hears the handover line, the call ends and the team gets the handover.' });
-  return { runtime: native.runtime, native, http: native.http, checks };
+  }, { stt: sarvamSet || offline ? stt : null, tts: sarvamSet || offline ? tts : null, model: model ?? null });
+  const all = livekit ? [...livekitChecks(config), ...checks.filter((c) => c.part !== 'Carrier' && c.part !== 'Caller id')] : checks;
+  if (offline) all.push({ part: 'Speech', ok: true, detail: 'Offline: the customer\'s words are recognised or typed in their browser, and Ria speaks from the recorded voice pack. Lines that are not in the pack are shown as text only.' });
+  all.push(browserCalls
+    ? { part: 'Transfer to a person', ok: true, detail: 'Browser calls are not transferred: a customer who asks for a person hears the handover line, the call ends and the team gets the handover.' }
+    : transferTo
+      ? { part: 'Transfer to a person', ok: true, detail: 'Live transfers go to the number in CARRIER_ACCOUNT_TRANSFER_TO, when the carrier can transfer.' }
+      : { part: 'Transfer to a person', ok: false, detail: 'No transfer number (CARRIER_ACCOUNT_TRANSFER_TO): a customer who asks for a person hears the handover line, the call ends and the team gets the handover.' });
+  return { runtime: native.runtime, native, http: native.http, checks: all, ...(livekit ? { livekit } : {}) };
+}
+
+/** what the runtime is given as the caller id of a browser call; never dialled */
+export const BROWSER_CALLER_ID = 'browser-call';
+
+function livekitCarrier(config: AppConfig, log: ServerDeps['log'], o: NativeOverrides): LiveKitCarrier {
+  const lk = config.voice.livekit;
+  if (!lk) throw new NotConfiguredError('The LiveKit server (LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET)');
+  const sdk = o.livekitSdk ?? createLiveKitSdk({ url: lk.url, apiKey: lk.apiKey, apiSecret: lk.apiSecret });
+  return new LiveKitCarrier({
+    settings: { ...lk }, sdk, log: voiceLog(log),
+    // LiveKit's own limit on a SIP call sits a little above the runtime's ten minutes, as a backstop if this process stops
+    maxCallSec: 11 * 60,
+  });
+}
+
+/** the start-up lines for LiveKit; the LiveKit server itself is reached on the first call, not at start-up */
+function livekitChecks(config: AppConfig): CheckItem[] {
+  const lk = config.voice.livekit!;
+  const out: CheckItem[] = [];
+  if (lk.mode === 'browser') {
+    out.push({ part: 'Carrier', ok: true, detail: 'LiveKit at ' + lk.url + ', browser calls: a person\'s own browser joins the call and nobody is dialled. The LiveKit server is reached on the first call.' });
+    // a page served over https may not open a ws:// connection (except to localhost)
+    const insecure = /^(ws|http):\/\//.test(lk.publicUrl) && !/^(ws|http):\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(lk.publicUrl);
+    out.push(config.publicUrl.startsWith('https://') && insecure
+      ? { part: 'LiveKit address for browsers', ok: false, detail: 'Browsers join at ' + lk.publicUrl + ', but pages from ' + config.publicUrl + ' cannot open an unencrypted connection. Set LIVEKIT_PUBLIC_URL to a wss:// address.' }
+      : { part: 'LiveKit address for browsers', ok: true, detail: 'Browsers join at ' + lk.publicUrl + '.' });
+    out.push({ part: 'Caller id', ok: true, detail: 'Not used: browser calls dial nobody.' });
+  } else {
+    out.push({ part: 'Carrier', ok: !!lk.sipTrunkId, detail: lk.sipTrunkId
+      ? 'LiveKit at ' + lk.url + ', phone calls through the SIP trunk ' + lk.sipTrunkId + '. The LiveKit server and the trunk are reached on the first call.'
+      : 'LiveKit phone calls need the outbound SIP trunk id (LIVEKIT_SIP_TRUNK_ID).' });
+    const cid = config.voice.callerId ?? '';
+    out.push(!cid
+      ? { part: 'Caller id', ok: false, detail: 'No caller id is set. Insurance intermediaries must call from their own 1600-series number.' }
+      : looksLike1600(cid)
+        ? { part: 'Caller id', ok: true, detail: 'A 1600-series number is set; the SIP trunk must be allowed to send it.' }
+        : { part: 'Caller id', ok: false, detail: 'The caller id is set but is not a 1600-series number. Service and transactional calls by insurance intermediaries must come from one (TRAI, from 15 February 2026).' });
+  }
+  return out;
+}
+
+/** the recorded voice pack: built into the web app (src/web/dist/voice) or its source (web-src/voice) */
+export function voicePackDir(): string {
+  const found = ['../../web/dist/voice', '../../../src/web/dist/voice', '../../../web-src/voice']
+    .map((rel) => fileURLToPath(new URL(rel, import.meta.url)))
+    .find((dir) => existsSync(join(dir, 'index.json')));
+  if (!found) throw new NotConfiguredError('The recorded voice pack (src/web/dist/voice or web-src/voice, made by tools/voice-pack.mjs)');
+  return found;
 }
