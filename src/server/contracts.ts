@@ -37,7 +37,7 @@ export interface AppConfig {
   logLevel: 'debug' | 'info' | 'warn' | 'error';
   voice: {
     mode: 'simulated' | 'native';
-    carrier?: 'loopback' | 'twilio' | 'plivo' | 'vobiz' | 'exotel';
+    carrier?: 'loopback' | 'twilio' | 'plivo' | 'vobiz' | 'exotel' | 'livekit';
     /** the broker's caller id (for insurance intermediaries a 1600-series number) */
     callerId?: string;
     carrierAccount?: Record<string, string>;
@@ -49,6 +49,21 @@ export interface AppConfig {
     /** optional OpenAI-compatible endpoint for understanding; defaults to the speech provider's chat model */
     llm?: { baseUrl: string; apiKey: string; model: string };
     recordCalls: boolean;
+    /** 'sarvam': Sarvam speech to text and voice. 'offline': demo without a key, browser calls only:
+        Ria speaks from the recorded voice pack and the customer's words come from the browser */
+    speech?: 'sarvam' | 'offline';
+    /** CARRIER=livekit: the LiveKit server and how calls reach the customer */
+    livekit?: {
+      /** where this server reaches LiveKit (ws://, wss://, http:// or https://) */
+      url: string;
+      apiKey: string;
+      apiSecret: string;
+      /** where browsers reach LiveKit; the same as url unless set */
+      publicUrl: string;
+      /** 'browser': a person's own browser joins the call (demo and testing; nobody is dialled). 'sip': a phone call over a SIP trunk */
+      mode: 'browser' | 'sip';
+      sipTrunkId?: string;
+    };
   };
   messaging: {
     whatsapp: 'log' | 'meta';

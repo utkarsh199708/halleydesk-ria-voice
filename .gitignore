@@ -8,3 +8,6 @@ src/web/dist/
 test/e2e/shots/
 __pycache__/
 *.pyc
+
+# LiveKit server binary fetched by tools/livekit/server.mjs
+tools/livekit/bin/

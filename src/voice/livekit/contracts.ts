@@ -1,0 +1,73 @@
+/* Shared contract for calls over LiveKit (written first, so the carrier, the browser screen, offline speech and
+   the end-to-end tests can be built in parallel against it).
+
+   One call = one LiveKit room named roomName(callId). Ria's side is a server participant (identity RIA_IDENTITY)
+   that the LiveKit carrier runs in this process; the customer is CUSTOMER_IDENTITY: a browser (mode 'browser')
+   or a phone line joined through a SIP trunk (mode 'sip').
+
+   The carrier bridges audio both ways into the native runtime's MediaStream, so the existing CallSession
+   (voice activity, speech to text, understanding, the approved lines, barge-in, recordings) runs unchanged. */
+import type { LangCode } from '../../core/kernel.js';
+
+export type LiveKitMode = 'browser' | 'sip';
+
+export interface LiveKitSettings {
+  /** where this server reaches LiveKit: ws://, wss://, http:// or https:// */
+  url: string;
+  apiKey: string;
+  apiSecret: string;
+  /** where browsers reach LiveKit (the same as url unless set) */
+  publicUrl: string;
+  mode: LiveKitMode;
+  /** mode 'sip': the outbound trunk (lk sip outbound create) */
+  sipTrunkId?: string;
+}
+
+export const RIA_IDENTITY = 'ria';
+export const CUSTOMER_IDENTITY = 'customer';
+/** the data topic on which the customer's browser sends the words it recognised or the person typed */
+export const HEARD_TOPIC = 'ria.heard';
+/** the data topic on which Ria's side tells the browser what she is saying (for captions) */
+export const LINE_TOPIC = 'ria.line';
+/** LiveKit room names allow letters, digits, '-' and '_' */
+export const roomName = (callId: string): string => 'ria-' + callId.replace(/[^A-Za-z0-9_-]/g, '_');
+
+/** what the customer's browser sends on HEARD_TOPIC, JSON-encoded */
+export interface HeardMessage {
+  text: string;
+  /** recognised language, when the browser knows it */
+  lang?: LangCode;
+  /** 'speech': recognised by the browser from the microphone; 'typed': the person typed or clicked it */
+  source: 'speech' | 'typed';
+}
+
+/** what Ria's side sends on LINE_TOPIC, JSON-encoded */
+export interface LineMessage { text: string; lang: LangCode }
+
+/** what the browser needs to join a call */
+export interface LiveKitJoin {
+  url: string;
+  token: string;
+  room: string;
+  identity: string;
+  /** seconds the token is valid */
+  ttlSec: number;
+}
+
+/** the customer's words as their browser recognised or typed them, per call (offline speech reads these) */
+export interface HeardTextBus {
+  publish(callId: string, msg: HeardMessage): void;
+  /** the next message for this call that arrives within timeoutMs (or one already waiting); null when none came */
+  next(callId: string, timeoutMs: number): Promise<HeardMessage | null>;
+  /** drop everything held for this call */
+  clear(callId: string): void;
+}
+
+/** what the server's HTTP layer may ask of the LiveKit carrier */
+export interface LiveKitCalls {
+  readonly mode: LiveKitMode;
+  /** a token for the browser of the person who started this call; null when the call is not waiting for a browser */
+  joinFor(callId: string): Promise<LiveKitJoin | null>;
+  /** the browser's words for offline speech (always present, empty when nothing is sent) */
+  readonly heard: HeardTextBus;
+}

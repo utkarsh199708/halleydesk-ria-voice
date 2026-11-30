@@ -24,7 +24,7 @@ export interface LoadedConfig {
 
 type Env = Record<string, string | undefined>;
 
-const CARRIERS = ['loopback', 'twilio', 'plivo', 'vobiz', 'exotel'] as const;
+const CARRIERS = ['loopback', 'twilio', 'plivo', 'vobiz', 'exotel', 'livekit'] as const;
 const DATA_KEY_HELP = 'Create one with: openssl rand -base64 32';
 
 const blankToUndefined = (v: unknown) => (typeof v === 'string' && v.trim() === '' ? undefined : typeof v === 'string' ? v.trim() : v);
@@ -63,6 +63,14 @@ const envSchema = z.object({
   CALLER_ID: opt,
   MAX_CONCURRENT_CALLS: intIn('MAX_CONCURRENT_CALLS', 1, 500),
   RECORD_CALLS: flag('RECORD_CALLS'),
+
+  LIVEKIT_URL: opt,
+  LIVEKIT_API_KEY: opt,
+  LIVEKIT_API_SECRET: opt,
+  LIVEKIT_PUBLIC_URL: opt,
+  LIVEKIT_MODE: oneOf('LIVEKIT_MODE', ['browser', 'sip'] as const),
+  LIVEKIT_SIP_TRUNK_ID: opt,
+  SPEECH: oneOf('SPEECH', ['sarvam', 'offline'] as const),
 
   SARVAM_API_KEY: opt,
   TTS_MODEL: opt,
@@ -192,12 +200,28 @@ export function loadConfigWithNotes(env: Env): LoadedConfig {
 
   /* ---- voice and carrier ---- */
   const voiceMode = e.VOICE_MODE ?? 'simulated';
+  const livekitMode = e.LIVEKIT_MODE ?? 'browser';
+  /* a LiveKit call in browser mode connects a person's own browser, not a phone: nobody is dialled */
+  const browserCalls = e.CARRIER === 'livekit' && livekitMode === 'browser';
+  const speech = e.SPEECH ?? 'sarvam';
   if (voiceMode === 'native') {
-    if (demo) problems.push('VOICE_MODE=native cannot be used with DEMO=true: demo mode never dials');
+    if (demo && !browserCalls) problems.push('VOICE_MODE=native cannot be used with DEMO=true: demo mode never dials (only CARRIER=livekit with LIVEKIT_MODE=browser, which dials nobody, can be used in demo mode)');
     need('CARRIER', 'when VOICE_MODE=native: the telephony carrier (' + CARRIERS.join(', ') + ')');
-    if (e.CARRIER !== 'loopback') need('CALLER_ID', 'when VOICE_MODE=native: the number customers see, in +91 form');
-    need('SARVAM_API_KEY', 'when VOICE_MODE=native: the speech and voice provider key');
+    if (e.CARRIER !== 'loopback' && !browserCalls) need('CALLER_ID', 'when VOICE_MODE=native: the number customers see, in +91 form');
+    if (speech === 'sarvam') need('SARVAM_API_KEY', 'when VOICE_MODE=native: the speech and voice provider key (or SPEECH=offline with LIVEKIT_MODE=browser for a demo without a key)');
+    if (speech === 'offline' && !browserCalls) problems.push('SPEECH=offline works only with CARRIER=livekit and LIVEKIT_MODE=browser: the words are recognised in the browser and Ria speaks from the recorded voice pack');
+    if (e.CARRIER === 'livekit') {
+      need('LIVEKIT_URL', 'when CARRIER=livekit: the LiveKit server address, for example ws://127.0.0.1:7880 or wss://<project>.livekit.cloud');
+      need('LIVEKIT_API_KEY', 'when CARRIER=livekit');
+      need('LIVEKIT_API_SECRET', 'when CARRIER=livekit');
+      if (livekitMode === 'sip') need('LIVEKIT_SIP_TRUNK_ID', 'when LIVEKIT_MODE=sip: the outbound SIP trunk id (lk sip outbound create)');
+    }
   }
+  for (const n of ['LIVEKIT_URL', 'LIVEKIT_PUBLIC_URL'] as const) {
+    const v = e[n];
+    if (v && !['ws:', 'wss:', 'http:', 'https:'].includes(parseUrl(v)?.protocol ?? '')) problems.push(n + ' must start with ws://, wss://, http:// or https://');
+  }
+  if (e.SPEECH && voiceMode !== 'native') problems.push('SPEECH is only used with VOICE_MODE=native');
   if (e.CALLER_ID && !/^\+[1-9]\d{7,14}$/.test(e.CALLER_ID)) problems.push('CALLER_ID must be a phone number in international form, for example +911600123456');
   const llmParts = [e.LLM_BASE_URL, e.LLM_API_KEY, e.LLM_MODEL].filter(Boolean).length;
   if (llmParts > 0 && llmParts < 3) problems.push('LLM_BASE_URL, LLM_API_KEY and LLM_MODEL must be set together, or none of them');
@@ -260,6 +284,12 @@ export function loadConfigWithNotes(env: Env): LoadedConfig {
       ttsPace: e.TTS_PACE ?? 1,
       llm: e.LLM_BASE_URL && e.LLM_API_KEY && e.LLM_MODEL ? { baseUrl: e.LLM_BASE_URL, apiKey: e.LLM_API_KEY, model: e.LLM_MODEL } : undefined,
       recordCalls: isTrue(e.RECORD_CALLS),
+      speech,
+      ...(e.CARRIER === 'livekit' && e.LIVEKIT_URL && e.LIVEKIT_API_KEY && e.LIVEKIT_API_SECRET ? { livekit: {
+        url: e.LIVEKIT_URL, apiKey: e.LIVEKIT_API_KEY, apiSecret: e.LIVEKIT_API_SECRET,
+        publicUrl: e.LIVEKIT_PUBLIC_URL ?? e.LIVEKIT_URL, mode: livekitMode,
+        ...(e.LIVEKIT_SIP_TRUNK_ID ? { sipTrunkId: e.LIVEKIT_SIP_TRUNK_ID } : {}),
+      } } : {}),
     },
     messaging: {
       whatsapp,
@@ -280,6 +310,8 @@ export function loadConfigWithNotes(env: Env): LoadedConfig {
   };
   if (!config.databaseUrl) notes.push(config.dataDir === ':memory:' ? 'Database: built-in, in memory (nothing is kept after the process stops).' : `Database: built-in, stored in ${config.dataDir}.`);
   if (voiceMode === 'simulated') notes.push('Calls are simulated: nobody is dialled (VOICE_MODE=simulated).');
+  if (voiceMode === 'native' && browserCalls) notes.push('Calls go to a browser over LiveKit: nobody is dialled (CARRIER=livekit, LIVEKIT_MODE=browser).');
+  if (voiceMode === 'native' && speech === 'offline') notes.push('Speech is offline: Ria speaks from the recorded voice pack and the customer\'s words are recognised or typed in the browser (SPEECH=offline). Lines that are not in the pack are shown as text only.');
   return { config, notes, trustProxy, host: e.HOST ?? '0.0.0.0' };
 }
 
