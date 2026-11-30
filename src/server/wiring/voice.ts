@@ -24,6 +24,7 @@ import { recordedLineSeconds } from './recorded.js';
 import { createVoice } from '../../voice/voice.js';
 import { OpenAiCompatibleChat, SarvamChat, SarvamSpeechToText, SarvamVoice, type BulbulModel } from '../../voice/providers/index.js';
 import type { AppConfig, ServerDeps } from '../contracts.js';
+import type { LiveKitCalls } from '../../voice/livekit/contracts.js';
 import type { CallTracker } from '../scheduler/context.js';
 
 export interface SimulatorOptions {
@@ -37,6 +38,8 @@ export interface SimulatorOptions {
 
 export interface BuiltVoice {
   runtime: VoiceRuntime;
+  /** CARRIER=livekit: browser join tokens and the browser's words (for the HTTP routes) */
+  livekit?: LiveKitCalls;
   simulator?: SimulatedVoiceRuntime;
   native?: NativeVoice;
   http?: VoiceHttp;

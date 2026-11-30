@@ -305,7 +305,7 @@ export class CallSession {
     this.setState('thinking');
     this.lastHeardSec = Math.max(0, (u.startedAt - this.o.answeredAt) / 1000);
     const heard = await this.ender.race(this.within(
-      this.o.stt.transcribe(u.audio, u.format, { langHint: this.d.lang }), this.t.sttTimeoutMs, 'speech to text'));
+      this.o.stt.transcribe(u.audio, u.format, { langHint: this.d.lang, callId: this.o.callId }), this.t.sttTimeoutMs, 'speech to text'));
     this.usage.sttSec += heard.audioSec > 0 ? heard.audioSec : durationMs(u.audio.length, u.format) / 1000;
     this.followLanguage(heard);
 
