@@ -1,0 +1,41 @@
+/* =====================================================================
+   A call taken in this browser (live/livekit.js), on the Live call stage.
+   The bar sits on the dark plum stage under Ria's waveform: the call's state,
+   the person's microphone level (never marigold: marigold is Ria's voice),
+   and Hang up. The words panel sits above the response tray, on the light desk.
+   ===================================================================== */
+#view-call .lk-bar{order:3;display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-2) var(--s-4);margin-top:var(--s-3);padding-top:var(--s-3);border-top:1px solid var(--dark-line);font-size:var(--t-sm);color:var(--on-dark-2)}
+#view-call .lk-state{display:inline-flex;align-items:center;gap:8px;font-weight:600;color:var(--on-dark);min-width:9em}
+#view-call .lk-state::before{content:"";width:8px;height:8px;border-radius:50%;flex:none;border:1.5px solid var(--on-dark-2);box-sizing:border-box}
+#view-call .lk-state[data-state="speaking"]::before{background:var(--marigold);border-color:var(--marigold)}
+#view-call .lk-state[data-state="listening"]::before{background:color-mix(in srgb,var(--good) 55%,#fff);border-color:transparent}
+#view-call .lk-state[data-state="ended"],#view-call .lk-state[data-state="failed"]{color:var(--on-dark-2);font-weight:500}
+#view-call .lk-mic{display:inline-flex;align-items:center;gap:var(--s-2)}
+#view-call .lk-mic[hidden]{display:none}
+#view-call .lk-meter{position:relative;display:inline-block;width:96px;height:6px;border-radius:3px;background:var(--dark-line);overflow:hidden}
+#view-call .lk-meter i{position:absolute;inset:0;background:var(--on-dark);transform-origin:left center;transform:scaleX(0);transition:transform .08s linear}
+#view-call .lk-hang{margin-left:auto}
+#view-call .cl-stage .btn.lk-hang{border-color:#f08a80;color:#ffd9d4}
+#view-call .cl-stage .btn.lk-hang:hover{background:rgba(240,138,128,.16)}
+#view-call .lk-note{flex-basis:100%;margin:0;font-size:var(--t-sm);line-height:1.45;color:var(--marigold-soft);max-width:72ch}
+#view-call .lk-note[hidden]{display:none}
+
+#view-call .lk-say{flex:none;border-top:1px solid var(--line);padding:var(--s-3) var(--s-5);background:var(--surface)}
+#view-call .lk-say-h{display:flex;flex-wrap:wrap;gap:2px var(--s-3);align-items:baseline;margin:0 0 var(--s-2);font-size:var(--t-sm);color:var(--ink-3)}
+#view-call .lk-say-h b{font-weight:600;color:var(--ink)}
+#view-call .lk-say-row{display:flex;gap:var(--s-2);align-items:center}
+#view-call .lk-say-row .search{flex:1 1 auto;min-width:0;height:36px}
+#view-call .lk-say-row .btn{height:36px;padding:0 16px}
+#view-call .lk-quick{display:flex;flex-wrap:wrap;gap:6px;margin-top:var(--s-2)}
+#view-call .lk-quick .btn{white-space:normal;text-align:left}
+#view-call .lk-last{margin:var(--s-2) 0 0;font-size:var(--t-xs);color:var(--ink-3);min-height:16px}
+#view-call .lk-last:empty{display:none}
+
+@media (max-width:760px){
+  #view-call .lk-say{order:5;border:1px solid var(--line);border-bottom:0;padding:var(--s-3) var(--s-4)}
+  #view-call .lk-meter{width:64px}
+  #view-call .lk-state{min-width:0}
+}
+@media (prefers-reduced-motion:reduce){
+  #view-call .lk-meter i{transition:none}
+}
