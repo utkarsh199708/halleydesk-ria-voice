@@ -120,7 +120,9 @@ async function startCall(ctx: OpsContext, jobId: string, e: Extract<Effect, { ty
     return { postponeUntil: new Date(now.getTime() + BUSY_WAIT_SEC * 1000), note: 'all ' + ctx.config.voice.maxConcurrentCalls + ' lines are busy; the call waits for one to end' };
   }
   let to = '';
-  if (ctx.native) {
+  // a LiveKit browser call connects a person's own browser and dials nobody, so no number is read
+  const dials = !(ctx.config.voice.carrier === 'livekit' && ctx.config.voice.livekit?.mode === 'browser');
+  if (ctx.native && dials) {
     to = (await ctx.vault.get(e.policyNo)) ?? '';
     if (!to) {
       await ctx.report(failedReport(e, now, 'No phone number is stored for ' + v.name + '. Load the renewal list again with the customer\'s mobile number, then start the call.'));
