@@ -32,6 +32,8 @@ import { maskPhoneNumbers, scrubPhones } from '../vault.js';
 import { operationRoutes } from '../webhooks/index.js';
 import { dynamicStatus, staticStatus } from './status.js';
 import { buildNative, buildSimulator, type SimulatorOptions } from './voice.js';
+import { livekitRoutes, voiceCallSettings, voiceSettingsRoute } from '../http/livekit-routes.js';
+import type { RouteDef } from '../contracts.js';
 
 /** what tests (and tools) may put in place of the configured parts */
 export interface OpsOverrides {
@@ -84,6 +86,7 @@ export async function createOperationsWith(deps: ServerDeps, o: OpsOverrides = {
   let voiceHttp: VoiceHttp | undefined;
   let closeVoice: (() => Promise<void>) | undefined;
   let native = false;
+  let browserRoutes: RouteDef[] = [voiceSettingsRoute(null)];
   let voiceChecks: ReturnType<typeof buildNative>['checks'] = [];
   if (o.voice) {
     runtime = o.voice.runtime; native = !!o.voice.native; voiceHttp = o.voice.http;
@@ -94,6 +97,8 @@ export async function createOperationsWith(deps: ServerDeps, o: OpsOverrides = {
     const built = buildNative(config, log);
     runtime = built.runtime; voiceHttp = built.http; voiceChecks = built.checks; native = true;
     closeVoice = () => built.native!.close();
+    const settings = voiceCallSettings(config.voice);
+    if (built.livekit && settings) browserRoutes = livekitRoutes({ calls: built.livekit, read: (fn) => deps.runner.read((s) => fn(s)), settings, log });
   }
 
   let stopping = false;
@@ -184,7 +189,7 @@ export async function createOperationsWith(deps: ServerDeps, o: OpsOverrides = {
   return {
     voice: runtime,
     ...(voiceHttp ? { voiceHttp } : {}),
-    routes: routes.routes,
+    routes: [...routes.routes, ...browserRoutes],
     scheduler, ctx, guard, ...(simulator ? { simulator } : {}), demo,
     start() { scheduler.start(); },
     async stop() {

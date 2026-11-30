@@ -1,0 +1,353 @@
+/* =====================================================================
+   Taking an AI call in this browser over LiveKit (CARRIER=livekit with
+   LIVEKIT_MODE=browser). Nobody is dialled: the person who presses
+   "Start AI call in this browser" is the customer. The page asks the server
+   to start the call (calls.start, with the same checks as every call), asks
+   GET /api/voice/livekit/join until the call's room is ready, joins it with
+   the LiveKit client (vendor/livekit-client.js, the global LivekitClient),
+   sends the microphone and plays Ria's voice.
+
+   The transcript, the checks and the outcome still come from the server's
+   live call events (call.js); this file only adds the audio and the controls.
+
+   With SPEECH=offline the server has no speech service: this browser
+   recognises the person's words (Web Speech API) and sends them as text on
+   the data topic the server reads, and the person can type them instead.
+
+   The names below are the same as in src/voice/livekit/contracts.ts.
+   ===================================================================== */
+const LK_HEARD_TOPIC = 'ria.heard';
+const LK_RIA = 'ria';
+const LK_SR_LANG = { en: 'en-IN', hi: 'hi-IN', ta: 'ta-IN' };
+const LK_POLL_MS = 500, LK_POLL_FOR_MS = 15000;
+/* Things a customer often says, for a quick test without speaking. Sent as typed words, so the server
+   understands them exactly as it would understand speech. */
+const LK_QUICK = ['Yes, this is me', 'Yes, please renew it', 'The price is too high', 'Call me later', 'I have already renewed', 'I want to talk to a person'];
+/* LK.settings: undefined until asked, null when calls on this server do not go over LiveKit. LK.s: the call
+   taken in this browser (one at a time). */
+const LK = { settings: undefined, loading: null, s: null, starting: false, ctx: null };
+
+function lkBrowser() { return !!(LK.settings && LK.settings.livekit && LK.settings.livekit.mode === 'browser'); }
+function lkOffline() { return !!(LK.settings && LK.settings.speech === 'offline'); }
+function lkName() { return (typeof CONFIG !== 'undefined' && CONFIG.agentVoiceName) || 'Ria'; }
+function lkSpeechApi() { return window.SpeechRecognition || window.webkitSpeechRecognition || null; }
+
+/* How calls reach a person on this server. A plain fetch: a server without LiveKit answers 404, which is not
+   an error to show. */
+function lkLoadSettings() {
+  if (LK.loading) return LK.loading;
+  LK.loading = fetch('/api/voice/livekit/settings', { credentials: 'same-origin', cache: 'no-store', headers: { 'X-Requested-With': 'fetch', Accept: 'application/json' } })
+    .then(r => (r.ok ? r.json() : null))
+    .then(j => { LK.settings = (j && j.voiceCall) || null; })
+    .catch(() => { LK.settings = null; })
+    .then(() => { LK.loading = null; if (typeof S !== 'undefined' && S && S.ui.tab === 'call') lcPaint(); });
+  return LK.loading;
+}
+const lkLiveStartBase = liveStart;
+liveStart = function () { lkLoadSettings(); return lkLiveStartBase.apply(this, arguments); };
+
+/* ---------- starting ---------- */
+/* what went wrong with the microphone; `during`: the call goes on with typed words only */
+function lkMicWords(e, during) {
+  const n = e && e.name;
+  const why = n === 'NotAllowedError' || n === 'SecurityError' ? 'blocked' : n === 'NotFoundError' || n === 'OverconstrainedError' ? 'none' : 'busy';
+  if (during) return (why === 'blocked' ? 'The microphone is blocked for this page' : why === 'none' ? 'No microphone was found' : 'The microphone could not be opened') +
+    ', so ' + lkName() + ' cannot hear you. Type what you would say below.';
+  if (why === 'blocked') return 'The microphone is blocked for this page. Allow it in your browser\'s site settings (the icon at the left of the address bar), then press Start again.';
+  if (why === 'none') return 'No microphone was found. Connect one, then press Start again.';
+  return 'The microphone is in use by another program or could not be opened. Close that program, then press Start again.';
+}
+const lcStartBase = lcStart;
+lcStart = function (no, btn, from) { return lkBrowser() ? lkStart(no, btn, from) : lcStartBase(no, btn, from); };
+async function lkStart(no, btn, from) {
+  const p = getPolicy(no); if (!p) return;
+  if (LK.starting) return;
+  if (LK.s && !LK.s.ended) { liveShowError(btn, 'A call is already open in this browser. Hang up first.'); return; }
+  if (typeof LivekitClient === 'undefined') { liveShowError(btn, 'The call client did not load. Reload the page and try again.'); return; }
+  if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    liveShowError(btn, 'Browsers allow the microphone only on an https:// address or on localhost. Open this page that way to take the call.');
+    return;
+  }
+  /* made while the click still counts as the person's own action, so the browser lets the sound play */
+  try { LK.ctx = LK.ctx || new (window.AudioContext || window.webkitAudioContext)(); LK.ctx.resume(); } catch (e) { LK.ctx = null; }
+  LK.starting = true;
+  try {
+    let mic = null, micErr = '';
+    try { mic = await LivekitClient.createLocalAudioTrack({ echoCancellation: true, noiseSuppression: true, autoGainControl: true }); }
+    catch (e) {
+      /* without a speech service on this server the words can be typed, so a missing microphone does not stop the call */
+      if (!lkOffline()) { liveShowError(btn, lkMicWords(e)); return; }
+      micErr = lkMicWords(e, true);
+    }
+    const lang = lcLangFor(p);
+    const r = await cmd('calls.start', { policyNo: no, lang }, { el: btn });
+    if (!r.ok) { if (mic) mic.stop(); return; }
+    const c = lcCall(r.result.callId, no); c.lang = r.result.lang || lang; c.browser = true;
+    /* the state fetched after the start may already have listed this call as one started elsewhere */
+    if (c.fromState && !c.lines.length) { c.fromState = false; c.status = 'dialling'; c.stage = 'Connecting'; c.started = Date.now(); }
+    c.lines.unshift({ who: 'note', text: 'Checks before the call passed: not on the do-not-call list, inside calling hours, under the call limit' });
+    LC.sel = c.id; S.ui.pick = no;
+    LK.s = lkSession(c, mic, micErr);
+    if (from !== 'call') showTab('call'); else lcPaint();
+    lkJoin(LK.s);
+  } finally { LK.starting = false; }
+}
+
+/* ---------- the call in this browser ---------- */
+function lkEl(tag, attrs, html) {
+  const el = document.createElement(tag);
+  Object.keys(attrs || {}).forEach(k => { if (attrs[k] === true) el.setAttribute(k, ''); else if (attrs[k] !== false && attrs[k] != null) el.setAttribute(k, attrs[k]); });
+  if (html) el.innerHTML = html;
+  return el;
+}
+function lkQuickList(s) {
+  const v = LC.views[s.callId];
+  const own = v && Array.isArray(v.expect) ? v.expect.filter(o => o.takes !== 'time').map(o => o.label) : [];
+  return own.length ? own : LK_QUICK;
+}
+function lkSession(c, mic, micErr) {
+  const name = lkName(), offline = lkOffline(), sr = !!lkSpeechApi();
+  const s = { callId: c.id, policyNo: c.policyNo, lang: c.lang, mic, room: null, remote: null, ended: false, state: '', riaActive: false,
+    level: { mic: 0, rem: 0 }, an: {}, timer: 0, sr: null, srBlocked: false, srFails: 0, sent: 0 };
+  /* Ria's voice: one audio element outside the screens, so a re-drawn screen never cuts her off */
+  let audio = $('#lkAudio');
+  if (!audio) { audio = lkEl('audio', { id: 'lkAudio', autoplay: true, hidden: true }); document.body.appendChild(audio); }
+  s.audio = audio;
+  s.bar = lkEl('div', { class: 'lk-bar', id: 'lkBar' },
+    '<span class="lk-state" id="lkState" role="status" aria-live="polite" data-state="connecting">Connecting</span>' +
+    '<span class="lk-mic"' + (mic ? '' : ' hidden') + '><span class="lk-mic-l">Your microphone</span><span class="lk-meter" id="lkMic" aria-hidden="true"><i></i></span></span>' +
+    '<button type="button" class="btn btn-sm" id="lkPlay" hidden>Play ' + esc(name) + '\'s voice</button>' +
+    '<button type="button" class="btn btn-sm lk-hang" id="lkHangup">Hang up</button>' +
+    '<p class="lk-note" id="lkNote" role="alert"' + (micErr ? '' : ' hidden') + '>' + (micErr ? esc(micErr) : '') + '</p>');
+  if (offline) {
+    const how = !mic ? 'Your words are not heard while the microphone is blocked. Type them and press Send.'
+      : sr ? 'This browser recognises what you say and sends the words to ' + name + ' (Chrome uses Google\'s speech service for this). You can also type them.'
+      : 'This browser cannot recognise speech. Type what you would say and press Send.';
+    s.say = lkEl('div', { class: 'lk-say', id: 'lkSay', 'data-errhost': true },
+      '<p class="lk-say-h"><b>What you say to ' + esc(name) + '</b><span>' + esc(how) + '</span></p>' +
+      '<div class="lk-say-row"><input id="lkText" class="search" type="text" maxlength="300" autocomplete="off" aria-label="What you say to ' + esc(name) + '" placeholder="Type what you would say">' +
+        '<button type="button" class="btn btn-sm btn-primary" id="lkSend">Send</button></div>' +
+      '<div class="lk-quick" role="group" aria-label="Quick replies">' + lkQuickList(s).map(t => '<button type="button" class="btn btn-sm lk-q" data-lkq="' + esc(t) + '">' + esc(t) + '</button>').join('') + '</div>' +
+      '<p class="lk-last" id="lkLast" aria-live="polite"></p>');
+  }
+  return s;
+}
+function lkNote(s, words) {
+  const n = s.bar && s.bar.querySelector('#lkNote'); if (!n) return;
+  n.textContent = words || ''; n.hidden = !words;
+}
+const LK_STATE_WORDS = { connecting: 'Connecting', speaking: '', listening: 'Listening', ended: 'Call ended', failed: 'Not connected' };
+function lkSetState(s, st) {
+  if (s.state === st) return;
+  s.state = st;
+  const el = s.bar && s.bar.querySelector('#lkState');
+  if (el) { el.textContent = st === 'speaking' ? lkName() + ' is speaking' : LK_STATE_WORDS[st]; el.dataset.state = st; }
+  if (s.bar) s.bar.classList.toggle('is-ended', st === 'ended' || st === 'failed');
+  if (st === 'ended' || st === 'failed') {
+    if (s.say) s.say.querySelectorAll('input, button').forEach(b => { b.disabled = true; });
+    const h = s.bar && s.bar.querySelector('#lkHangup'); if (h) h.hidden = true;
+    const m = s.bar && s.bar.querySelector('.lk-mic'); if (m) m.hidden = true;
+    const pl = s.bar && s.bar.querySelector('#lkPlay'); if (pl) pl.hidden = true;
+  }
+}
+const lkWait = ms => new Promise(r => setTimeout(r, ms));
+async function lkJoin(s) {
+  lkSetState(s, 'connecting');
+  const until = Date.now() + LK_POLL_FOR_MS;
+  let join = null;
+  while (!s.ended && Date.now() < until) {
+    try { join = (await api('GET', '/api/voice/livekit/join?callId=' + encodeURIComponent(s.callId))).join; break; }
+    catch (e) {
+      /* 404: the room is not ready yet; a server that cannot be reached for a moment is asked again */
+      if (e.status && e.status !== 404 && e.status < 500) { lkFail(s, e.message); return; }
+    }
+    await lkWait(LK_POLL_MS);
+  }
+  if (s.ended) return;
+  if (!join || !join.token) { lkFail(s, 'The call did not open for this browser within ' + Math.round(LK_POLL_FOR_MS / 1000) + ' seconds. Stop the call and start it again.'); return; }
+  const L = LivekitClient;
+  const room = new L.Room({ adaptiveStream: false, dynacast: false });
+  s.room = room;
+  room.on(L.RoomEvent.TrackSubscribed, (track) => {
+    if (track.kind !== L.Track.Kind.Audio) return;
+    track.attach(s.audio); s.remote = track; lkAnalyse(s, 'rem', track.mediaStreamTrack);
+  });
+  room.on(L.RoomEvent.TrackUnsubscribed, (track) => { try { track.detach(s.audio); } catch (e) { /* already detached */ } if (s.remote === track) { s.remote = null; s.an.rem = null; } });
+  room.on(L.RoomEvent.AudioPlaybackStatusChanged, () => lkPlayable(s));
+  room.on(L.RoomEvent.ActiveSpeakersChanged, (speakers) => { s.riaActive = speakers.some(p => p.identity === LK_RIA); });
+  room.on(L.RoomEvent.Reconnecting, () => { if (!s.ended) lkSetState(s, 'connecting'); });
+  room.on(L.RoomEvent.Disconnected, () => lkEnd(s));
+  try {
+    await room.connect(join.url, join.token, { autoSubscribe: true });
+    if (s.ended) { room.disconnect(); return; }
+    if (s.mic) { await room.localParticipant.publishTrack(s.mic, { source: L.Track.Source.Microphone }); lkAnalyse(s, 'mic', s.mic.mediaStreamTrack); }
+  } catch (e) {
+    lkFail(s, 'This browser could not join the call (' + (e && e.message ? e.message : 'no reason given') + '). Check that the LiveKit server can be reached, then stop the call and start it again.');
+    return;
+  }
+  lkSetState(s, 'listening');
+  try { await room.startAudio(); } catch (e) { /* the button below lets the person allow it */ }
+  lkPlayable(s);
+  s.timer = setInterval(() => lkTick(s), 100);
+  if (lkOffline()) lkListen(s);
+}
+function lkFail(s, words) { lkNote(s, words); lkEnd(s, 'failed'); }
+/* The browser may hold back sound until the person clicks on the page: then a button lets them allow it. */
+function lkPlayable(s) {
+  const b = s.bar && s.bar.querySelector('#lkPlay'); if (!b || !s.room) return;
+  const blocked = !s.ended && !s.room.canPlaybackAudio;
+  b.hidden = !blocked;
+  if (blocked) lkNote(s, 'Your browser is holding back ' + lkName() + '\'s voice. Press Play ' + lkName() + '\'s voice to hear her.');
+  else if (b.dataset.said) lkNote(s, '');
+  b.dataset.said = blocked ? '1' : '';
+}
+function lkAnalyse(s, which, track) {
+  if (!LK.ctx || !track) return;
+  try {
+    const src = LK.ctx.createMediaStreamSource(new MediaStream([track]));
+    const an = LK.ctx.createAnalyser(); an.fftSize = 512; src.connect(an);
+    s.an[which] = { an, buf: new Uint8Array(an.fftSize) };
+  } catch (e) { s.an[which] = null; }
+}
+function lkLevel(a) {
+  if (!a) return 0;
+  a.an.getByteTimeDomainData(a.buf);
+  let sum = 0; for (let i = 0; i < a.buf.length; i++) { const v = (a.buf[i] - 128) / 128; sum += v * v; }
+  return Math.sqrt(sum / a.buf.length);
+}
+/* the microphone meter, and whether Ria is speaking (her audio, or LiveKit's own speaker detection) */
+function lkTick(s) {
+  if (s.ended) return;
+  s.level.mic = lkLevel(s.an.mic); s.level.rem = lkLevel(s.an.rem);
+  const bar = s.bar && s.bar.querySelector('#lkMic i');
+  if (bar) bar.style.transform = 'scaleX(' + Math.min(1, s.level.mic * 5).toFixed(3) + ')';
+  /* her real audio decides, for the waveform too (call.js otherwise guesses from the length of each line) */
+  const now = Date.now();
+  if (s.level.rem > 0.02 || s.riaActive) s.hold = now + 250;
+  const c = LC.calls[s.callId]; if (c) c.speakUntil = s.hold || 0;
+  if (s.state !== 'connecting') lkSetState(s, (s.hold || 0) > now ? 'speaking' : 'listening');
+}
+function lkEnd(s, how) {
+  if (s.ended) return;
+  s.ended = true;
+  clearInterval(s.timer);
+  if (s.sr) { try { s.sr.abort(); } catch (e) { /* stopped */ } s.sr = null; }
+  if (s.room) { try { s.room.disconnect(); } catch (e) { /* gone */ } }
+  if (s.remote) { try { s.remote.detach(s.audio); } catch (e) { /* gone */ } }
+  if (s.mic) { try { s.mic.stop(); } catch (e) { /* stopped */ } }
+  s.an = {};
+  lkSetState(s, how === 'failed' ? 'failed' : 'ended');
+}
+
+/* ---------- the words, with SPEECH=offline ---------- */
+function lkSend(s, msg) {
+  if (!s.room || s.ended || s.state === 'connecting') { lkNote(s, 'Not connected yet. Wait until the call shows Listening.'); return false; }
+  const text = String(msg.text || '').trim().slice(0, 300); if (!text) return false;
+  const body = Object.assign({}, msg, { text });
+  s.room.localParticipant.publishData(new TextEncoder().encode(JSON.stringify(body)), { reliable: true, topic: LK_HEARD_TOPIC })
+    .catch(() => lkNote(s, 'Your words could not be sent. Check the connection and try again.'));
+  s.sent++;
+  const last = s.say && s.say.querySelector('#lkLast');
+  if (last) last.textContent = (body.source === 'speech' ? 'Heard by this browser: ' : 'Sent: ') + text;
+  return true;
+}
+function lkSendTyped(s) {
+  const inp = s.say && s.say.querySelector('#lkText'); if (!inp) return;
+  if (!inp.value.trim()) { inp.focus(); return; }
+  if (lkSend(s, { text: inp.value, source: 'typed' })) inp.value = '';
+  inp.focus();
+}
+/* Recognition runs for the whole call, in the call's language; it stops by itself after a silence or an error,
+   so it is started again each time until the call ends. */
+function lkListen(s) {
+  const SR = lkSpeechApi();
+  if (!SR || !s.mic || s.ended || s.srBlocked || s.sr) return;
+  const rec = new SR();
+  rec.continuous = true; rec.interimResults = false; rec.maxAlternatives = 1;
+  rec.lang = LK_SR_LANG[s.lang] || (s.lang ? s.lang + '-IN' : 'en-IN');
+  rec.onresult = ev => {
+    s.srFails = 0;
+    for (let i = ev.resultIndex; i < ev.results.length; i++) {
+      const r = ev.results[i];
+      const t = r.isFinal && r[0] ? String(r[0].transcript || '').trim() : '';
+      if (t) lkSend(s, { text: t, lang: s.lang, source: 'speech' });
+    }
+  };
+  rec.onerror = ev => {
+    if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
+      s.srBlocked = true; lkNote(s, 'Speech recognition is not allowed in this browser. Type what you would say below.');
+    } else if (ev.error === 'network' || ev.error === 'audio-capture') {
+      s.srFails++;
+      if (s.srFails === 3) lkNote(s, 'Speech recognition keeps failing in this browser (' + ev.error + '). Type what you would say below; it keeps trying.');
+    }
+  };
+  rec.onend = () => { if (s.sr === rec) s.sr = null; if (!s.ended && !s.srBlocked) setTimeout(() => lkListen(s), s.srFails > 2 ? 3000 : 250); };
+  try { rec.start(); s.sr = rec; } catch (e) { s.sr = null; setTimeout(() => lkListen(s), 1000); }
+}
+
+/* ---------- the server's call events ---------- */
+const lkCallEventBase = liveCallEvent;
+liveCallEvent = function (e) {
+  lkCallEventBase(e);
+  const s = LK.s; if (!s || !e || e.callId !== s.callId) return;
+  if (e.event === 'ended') { lkEnd(s); return; }
+  /* the customer switched language: recognition follows from its next start */
+  const c = LC.calls[s.callId];
+  if (c && c.lang && c.lang !== s.lang) { s.lang = c.lang; if (s.sr) { try { s.sr.stop(); } catch (err) { /* restarts on end */ } } }
+};
+
+/* ---------- drawing: the call stage keeps its own drawing; this adds the browser call to it ---------- */
+const lcIdleBase = lcIdle;
+lcIdle = function (p, lang) {
+  if (!lkBrowser()) return lcIdleBase(p, lang);
+  const n = CONFIG.agentVoiceName;
+  return '<div class="cl-idle"><p class="cl-idle-h">How a call in this browser runs</p>' +
+    '<ol class="cl-steps">' +
+      '<li><span class="fig">1</span><span><b>Press Start AI call in this browser.</b> Allow the microphone when your browser asks. Nobody is dialled: you answer as ' + esc(p.first || 'the customer') + '. ' + esc(n) + ' opens in ' + esc(langName(lang)) + '.</span></li>' +
+      '<li><span class="fig">2</span><span><b>Talk to ' + esc(n) + '.</b> Her voice plays here, and what she says and what she heard show here as the call goes on.' + (lkOffline() ? ' Your browser recognises your words, or you type them.' : '') + '</span></li>' +
+      '<li><span class="fig">3</span><span><b>See the result here</b> when the call ends: the outcome, the next action and who owns it.</span></li>' +
+    '</ol></div>';
+};
+const lcPaintBase = lcPaint;
+lcPaint = function () {
+  const a = document.activeElement;
+  const keep = a && a.closest && a.closest('#lkBar, #lkSay') ? { id: a.id, sel: typeof a.selectionStart === 'number' ? [a.selectionStart, a.selectionEnd] : null } : null;
+  lcPaintBase.apply(this, arguments);
+  lkMount(keep);
+};
+function lkMount(keep) {
+  if (!lkBrowser()) return;
+  const b = $('#btnStart');
+  if (b) {
+    b.id = 'lkStart'; b.textContent = 'Start AI call in this browser';
+    if (LK.s && !LK.s.ended) b.disabled = true;
+  }
+  const cs = $('#cstatus'); if (cs && cs.textContent === 'Dialling') cs.textContent = 'Connecting';
+  const env = $('#view-call .cl-env');
+  if (env) env.appendChild(lkEl('span', {}, 'Nobody is dialled: calls are taken in this browser'));
+  const s = LK.s;
+  if (!s || LC.sel !== s.callId) return;
+  const sum = $('#sumBox'), tray = $('#clTray');
+  if (sum && sum.parentNode) sum.parentNode.insertBefore(s.bar, sum);
+  if (s.say && tray && tray.parentNode && !s.ended) tray.parentNode.insertBefore(s.say, tray);
+  if (keep && keep.id) {
+    const el = document.getElementById(keep.id);
+    if (el && document.activeElement !== el) { try { el.focus({ preventScroll: true }); if (keep.sel && el.setSelectionRange) el.setSelectionRange(keep.sel[0], keep.sel[1]); } catch (e) { /* not focusable now */ } }
+  }
+}
+
+/* ---------- events ---------- */
+document.addEventListener('click', e => {
+  const t = e.target.closest && e.target.closest('button'); if (!t || t.disabled) return;
+  if (t.id === 'lkStart') { if (S) lcStart(lcPolicyPick(), t, 'call'); return; }
+  const s = LK.s; if (!s) return;
+  if (t.id === 'lkHangup') { lkEnd(s); return; }
+  if (t.id === 'lkPlay') { if (s.room) s.room.startAudio().then(() => lkPlayable(s), () => lkPlayable(s)); return; }
+  if (t.id === 'lkSend') { lkSendTyped(s); return; }
+  if (t.dataset.lkq) { lkSend(s, { text: t.dataset.lkq, source: 'typed' }); return; }
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && e.target && e.target.id === 'lkText' && LK.s) { e.preventDefault(); lkSendTyped(LK.s); }
+});
+/* leaving the page hangs up, so the call does not wait for a browser that is gone */
+window.addEventListener('pagehide', () => { if (LK.s) lkEnd(LK.s); });
