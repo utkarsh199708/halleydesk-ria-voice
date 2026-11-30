@@ -23,3 +23,9 @@ export type { PlivoConfig } from './telephony/plivo.js';
 export type { ExotelConfig } from './telephony/exotel.js';
 export type { FetchFn } from './telephony/types.js';
 export { CarrierError } from './telephony/types.js';
+export {
+  LiveKitCarrier, MemoryHeardBus, createLiveKitSdk, roomName, RIA_IDENTITY, CUSTOMER_IDENTITY, HEARD_TOPIC, LINE_TOPIC,
+} from './livekit/index.js';
+export type {
+  LiveKitCarrierOptions, LiveKitSdk, LiveKitSettings, LiveKitCalls, LiveKitJoin, LiveKitMode, HeardMessage, HeardTextBus, LineMessage,
+} from './livekit/index.js';
