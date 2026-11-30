@@ -16,7 +16,7 @@ import { registerExtraRoutes } from './extras.js';
 import { createLogger } from './logger.js';
 import { compressReply } from './compress.js';
 import { maskPhoneNumbers } from '../vault.js';
-import { addressKey, allowedOrigins, changeRefusal, noStore, RateLimiter, securityHeaders, UNSAFE_METHODS } from './security.js';
+import { addressKey, allowedOrigins, browserCallPolicy, changeRefusal, noStore, RateLimiter, securityHeaders, UNSAFE_METHODS } from './security.js';
 import { registerUserRoutes } from './users.js';
 import { eraseOutside, type OutsideItem } from '../erase.js';
 
@@ -49,7 +49,7 @@ export async function createApp(deps: AppDeps): Promise<FastifyInstance> {
   const { config, auth, runner } = deps;
   const now = deps.now ?? (() => new Date());
   const https = config.publicUrl.startsWith('https:');
-  const headers = securityHeaders(https);
+  const headers = securityHeaders(https, browserCallPolicy(config));
   const origins = allowedOrigins(config.publicUrl, config.env, config.port);
   const cookieName = sessionCookieName(config.publicUrl);
   const status = (): StatusPart[] => deps.status?.() ?? [];

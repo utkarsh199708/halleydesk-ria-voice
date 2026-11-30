@@ -1,11 +1,38 @@
 /* Request protection: security headers, the same-origin rule for changes, and sign-in
    rate limits. */
 import type { FastifyReply, FastifyRequest } from 'fastify';
+import type { AppConfig } from '../contracts.js';
+
+/** what the page may reach beyond its own server: a LiveKit server when calls are taken in the browser */
+export interface BrowserCallPolicy {
+  /** where browsers reach LiveKit (ws://, wss://, http:// or https://); its address is added to connect-src */
+  livekitUrl?: string;
+  /** the page may ask for the microphone (a person takes the AI call in their own browser) */
+  microphone?: boolean;
+}
+
+/** the browser-call allowances for this configuration: only when calls go to a browser over LiveKit */
+export function browserCallPolicy(config: AppConfig): BrowserCallPolicy {
+  const v = config.voice;
+  if (v.mode !== 'native' || v.carrier !== 'livekit' || !v.livekit || v.livekit.mode !== 'browser') return {};
+  return { livekitUrl: v.livekit.publicUrl, microphone: true };
+}
+
+/* LiveKit's client opens a WebSocket for signalling and, when that fails, asks the same server over http(s) why;
+   both forms of the one address are allowed, and nothing else on that host's other ports. */
+export function livekitSources(url: string | undefined): string[] {
+  if (!url) return [];
+  let u: URL;
+  try { u = new URL(url); } catch { return []; }
+  const secure = u.protocol === 'wss:' || u.protocol === 'https:';
+  if (!secure && u.protocol !== 'ws:' && u.protocol !== 'http:') return [];
+  return [(secure ? 'wss://' : 'ws://') + u.host, (secure ? 'https://' : 'http://') + u.host];
+}
 
 /* The web app is served as separate script and style files, so no inline script is needed.
    Inline style attributes are allowed (style-src-attr) because a few screens set widths
    that way; <style> elements and inline scripts are not. */
-export function contentSecurityPolicy(https: boolean): string {
+export function contentSecurityPolicy(https: boolean, calls: BrowserCallPolicy = {}): string {
   return [
     "default-src 'self'",
     "script-src 'self'",
@@ -14,7 +41,7 @@ export function contentSecurityPolicy(https: boolean): string {
     "img-src 'self' data:",
     "font-src 'self'",
     "media-src 'self' blob:",
-    "connect-src 'self'",
+    ["connect-src 'self'", ...livekitSources(calls.livekitUrl)].join(' '),
     "worker-src 'self'",
     "object-src 'none'",
     "base-uri 'none'",
@@ -24,15 +51,16 @@ export function contentSecurityPolicy(https: boolean): string {
   ].join('; ');
 }
 
-export function securityHeaders(https: boolean): Record<string, string> {
+export function securityHeaders(https: boolean, calls: BrowserCallPolicy = {}): Record<string, string> {
   return {
-    'content-security-policy': contentSecurityPolicy(https),
+    'content-security-policy': contentSecurityPolicy(https, calls),
     'x-content-type-options': 'nosniff',
     'x-frame-options': 'DENY',
     'referrer-policy': 'no-referrer',
     'cross-origin-opener-policy': 'same-origin',
     'cross-origin-resource-policy': 'same-origin',
-    'permissions-policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
+    // the microphone only for this site's own pages, and only when a person takes calls in the browser
+    'permissions-policy': 'camera=(), microphone=' + (calls.microphone ? '(self)' : '()') + ', geolocation=(), payment=(), usb=()',
     ...(https ? { 'strict-transport-security': 'max-age=31536000; includeSubDomains' } : {}),
   };
 }
