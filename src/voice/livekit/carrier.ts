@@ -426,7 +426,9 @@ export class LiveKitCarrier implements TelephonyProvider, InProcessCarrier, Carr
 
   /** the call is answered when the customer is in the room with their audio (and, by phone, has picked up) */
   private maybeAnswer(call: LkCall): void {
-    if (call.state !== 'waiting' || !call.placed || !call.joined || !call.customerIn || !call.customerAudio) return;
+    /* a browser counts as answered once it is in the room: its microphone may come later, or never (typed answers
+       only, when the person refused the microphone); a phone call is answered when the SIP dial says so */
+    if (call.state !== 'waiting' || !call.placed || !call.joined || !call.customerIn) return;
     if (this.mode === 'sip' && !call.sipAnswered) return;
     call.state = 'live';
     for (const t of call.timers.splice(0)) this.clock.clearTimeout(t);

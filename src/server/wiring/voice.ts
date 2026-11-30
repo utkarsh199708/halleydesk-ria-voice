@@ -34,7 +34,8 @@ import { OpenAiCompatibleChat, SarvamChat, SarvamSpeechToText, SarvamVoice, type
 import type { AppConfig, ServerDeps } from '../contracts.js';
 import type { LiveKitCalls } from '../../voice/livekit/contracts.js';
 import { createLiveKitSdk, LiveKitCarrier, type LiveKitSdk } from '../../voice/livekit/index.js';
-import { createOfflineSpeech } from '../../voice/offline/index.js';
+import { createOfflineSpeech, offlineLineText } from '../../voice/offline/index.js';
+import { MemoryAudioCache } from '../../voice/cache/memory-cache.js';
 import type { CallTracker } from '../scheduler/context.js';
 
 export interface SimulatorOptions {
@@ -93,7 +94,11 @@ export function buildNative(config: AppConfig, log: ServerDeps['log'], o: Native
       tts: new SarvamVoice({ apiKey: v.sarvamApiKey, logger, voice: { model: v.ttsModel as BulbulModel, speaker: v.ttsSpeaker, pace: v.ttsPace } }),
     };
   const { stt, tts } = speech;
-  const voice = createVoice({ tts, cache: audioCacheFor(config.dataDir), logger });
+  /* offline: the voice pack is already on disk, so lines are kept in memory only (a missed line is then reported each
+     call, and nothing personal is written to disk); the pack's own words are matched as shown, not as spelled out */
+  const voice = offline
+    ? createVoice({ tts, cache: new MemoryAudioCache(), logger, prepare: offlineLineText })
+    : createVoice({ tts, cache: audioCacheFor(config.dataDir), logger });
   const model: ChatModel | undefined = v.llm
     ? new OpenAiCompatibleChat({ baseUrl: v.llm.baseUrl, apiKey: v.llm.apiKey, model: v.llm.model, auth: 'bearer', logger })
     : v.sarvamApiKey ? new SarvamChat({ apiKey: v.sarvamApiKey, logger }) : undefined;

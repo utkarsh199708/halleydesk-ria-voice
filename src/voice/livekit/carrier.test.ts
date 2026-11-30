@@ -50,7 +50,7 @@ const tone = (ms: number, rate = 16000, channels = 1, level = 8000): Int16Array 
 };
 
 describe('LiveKit carrier, browser calls', () => {
-  it('opens a room, joins as Ria, rings, and answers once the customer is in with their microphone', async () => {
+  it('opens a room, joins as Ria, rings, and answers as soon as the customer is in the room', async () => {
     const r = rig();
     const placed = await r.place('C1', 30);
     expect(placed.providerCallId).toBe(ROOM);
@@ -62,7 +62,7 @@ describe('LiveKit carrier, browser calls', () => {
     expect(r.types()).toEqual(['ringing']);
 
     r.sdk.customerJoins(ROOM);
-    expect(r.types()).toEqual(['ringing']); // in the room, but no microphone yet
+    expect(r.types()).toEqual(['ringing', 'answered']); // the microphone may come later, or never (typed answers)
     r.sdk.customerPublishes(ROOM);
     expect(r.types()).toEqual(['ringing', 'answered']);
     const s = r.streams.get('C1')!;
@@ -103,13 +103,17 @@ describe('LiveKit carrier, browser calls', () => {
     expect(r.streams.size).toBe(0);
   });
 
-  it('reports no answer when the customer joined without a microphone', async () => {
+  it('answers a customer who joins without a microphone (typed answers only), and reports no answer when nobody joins', async () => {
     const r = rig();
     await r.place('C1', 10);
     await r.clock.advance(0);
     r.sdk.customerJoins(ROOM);
     await r.clock.advance(10_000);
-    expect(r.types()).toEqual(['ringing', 'no_answer']);
+    expect(r.types()).toEqual(['ringing', 'answered']);
+    const r2 = rig();
+    await r2.place('C1', 10);
+    await r2.clock.advance(10_000);
+    expect(r2.types()).toEqual(['ringing', 'no_answer']);
   });
 
   it('closes the stream and reports the end when the customer leaves mid-call', async () => {
@@ -281,10 +285,10 @@ describe('LiveKit carrier, words from the browser', () => {
   it('ignores words sent before the call is answered, and forgets held words when the call ends', async () => {
     const r = rig();
     await r.place();
+    r.sdk.customerSends(ROOM, { text: 'early', source: 'typed' }); // nobody is in the room yet: not a live call
+    expect(await r.carrier.heard.next('C1', 0)).toBeNull();
     await r.clock.advance(0);
     r.sdk.customerJoins(ROOM);
-    r.sdk.customerSends(ROOM, { text: 'early', source: 'typed' });
-    expect(await r.carrier.heard.next('C1', 0)).toBeNull();
     r.sdk.customerPublishes(ROOM);
     r.sdk.customerSends(ROOM, { text: 'yes', source: 'speech' });
     await r.carrier.hangup(ROOM);

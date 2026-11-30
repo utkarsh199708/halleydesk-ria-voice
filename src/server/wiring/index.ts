@@ -90,7 +90,8 @@ export async function createOperationsWith(deps: ServerDeps, o: OpsOverrides = {
   let voiceChecks: ReturnType<typeof buildNative>['checks'] = [];
   if (o.voice) {
     runtime = o.voice.runtime; native = !!o.voice.native; voiceHttp = o.voice.http;
-  } else if (config.demo || config.voice.mode === 'simulated') {
+  } else if (config.voice.mode === 'simulated' || (config.demo && !(config.voice.carrier === 'livekit' && config.voice.livekit?.mode === 'browser'))) {
+    /* demo mode dials nobody: it runs the simulator, except for LiveKit browser calls, which connect a person's own browser */
     simulator = buildSimulator(config, log, calls, o.simulator);
     runtime = simulator;
   } else {

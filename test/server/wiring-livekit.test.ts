@@ -11,6 +11,7 @@ import { testConfig } from './helpers.js';
 
 const offlineCalls: OfflineSpeechOptions[] = [];
 vi.mock('../../src/voice/offline/index.js', () => ({
+  offlineLineText: (s: string) => s,
   createOfflineSpeech: (o: OfflineSpeechOptions) => {
     offlineCalls.push(o);
     return {
