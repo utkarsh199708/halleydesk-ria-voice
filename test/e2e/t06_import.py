@@ -4,7 +4,7 @@ come back as a file, with every phone number hidden."""
 from lib import *
 import datetime, os, tempfile
 
-SAMPLE = '/home/claude/ssg/premium/sample-list.csv'
+SAMPLE = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'src', 'core', 'data', 'test', 'sample-list.csv')
 
 def own_file():
     t = datetime.datetime.utcnow() + datetime.timedelta(minutes=330)

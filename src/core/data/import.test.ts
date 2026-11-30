@@ -5,7 +5,7 @@ import { decodeImport, parseRenewalList, templateCsv, type ImportResult } from '
 import { parseCsv } from './csv.js';
 import { NOW } from './test/fixtures.js';
 
-const SAMPLE = readFileSync('/home/claude/ssg/premium/sample-list.csv', 'utf8');
+const SAMPLE = readFileSync(new URL('./test/sample-list.csv', import.meta.url), 'utf8');
 const HEAD = 'policy_no,customer_name,phone,preferred_language,vehicle,registration_no,insurer,expiry_date,last_year_premium,renewal_premium,ncb_percent,assigned_agent,do_not_call';
 const row = (no: string, over: Partial<Record<string, string>> = {}): string => {
   const v = { no, name: 'Ravi Kumar', phone: '9876543417', lang: 'English', vehicle: 'Sedan 1.5L', reg: 'TN 10 AB 1' + no.slice(-3), insurer: 'Insurer A',

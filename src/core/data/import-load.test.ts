@@ -141,7 +141,7 @@ describe('import.load', () => {
 
   it('loads the demo sample list', async () => {
     const store = new MemoryStore();
-    const { r } = await load(store, readFileSync('/home/claude/ssg/premium/sample-list.csv', 'utf8'));
+    const { r } = await load(store, readFileSync(new URL('./test/sample-list.csv', import.meta.url), 'utf8'));
     expect(r.ok && r.inserted).toBe(20);
     expect(store.dump('importBatch')[0].loaded).toBe(20);
   });

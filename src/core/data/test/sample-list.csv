@@ -1,0 +1,21 @@
+policy_no,customer_name,phone_masked,preferred_language,vehicle,registration_no,insurer,expiry_date,last_year_premium,renewal_premium,ncb_percent,assigned_agent,do_not_call,status
+HD-MOT-2026-00101,Suresh Raja,90000 0XX10,Tamil,Sedan 1.5L Diesel,TN 10 AH 6924,Insurer B,2026-11-22,30360.00,31990.00,20,Deepa Rani,N,Callback requested
+HD-MOT-2026-00102,Priya Devi,90000 0XX11,Tamil,Sedan 1.5L Diesel,TN 09 CE 2291,Insurer B,2026-11-24,15770.00,16600.00,20,Vasanth Raj,N,Not contacted
+HD-MOT-2026-00103,Ilayaraja Natarajan,90000 0XX12,English,Motorcycle 125cc,TN 33 AB 4561,Insurer A,2026-11-25,1510.00,1670.00,45,Deepa Rani,N,Not contacted
+HD-MOT-2026-00104,Prakash Shankar,90000 0XX13,Tamil,MPV 1.5L Diesel,TN 47 CD 8073,Insurer B,2026-11-27,31960.00,33730.00,45,Vasanth Raj,N,Not contacted
+HD-MOT-2026-00105,Ilayaraja Murali,90000 0XX14,Tamil,Hatchback 1.0L Petrol,TN 45 AF 9187,Insurer C,2026-11-28,33230.00,34210.00,50,Arun Kumar Pandian,N,Callback requested
+HD-MOT-2026-00106,Anitha Dharshini,90000 0XX15,Tamil,Hatchback 1.2L Petrol,TN 12 AJ 5336,Insurer A,2026-11-30,19620.00,19780.00,45,Kowsalya Ravi,N,Reminder sent
+HD-MOT-2026-00107,Revathi Chellappa,90000 0XX16,English,MPV 1.5L Diesel,TN 10 CB 3094,Insurer C,2026-12-01,14590.00,14640.00,50,Kowsalya Ravi,N,Not contacted
+HD-MOT-2026-00108,Ramesh Rajendran,90000 0XX17,Tamil,Scooter 110cc,TN 47 BA 1387,Insurer A,2026-12-03,4620.00,4660.00,45,Deepa Rani,N,Not contacted
+HD-MOT-2026-00109,Priya Murali,90000 0XX18,English,Motorcycle 150cc,TN 47 BB 5956,Insurer A,2026-12-04,3930.00,4110.00,50,Arun Kumar Pandian,N,Reminder sent
+HD-MOT-2026-00110,Dinesh Narayanan,90000 0XX19,English,Hatchback 1.2L Petrol,TN 07 EA 9680,Insurer A,2026-12-06,14540.00,15540.00,0,Vasanth Raj,N,Not contacted
+HD-MOT-2026-00111,Prakash Subramani,90000 0XX20,English,Hatchback 1.0L Petrol,TN 10 BB 5840,Insurer B,2026-12-07,11620.00,11370.00,20,Vasanth Raj,N,Callback requested
+HD-MOT-2026-00112,Thenmozhi Murali,90000 0XX21,English,Scooter 110cc,TN 12 BC 4425,Insurer C,2026-12-09,3780.00,3960.00,35,Deepa Rani,N,Not contacted
+HD-MOT-2026-00113,Priya Annadurai,90000 0XX22,English,Motorcycle 125cc,TN 11 AB 3889,Insurer A,2026-12-10,3230.00,3540.00,25,Deepa Rani,N,Reminder sent
+HD-MOT-2026-00114,Divya Narayanan,90000 0XX23,Tamil,Sedan 1.2L Petrol,TN 10 DE 4919,Insurer B,2026-12-12,29150.00,29590.00,45,Arun Kumar Pandian,N,Callback requested
+HD-MOT-2026-00115,Jeyalakshmi Palaniappan,90000 0XX24,English,Sedan 1.5L Diesel,TN 11 DF 6188,Insurer B,2026-12-13,17100.00,18950.00,25,Vasanth Raj,N,Callback requested
+HD-MOT-2026-00116,Vignesh Iyer,90000 0XX25,English,Compact SUV 1.2L Petrol,TN 47 BC 7959,Insurer C,2026-12-15,27020.00,27810.00,0,Vasanth Raj,N,Reminder sent
+HD-MOT-2026-00117,Gopinath Kumar,90000 0XX26,English,Sedan 1.2L Petrol,TN 07 CE 7069,Insurer A,2026-12-16,24680.00,26140.00,50,Vasanth Raj,Y,Callback requested
+HD-MOT-2026-00118,Vasanthi Chellappa,90000 0XX27,Tamil,Hatchback 1.2L Petrol,TN 07 BD 9947,Insurer A,2026-12-18,32670.00,32830.00,25,Arun Kumar Pandian,N,Reminder sent
+HD-MOT-2026-00119,Kumaravel Murali,90000 0XX28,Tamil,Compact SUV 1.2L Petrol,TN 45 BD 8194,Insurer A,2026-12-19,10840.00,11430.00,20,Arun Kumar Pandian,N,Callback requested
+HD-MOT-2026-00120,Gopinath Ponnusamy,90000 0XX29,Tamil,Hatchback 1.0L Petrol,TN 11 AG 2929,Insurer A,2026-12-21,11170.00,12190.00,50,Kowsalya Ravi,N,Reminder sent
