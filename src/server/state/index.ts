@@ -119,7 +119,7 @@ function configOf(rules: Rules, adminName: string) {
   };
 }
 
-export interface StateExtra { demo: boolean; status: { part: string; ok: boolean; detail: string }[] }
+export interface StateExtra { demo: boolean; status: { part: string; ok: boolean; detail: string }[]; /** demo mode taking calls in a browser over LiveKit: calls are real conversations, not simulated */ browserCalls?: boolean }
 
 /* ---------- estimates kept between requests ----------
    The estimate of a policy depends on the policy, its calls this cycle, the rules and the day. It is worked out
@@ -259,7 +259,7 @@ export async function clientState(store: Store, rules: Rules, actor: Actor, now:
 
   const parts = extra.status;
   const calling = connection(parts, /voice|carrier|telephon/i);
-  const simulator = extra.demo || parts.some(p => /simulat/i.test(p.part + ' ' + p.detail) && p.ok);
+  const simulator = !extra.browserCalls && (extra.demo || parts.some(p => /simulat/i.test(p.part + ' ' + p.detail) && p.ok));
 
   return {
     version: 1,

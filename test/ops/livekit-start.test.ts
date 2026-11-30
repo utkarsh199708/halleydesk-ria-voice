@@ -32,6 +32,17 @@ describe('starting a LiveKit call', () => {
     expect(voice.started.map((r) => [r.policyNo, r.to])).toEqual([['HD-T-0101', '']]);
   });
 
+  it('demo mode with browser calls follows the Rules screen\'s approval switch: a draft script is enough when approval is off', async () => {
+    const voice = new HoldingVoice(new FakeClock(FIXED_NOW.getTime()));
+    w = await world({ config: { demo: true, voice: voiceConfig('browser') }, overrides: { voice: { runtime: voice, native: true } } });
+    await importList(w, [{ no: 'HD-T-0104', name: 'Ravi K', phone: '9876543214', expiresInDays: 5 }]);
+    await w.runner.run('rules.update', { languages: { requireApproval: false } }, ADMIN);
+    expect((await w.runner.read((_s, r) => r)).languages?.requireApproval).toBe(false);
+    await w.runner.run('calls.start', { policyNo: 'HD-T-0104' }, DESK);
+    await w.ops.scheduler.runOnce();
+    expect(voice.started.map((r) => r.policyNo)).toEqual(['HD-T-0104']);
+  });
+
   it('SIP mode: still needs the stored number', async () => {
     const voice = new HoldingVoice(new FakeClock(FIXED_NOW.getTime()));
     w = await world({ config: { voice: voiceConfig('sip') }, overrides: { voice: { runtime: voice, native: true } } });

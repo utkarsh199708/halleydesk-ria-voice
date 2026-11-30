@@ -190,6 +190,8 @@ function livekitCarrier(config: AppConfig, log: ServerDeps['log'], o: NativeOver
     settings: { ...lk }, sdk, log: voiceLog(log),
     // LiveKit's own limit on a SIP call sits a little above the runtime's ten minutes, as a backstop if this process stops
     maxCallSec: 11 * 60,
+    // the browser leaves by itself when Ria leaves; the room is deleted after that
+    roomCloseGraceMs: 1500,
   });
 }
 

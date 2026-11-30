@@ -93,7 +93,9 @@ async function startView(ctx: OpsContext, e: Extract<Effect, { type: 'start_call
       if (err instanceof CommandError && err.code === 'blocked') return { ...base, block: err.message };
       throw err;
     }
-    if (ctx.native) {
+    /* demo mode with browser calls dials nobody: like the simulator it follows the Rules screen's approval switch */
+    const demoBrowser = ctx.config.demo && browserCallsOnly(ctx.config) && rules.languages?.requireApproval === false;
+    if (ctx.native && !demoBrowser) {
       /* Ria says only approved lines: on a real call, only languages whose script the broker approved */
       const states = await scriptStates({ store, rules });
       const approved = new Set(states.filter((s) => s.approved).map((s) => s.lang));

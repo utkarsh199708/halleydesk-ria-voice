@@ -40,6 +40,9 @@ export interface LiveKitCarrierOptions {
   maxCallSec?: number;
   /** longest wait for LiveKit to open the room and let Ria in, ms (default 10 s); an unreachable server fails the call */
   openTimeoutMs?: number;
+  /** browser calls: after Ria leaves, give the customer's browser this long to leave by itself before the room is
+      deleted under it (deleting first makes the browser log connection errors). 0 deletes at once (the default). */
+  roomCloseGraceMs?: number;
 }
 
 const OPEN_TIMEOUT_MS = 10_000;
@@ -498,6 +501,8 @@ export class LiveKitCarrier implements TelephonyProvider, InProcessCarrier, Carr
     if (joined) {
       try { await joined.leave(); } catch (e) { this.log.warn({ callId: call.callId, room: call.room, err: safeText(errorText(e)) }, 'leaving the LiveKit room failed'); }
     }
+    const grace = this.o.roomCloseGraceMs ?? 0;
+    if (grace > 0 && this.mode === 'browser' && call.customerIn) await new Promise<void>((r) => { setTimeout(r, grace).unref?.(); });
     // deleting the room also disconnects the customer, which ends a SIP call
     try { await this.o.sdk.deleteRoom(call.room); } catch (e) {
       this.log.warn({ callId: call.callId, room: call.room, err: safeText(errorText(e)) }, 'LiveKit room could not be deleted; it closes itself when empty');

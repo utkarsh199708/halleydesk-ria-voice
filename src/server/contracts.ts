@@ -213,4 +213,4 @@ export type CreateOperations = (deps: ServerDeps) => Promise<Operations>;
 
 /** exported by src/server/state/index.ts (Web owner), called by GET /api/state (Platform owner).
     Returns exactly what the screens need for this person, already filtered by what they may see. */
-export type BuildClientState = (store: Store, rules: Rules, actor: Actor, now: Date, extra: { demo: boolean; status: { part: string; ok: boolean; detail: string }[] }) => Promise<unknown>;
+export type BuildClientState = (store: Store, rules: Rules, actor: Actor, now: Date, extra: { demo: boolean; status: { part: string; ok: boolean; detail: string }[]; browserCalls?: boolean }) => Promise<unknown>;

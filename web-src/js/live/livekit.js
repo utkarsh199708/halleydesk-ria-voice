@@ -48,11 +48,20 @@ function lkLoadSettings() {
     .then(r => (r.ok ? r.json() : null))
     .then(j => { LK.settings = (j && j.voiceCall) || null; })
     .catch(() => { LK.settings = null; })
-    .then(() => { LK.loading = null; if (typeof S !== 'undefined' && S && S.ui.tab === 'call') lcPaint(); });
+    .then(() => { LK.loading = null; if (typeof S !== 'undefined' && S) { renderConnChip(); if (S.ui.tab === 'call') lcPaint(); } });
   return LK.loading;
 }
+/* the settings are known before the first drawing, so the screens never take a browser call for a simulated one */
 const lkLiveStartBase = liveStart;
-liveStart = function () { lkLoadSettings(); return lkLiveStartBase.apply(this, arguments); };
+liveStart = async function () { await lkLoadSettings(); return lkLiveStartBase.apply(this, arguments); };
+/* A demo server with browser calls reports its calls as simulated (S.live.simulator). They are real calls taken in
+   this browser: the page must not offer to play the customer, nor load and play the recorded voice pack itself
+   (Ria's voice comes over LiveKit; playing the pack too would say every line twice). */
+function lkNotSimulated() { if (lkBrowser() && typeof S !== 'undefined' && S && S.live) S.live.simulator = false; }
+const lkHydrateBase = liveHydrate;
+liveHydrate = function () { const r = lkHydrateBase.apply(this, arguments); lkNotSimulated(); return r; };
+const lkMergeBase = liveMerge;
+liveMerge = function () { const r = lkMergeBase.apply(this, arguments); lkNotSimulated(); return r; };
 
 /* ---------- starting ---------- */
 /* what went wrong with the microphone; `during`: the call goes on with typed words only */
@@ -173,7 +182,9 @@ async function lkJoin(s) {
   while (!s.ended && Date.now() < until) {
     try { join = (await api('GET', '/api/voice/livekit/join?callId=' + encodeURIComponent(s.callId))).join; break; }
     catch (e) {
-      /* 404: the room is not ready yet; a server that cannot be reached for a moment is asked again */
+      /* 404 "not ready": the room is not ready yet, so it is asked again, as is a server that cannot be reached for
+         a moment. Any other 404 means the call is over before it began (the server's checks refused it). */
+      if (e.status === 404 && !/not ready/i.test(e.message)) { await lkNotMade(s, e.message); return; }
       if (e.status && e.status !== 404 && e.status < 500) { lkFail(s, e.message); return; }
     }
     await lkWait(LK_POLL_MS);
@@ -196,6 +207,13 @@ async function lkJoin(s) {
   room.on(L.RoomEvent.SignalReconnecting, lost);
   room.on(L.RoomEvent.Reconnected, () => { if (s.ended) return; s.reconnecting = false; lkSetState(s, 'listening'); lkFlush(s); });
   room.on(L.RoomEvent.Disconnected, () => lkEnd(s));
+  /* Ria leaves when the call is over, just before the server closes the room: this browser leaves too, so the room
+     is not closed under it. A full reconnect also drops every participant just before it says Reconnecting, so
+     the check waits a moment and leaves only when the connection is not being restored. */
+  room.on(L.RoomEvent.ParticipantDisconnected, (p) => {
+    if (!p || p.identity !== LK_RIA || !s.joined) return;
+    setTimeout(() => { if (!s.ended && !s.reconnecting && room.state === 'connected') lkEnd(s); }, 50);
+  });
   room.on(L.RoomEvent.DataReceived, (payload, participant, kind, topic) => {
     if (topic !== LK_LINE_TOPIC) return;
     try { const m = JSON.parse(new TextDecoder().decode(payload)); if (m && typeof m.text === 'string') { s.lines.push(m.text); if (s.lines.length > 3) s.lines.shift(); s.lastRia = Date.now(); } }
@@ -217,6 +235,25 @@ async function lkJoin(s) {
   if (lkOffline()) lkListen(s);
 }
 /* `stop`: the server's call is still waiting for this browser, so it is stopped too */
+/* The server closed the call before it was made (at the moment of dialling it checks again: do not call, calling
+   hours, an approved script). The reason is in the Activity entry the server wrote; the stage shows it instead of
+   waiting for a call that will not come. */
+async function lkNotMade(s, words) {
+  if (s.ended) return;
+  try { await liveSync(); } catch (e) { /* the server's own words are shown */ }
+  const entry = ((S && S.audit) || []).find(a => String(a.text || '').indexOf('(' + s.callId + ')') >= 0 && /not made/i.test(a.text));
+  const why = entry ? entry.text : words;
+  const c = LC.calls[s.callId];
+  if (c && c.status !== 'ended') { c.status = 'ended'; c.endedAt = Date.now(); c.stage = 'Call not made'; c.notMade = why; }
+  // the summary on the stage says why; the bar only says it is not connected
+  lkFail(s, c ? '' : why);
+  if (S && S.ui.tab === 'call') lcPaint();
+}
+const lcSummaryBase = lcSummary;
+lcSummary = function (c) {
+  if (!c || !c.notMade) return lcSummaryBase(c);
+  return '<section class="cl-sum" aria-label="Call summary"><div class="cl-sum-top"><h2 class="cl-sum-out">Call not made</h2></div><p class="cl-sum-what">' + esc(c.notMade) + '</p></section>';
+};
 function lkFail(s, words, stop) {
   if (s.ended) return;
   lkNote(s, words); lkEnd(s, 'failed');
@@ -266,7 +303,10 @@ function lkTick(s) {
   const now = Date.now();
   if (s.level.rem > 0.02 || s.riaActive) { s.hold = now + 250; s.lastRia = now; }
   const c = LC.calls[s.callId]; if (c) c.speakUntil = s.hold || 0;
+  const was = s.state;
   if (s.joined && !s.reconnecting) lkSetState(s, (s.hold || 0) > now ? 'speaking' : 'listening');
+  // the waveform turns with her voice at once, not at its own next half-second redraw
+  if (s.state !== was && LC.sel === s.callId) lcWave(c);
 }
 function lkEnd(s, how) {
   if (s.ended) return;
@@ -279,6 +319,8 @@ function lkEnd(s, how) {
   if (s.mic) { try { s.mic.stop(); } catch (e) { /* stopped */ } }
   lkUnanalyse(s, 'mic'); lkUnanalyse(s, 'rem');
   s.queue = [];
+  // a note about the microphone or speech recognition no longer matters once the call is over; a failure keeps its own
+  if (how !== 'failed') lkNote(s, '');
   lkSetState(s, how === 'failed' ? 'failed' : 'ended');
 }
 
@@ -373,6 +415,13 @@ liveCallEvent = function (e) {
 };
 
 /* ---------- drawing: the call stage keeps its own drawing; this adds the browser call to it ---------- */
+/* the rail: in demo mode with browser calls, calls are real calls taken in this browser, not simulated ones */
+const lkConnChipBase = renderConnChip;
+renderConnChip = function () {
+  lkConnChipBase.apply(this, arguments);
+  const c = $('#connChip'); if (!c || !lkBrowser() || !S || !S.demo) return;
+  const t = c.querySelector('span:last-child'); if (t) t.textContent = 'Demo mode: calls are taken in this browser and no message is sent';
+};
 const lcIdleBase = lcIdle;
 lcIdle = function (p, lang) {
   if (!lkBrowser()) return lcIdleBase(p, lang);
@@ -400,7 +449,12 @@ function lkMount(keep) {
   }
   const cs = $('#cstatus'); if (cs && cs.textContent === 'Dialling') cs.textContent = 'Connecting';
   const env = $('#view-call .cl-env');
-  if (env) env.appendChild(lkEl('span', {}, 'Nobody is dialled: calls are taken in this browser'));
+  if (env) {
+    /* a demo server with browser calls also reports itself as simulated; on this stage nothing is simulated */
+    env.querySelectorAll('span').forEach(x => { if (/^Simulated\b/.test(x.textContent)) x.remove(); });
+    env.appendChild(lkEl('span', {}, 'Nobody is dialled: calls are taken in this browser'));
+  }
+  const play = $('#view-call .cl-f-play'); if (play) play.remove();
   const s = LK.s;
   if (!s || LC.sel !== s.callId) return;
   const sum = $('#sumBox'), tray = $('#clTray');

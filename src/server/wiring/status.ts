@@ -6,6 +6,7 @@ import type { AppConfig, PaymentProvider } from '../contracts.js';
 import type { Messaging } from '../providers/messaging/index.js';
 import { DEMO_LINK_BASE } from '../providers/payments/index.js';
 import type { LoopState } from '../scheduler/loop.js';
+import { browserCallsOnly } from '../scheduler/effects.js';
 
 export interface StatusPart { part: string; ok: boolean; detail: string }
 
@@ -18,15 +19,18 @@ export function staticStatus(config: AppConfig, voiceChecks: CheckItem[], messag
   const demo = config.demo;
 
   /* voice, carrier, caller id */
-  if (demo || v.mode === 'simulated') {
+  const browser = browserCallsOnly(config);
+  if ((demo && !browser) || v.mode === 'simulated') {
     out.push({ part: 'Voice and carrier', ok: true, detail: (demo ? 'Demo mode: c' : 'C') + 'alls are simulated; nobody is dialled.' + (demo ? '' : ' Set VOICE_MODE=native and a carrier to place real calls.') });
     if (v.callerId && !looksLike1600(v.callerId)) out.push({ part: 'Caller id', ok: false, detail: 'Set, but not a 1600-series number. Service and transactional calls by insurance intermediaries must come from one (TRAI, from 15 February 2026). Not used while calls are simulated.' });
     else out.push({ part: 'Caller id', ok: true, detail: v.callerId ? 'A 1600-series number is set (not used while calls are simulated).' : 'Not used while calls are simulated.' });
   } else {
     out.push(...voiceChecks.map((c) => ({ part: c.part === 'Carrier' ? 'Voice and carrier' : c.part, ok: c.ok, detail: c.detail })));
   }
-  out.push(v.sarvamApiKey
+  out.push(v.sarvamApiKey && v.speech !== 'offline'
     ? { part: 'Speech provider key', ok: true, detail: 'Set (Sarvam).' }
+    : v.mode === 'native' && v.speech === 'offline'
+      ? { part: 'Speech provider key', ok: true, detail: 'Not used: speech is offline (SPEECH=offline). Set SARVAM_API_KEY and remove SPEECH=offline for real speech.' }
     : { part: 'Speech provider key', ok: !(v.mode === 'native' && !demo), detail: 'Not set. Needed for real calls (SARVAM_API_KEY).' });
   out.push(v.llm
     ? { part: 'Understanding model', ok: true, detail: v.llm.model + ' at ' + host(v.llm.baseUrl) + ', asked only when the rules cannot decide.' }
