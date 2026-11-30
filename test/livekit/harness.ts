@@ -19,15 +19,18 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import {
-  AudioFrame, AudioSource, AudioStream, LocalAudioTrack, Room, RoomEvent, TrackKind, TrackPublishOptions, TrackSource,
-  type RemoteParticipant, type RemoteTrack,
-} from '@livekit/rtc-node';
+import type { AudioSource, AudioStream, LocalAudioTrack, RemoteParticipant, RemoteTrack, Room } from '@livekit/rtc-node';
 import { AccessToken } from 'livekit-server-sdk';
 import { findServerBin } from '../../tools/livekit/server.mjs';
 import { CUSTOMER_IDENTITY, HEARD_TOPIC, RIA_IDENTITY, type HeardMessage } from '../../src/voice/livekit/contracts.js';
 import { speechClip } from '../../src/voice/telephony/loopback.js';
 import type { AudioFormat } from '../../src/voice/contracts.js';
+
+/* rtc-node loads a native library: it is loaded on the first join only, so a test run without a LiveKit server
+   (where these tests skip) never loads it */
+type Rtc = typeof import('@livekit/rtc-node');
+let rtcModule: Promise<Rtc> | null = null;
+const loadRtc = (): Promise<Rtc> => (rtcModule ??= import('@livekit/rtc-node'));
 
 export const BOT_AUDIO: AudioFormat = { encoding: 'pcm16', sampleRate: 16000 };
 const FRAME_MS = 20;
@@ -231,7 +234,7 @@ export interface DataMessage { topic: string | undefined; from: string | undefin
 
 /** a participant that behaves like the customer's browser in a call's room */
 export class BotCustomer {
-  readonly room = new Room();
+  readonly room: Room;
   /** Ria's talk, as stretches of voiced audio (performance.now() times) */
   readonly spurts: Spurt[] = [];
   readonly data: DataMessage[] = [];
@@ -252,13 +255,16 @@ export class BotCustomer {
   private listenTo: string;
   private left = false;
 
-  private constructor(private opts: BotOptions) {
+  private constructor(private rtc: Rtc, private opts: BotOptions) {
+    this.room = new rtc.Room();
     this.listenTo = opts.listenTo ?? RIA_IDENTITY;
   }
 
   /** join url with token; resolves once connected and (with a mic) publishing */
   static async join(url: string, token: string, opts: BotOptions = {}): Promise<BotCustomer> {
-    const bot = new BotCustomer(opts);
+    const rtc = await loadRtc();
+    const { RoomEvent, TrackKind } = rtc;
+    const bot = new BotCustomer(rtc, opts);
     bot.room.on(RoomEvent.TrackSubscribed, (track: RemoteTrack, _pub, p: RemoteParticipant) => {
       if (track.kind === TrackKind.KIND_AUDIO && p.identity === bot.listenTo) void bot.listen(track);
     });
@@ -270,10 +276,10 @@ export class BotCustomer {
     bot.room.on(RoomEvent.Disconnected, () => bot.wake());
     await bot.room.connect(url, token, { autoSubscribe: true, dynacast: false });
     if (opts.mic !== false) {
-      bot.source = new AudioSource(BOT_AUDIO.sampleRate, 1, 200);
-      bot.track = LocalAudioTrack.createAudioTrack('microphone', bot.source);
-      const o = new TrackPublishOptions();
-      o.source = TrackSource.SOURCE_MICROPHONE;
+      bot.source = new rtc.AudioSource(BOT_AUDIO.sampleRate, 1, 200);
+      bot.track = rtc.LocalAudioTrack.createAudioTrack('microphone', bot.source);
+      const o = new rtc.TrackPublishOptions();
+      o.source = rtc.TrackSource.SOURCE_MICROPHONE;
       await bot.room.localParticipant!.publishTrack(bot.track, o);
       bot.startPump();
     }
@@ -309,7 +315,7 @@ export class BotCustomer {
           if (cur.off >= cur.samples.length) { this.queue.shift(); cur.done(); }
         }
         try {
-          await source.captureFrame(new AudioFrame(frame, BOT_AUDIO.sampleRate, 1, FRAME_SAMPLES));
+          await source.captureFrame(new this.rtc.AudioFrame(frame, BOT_AUDIO.sampleRate, 1, FRAME_SAMPLES));
         } catch {
           if (this.pumping) await sleep(FRAME_MS);
         }
@@ -350,7 +356,7 @@ export class BotCustomer {
   /* ----- hearing Ria ----- */
 
   private async listen(track: RemoteTrack): Promise<void> {
-    const stream = new AudioStream(track, { sampleRate: BOT_AUDIO.sampleRate, numChannels: 1 });
+    const stream = new this.rtc.AudioStream(track, { sampleRate: BOT_AUDIO.sampleRate, numChannels: 1 });
     this.streams.push(stream);
     try {
       for await (const f of stream) {
