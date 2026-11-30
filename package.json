@@ -18,7 +18,10 @@
     "dev": "tsx watch src/server/main.ts",
     "start": "node dist/server/main.js",
     "demo": "tsx deploy/demo.ts",
-    "admin": "tsx tools/admin.ts"
+    "admin": "tsx tools/admin.ts",
+    "livekit:fetch": "node tools/livekit/server.mjs fetch",
+    "livekit:dev": "node tools/livekit/server.mjs start",
+    "test:livekit": "vitest run test/livekit"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.2.17",
