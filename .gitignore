@@ -1,8 +1,10 @@
 node_modules/
 dist/
-data/
+/data/
 .env
 *.log
 dist-admin/
 src/web/dist/
 test/e2e/shots/
+__pycache__/
+*.pyc
