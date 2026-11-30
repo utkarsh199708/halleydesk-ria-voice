@@ -39,6 +39,8 @@ export interface HeardMessage {
   lang?: LangCode;
   /** 'speech': recognised by the browser from the microphone; 'typed': the person typed or clicked it */
   source: 'speech' | 'typed';
+  /** when the bus received it, ms since the epoch on the carrier's clock; set by the bus, never by the browser */
+  at?: number;
 }
 
 /** what Ria's side sends on LINE_TOPIC, JSON-encoded */
@@ -56,6 +58,7 @@ export interface LiveKitJoin {
 
 /** the customer's words as their browser recognised or typed them, per call (offline speech reads these) */
 export interface HeardTextBus {
+  /** keep a message for this call, stamped with the time it arrived (`at`) */
   publish(callId: string, msg: HeardMessage): void;
   /** the next message for this call that arrives within timeoutMs (or one already waiting); null when none came */
   next(callId: string, timeoutMs: number): Promise<HeardMessage | null>;
@@ -66,7 +69,8 @@ export interface HeardTextBus {
 /** what the server's HTTP layer may ask of the LiveKit carrier */
 export interface LiveKitCalls {
   readonly mode: LiveKitMode;
-  /** a token for the browser of the person who started this call; null when the call is not waiting for a browser */
+  /** a token for the browser of the person who started this call; null when the call is not waiting for a browser
+      (once a browser has joined, the call is live and no further token is given) */
   joinFor(callId: string): Promise<LiveKitJoin | null>;
   /** the browser's words for offline speech (always present, empty when nothing is sent) */
   readonly heard: HeardTextBus;

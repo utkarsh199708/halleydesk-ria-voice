@@ -74,4 +74,23 @@ describe('a browser call over LiveKit through the native runtime', () => {
     expect(sdk.deleted).toContain(room);
     expect(carrier.openCalls()).toBe(0);
   });
+
+  it('an unreachable LiveKit server fails the call with a plain reason and frees the call slot', async () => {
+    const clock = new VirtualClock();
+    const sdk = new FakeLiveKitSdk();
+    sdk.hangCreate = true;
+    const carrier = new LiveKitCarrier({ settings: { url: 'ws://lk', apiKey: 'k', apiSecret: 's', publicUrl: 'ws://lk', mode: 'browser' }, sdk, clock });
+    const runtime = new NativeVoiceRuntime({
+      carrier, voice: new FakeVoice(30, LIVEKIT_AUDIO), stt: busStt(carrier), nlu: new FakeNlu(), clock,
+      createDialogue: (input) => new FakeDialogue({ lang: input.lang }), callerId: 'browser', maxConcurrentCalls: 1,
+    });
+    const reports: CallReport[] = [];
+    runtime.onFinished(async (r) => { reports.push(r); });
+    const started = runtime.start({ callId: 'C1', policyNo: 'P1', to: '', input: sampleInput('P1') });
+    await clock.run(() => reports.length === 1, 60_000);
+    await started;
+    expect(reports[0]).toMatchObject({ status: 'failed' });
+    expect(reports[0]!.failure).toMatch(/LiveKit did not respond within 10 s/);
+    expect(runtime.active()).toBe(0);
+  });
 });

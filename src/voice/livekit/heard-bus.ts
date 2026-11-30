@@ -20,7 +20,8 @@ export class MemoryHeardBus implements HeardTextBus {
     this.limit = o.limit ?? HEARD_QUEUE_LIMIT;
   }
 
-  publish(callId: string, msg: HeardMessage): void {
+  publish(callId: string, message: HeardMessage): void {
+    const msg: HeardMessage = { ...message, at: this.clock.now() };
     const c = this.entry(callId);
     const w = c.waiters.shift();
     if (w) {

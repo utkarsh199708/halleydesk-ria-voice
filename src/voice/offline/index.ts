@@ -5,6 +5,7 @@ import type { LangCode } from '../../core/kernel.js';
 import { displayText } from '../../core/format.js';
 import type { SpeechToText, TextToSpeech } from '../contracts.js';
 import type { HeardTextBus } from '../livekit/contracts.js';
+import type { Clock } from '../runtime/clock.js';
 import { stripMarkup } from '../text/index.js';
 import { loadPack, packLang } from './pack.js';
 import { BrowserHeardStt } from './stt.js';
@@ -23,6 +24,8 @@ export interface OfflineSpeechOptions {
   heard: HeardTextBus;
   /** how long to wait for the browser's words after the customer stops speaking, ms (default 2500) */
   waitMs?: number;
+  /** the clock the heard-text bus stamps messages with (the carrier's); the machine's clock by default */
+  clock?: Clock;
   /** told about each line that had no recording and played as silence */
   onMissing?: (m: MissingLine) => void;
 }
@@ -31,7 +34,7 @@ export interface OfflineSpeech { stt: SpeechToText; tts: TextToSpeech }
 
 export function createOfflineSpeech(o: OfflineSpeechOptions): OfflineSpeech {
   const tts = new RecordedPackVoice({ packDir: o.packDir, ...(o.onMissing ? { onMissing: o.onMissing } : {}) });
-  const stt = new BrowserHeardStt(o.heard, o.waitMs === undefined ? {} : { waitMs: o.waitMs });
+  const stt = new BrowserHeardStt(o.heard, { ...(o.waitMs === undefined ? {} : { waitMs: o.waitMs }), ...(o.clock ? { clock: o.clock } : {}) });
   return { stt, tts };
 }
 

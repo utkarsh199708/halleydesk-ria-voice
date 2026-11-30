@@ -215,6 +215,9 @@ export function loadConfigWithNotes(env: Env): LoadedConfig {
       need('LIVEKIT_API_KEY', 'when CARRIER=livekit');
       need('LIVEKIT_API_SECRET', 'when CARRIER=livekit');
       if (livekitMode === 'sip') need('LIVEKIT_SIP_TRUNK_ID', 'when LIVEKIT_MODE=sip: the outbound SIP trunk id (lk sip outbound create)');
+      /* in a browser call a member of staff answers as the customer: outside demo mode their answers would be kept
+         as the customer's real outcome and real messages would go to the customer */
+      if (browserCalls && !demo) problems.push('LIVEKIT_MODE=browser (the default with CARRIER=livekit) needs DEMO=true: in a browser call a person answers in their own browser as the customer, and outside demo mode those answers would be saved as the customer\'s real call outcome and real messages would be sent to them. Set DEMO=true for a browser demo, or LIVEKIT_MODE=sip for phone calls.');
     }
   }
   for (const n of ['LIVEKIT_URL', 'LIVEKIT_PUBLIC_URL'] as const) {

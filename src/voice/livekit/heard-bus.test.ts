@@ -8,9 +8,9 @@ describe('the heard-text bus', () => {
     bus.publish('A', { text: 'yes', source: 'speech' });
     bus.publish('A', { text: 'renew', source: 'typed' });
     bus.publish('B', { text: 'later', source: 'speech', lang: 'ta' });
-    expect(await bus.next('A', 0)).toEqual({ text: 'yes', source: 'speech' });
-    expect(await bus.next('B', 0)).toEqual({ text: 'later', source: 'speech', lang: 'ta' });
-    expect(await bus.next('A', 0)).toEqual({ text: 'renew', source: 'typed' });
+    expect(await bus.next('A', 0)).toMatchObject({ text: 'yes', source: 'speech' });
+    expect(await bus.next('B', 0)).toMatchObject({ text: 'later', source: 'speech', lang: 'ta' });
+    expect(await bus.next('A', 0)).toMatchObject({ text: 'renew', source: 'typed' });
     expect(await bus.next('A', 0)).toBeNull();
   });
 
@@ -23,7 +23,7 @@ describe('the heard-text bus', () => {
     expect(got).toBe('pending');
     bus.publish('A', { text: 'yes', source: 'speech' });
     await clock.advance(0);
-    expect(got).toEqual({ text: 'yes', source: 'speech' });
+    expect(got).toMatchObject({ text: 'yes', source: 'speech' });
     // the message went to the waiter, not into the queue
     expect(bus.size('A')).toBe(0);
 
@@ -35,7 +35,18 @@ describe('the heard-text bus', () => {
     expect(late).toBeNull();
     // a message after the wait ended is kept for the next reader
     bus.publish('A', { text: 'stop', source: 'typed' });
-    expect(await bus.next('A', 0)).toEqual({ text: 'stop', source: 'typed' });
+    expect(await bus.next('A', 0)).toMatchObject({ text: 'stop', source: 'typed' });
+  });
+
+  it('stamps each message with the time it arrived, whatever the sender put in it', async () => {
+    const clock = new VirtualClock();
+    const bus = new MemoryHeardBus({ clock });
+    const t0 = clock.now();
+    bus.publish('A', { text: 'yes', source: 'speech', at: 1 });
+    await clock.advance(1_500);
+    bus.publish('A', { text: 'no', source: 'typed' });
+    expect((await bus.next('A', 0))?.at).toBe(t0);
+    expect((await bus.next('A', 0))?.at).toBe(t0 + 1_500);
   });
 
   it('keeps only the newest messages when nobody reads them', async () => {

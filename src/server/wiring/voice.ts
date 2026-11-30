@@ -13,12 +13,13 @@
    CARRIER=livekit: the LiveKit carrier runs in this process (one room per call). LIVEKIT_MODE=browser connects
    a person's own browser and dials nobody; LIVEKIT_MODE=sip dials through a LiveKit SIP trunk. SPEECH=offline
    (browser calls only) replaces Sarvam with offline speech: the browser's words and the recorded voice pack. */
+import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { CallRequest, VoiceRuntime } from '../../core/kernel.js';
 import { createDialogue } from '../../core/script/index.js';
-import { closingLine } from '../../core/langs/index.js';
+import { closingLine, getPack, hasPack } from '../../core/langs/index.js';
 import type { ChatModel, NativeVoice, VoiceHttp } from '../../voice/contracts.js';
 import { NotConfiguredError } from '../../voice/contracts.js';
 import { displayText } from '../../core/format.js';
@@ -34,7 +35,7 @@ import { OpenAiCompatibleChat, SarvamChat, SarvamSpeechToText, SarvamVoice, type
 import type { AppConfig, ServerDeps } from '../contracts.js';
 import type { LiveKitCalls } from '../../voice/livekit/contracts.js';
 import { createLiveKitSdk, LiveKitCarrier, type LiveKitSdk } from '../../voice/livekit/index.js';
-import { createOfflineSpeech, offlineLineText } from '../../voice/offline/index.js';
+import { createOfflineSpeech, loadPack, offlineLineText, packCoverage, type MissingLine } from '../../voice/offline/index.js';
 import { MemoryAudioCache } from '../../voice/cache/memory-cache.js';
 import type { CallTracker } from '../scheduler/context.js';
 
@@ -87,8 +88,9 @@ export function buildNative(config: AppConfig, log: ServerDeps['log'], o: Native
   const livekit = v.carrier === 'livekit' ? livekitCarrier(config, log, o) : undefined;
   const offline = v.speech === 'offline';
   if (offline && !(livekit && livekit.mode === 'browser')) throw new NotConfiguredError('CARRIER=livekit with LIVEKIT_MODE=browser (SPEECH=offline works only with it)');
+  const packDir = offline ? voicePackDir() : '';
   const speech = offline
-    ? createOfflineSpeech({ packDir: voicePackDir(), heard: livekit!.heard })
+    ? createOfflineSpeech({ packDir, heard: livekit!.heard, onMissing: (m) => reportMissingLine(log, m) })
     : {
       stt: new SarvamSpeechToText({ apiKey: v.sarvamApiKey, logger }),
       tts: new SarvamVoice({ apiKey: v.sarvamApiKey, logger, voice: { model: v.ttsModel as BulbulModel, speaker: v.ttsSpeaker, pace: v.ttsPace } }),
@@ -136,13 +138,45 @@ export function buildNative(config: AppConfig, log: ServerDeps['log'], o: Native
     maxConcurrentCalls: v.maxConcurrentCalls, recordCalls: v.recordCalls,
   }, { stt: sarvamSet || offline ? stt : null, tts: sarvamSet || offline ? tts : null, model: model ?? null });
   const all = livekit ? [...livekitChecks(config), ...checks.filter((c) => c.part !== 'Carrier' && c.part !== 'Caller id')] : checks;
-  if (offline) all.push({ part: 'Speech', ok: true, detail: 'Offline: the customer\'s words are recognised or typed in their browser, and Ria speaks from the recorded voice pack. Lines that are not in the pack are shown as text only.' });
+  if (offline) {
+    all.push({ part: 'Speech', ok: true, detail: 'Offline: the customer\'s words are recognised or typed in their browser, and Ria speaks from the recorded voice pack. Lines that are not in the pack are shown as text only.' });
+    all.push(packCheck(packDir));
+  }
   all.push(browserCalls
     ? { part: 'Transfer to a person', ok: true, detail: 'Browser calls are not transferred: a customer who asks for a person hears the handover line, the call ends and the team gets the handover.' }
     : transferTo
       ? { part: 'Transfer to a person', ok: true, detail: 'Live transfers go to the number in CARRIER_ACCOUNT_TRANSFER_TO, when the carrier can transfer.' }
       : { part: 'Transfer to a person', ok: false, detail: 'No transfer number (CARRIER_ACCOUNT_TRANSFER_TO): a customer who asks for a person hears the handover line, the call ends and the team gets the handover.' });
   return { runtime: native.runtime, native, http: native.http, checks: all, ...(livekit ? { livekit } : {}) };
+}
+
+/** the start-up line for the recorded voice pack: how many recorded lines it has per language */
+export function packCheck(packDir: string): CheckItem {
+  const loaded = loadPack(packDir);
+  const langs = loaded.ok ? [...loaded.pack.langs.keys()].sort() : [];
+  const counts = langs.map((l) => ({ l, n: packCoverage(packDir, l) })).filter((c) => c.n > 0);
+  if (!counts.length) return { part: 'Voice pack', ok: false, detail: 'The recorded voice pack at ' + packDir + ' has no recorded lines' + (loaded.ok ? '' : ' (' + loaded.reason + ')') + ': every line is shown as text only.' };
+  const name = (l: string): string => (hasPack(l) ? getPack(l).meta.name : l);
+  return { part: 'Voice pack', ok: true, detail: 'Recorded lines: ' + counts.map((c) => name(c.l) + ' ' + c.n).join(', ') + '. Lines not in the pack are shown as text only.' };
+}
+
+/** a short, stable name for a line in the log, without its words (a personal line holds the customer's details) */
+export function lineHash(text: string): string { return createHash('sha256').update(text).digest('hex').slice(0, 10); }
+
+/** whether a line is the first one of a call in its language: the one in which Ria says she is an AI assistant */
+export function isOpeningLine(lang: string, text: string): boolean {
+  if (!hasPack(lang)) return false;
+  const template = getPack(lang).lines.open1;
+  if (!template) return false;
+  const norm = (x: string): string => x.replace(/\s+/g, ' ').trim();
+  const pattern = norm(template).split(/\{\{\w+\}\}/).map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.+?');
+  return new RegExp('^' + pattern + '$', 's').test(norm(text));
+}
+
+function reportMissingLine(log: ServerDeps['log'], m: MissingLine): void {
+  const o = { lang: m.lang, line: lineHash(m.text), reason: m.reason };
+  if (isOpeningLine(m.lang, m.text)) log.error(o, 'the first line of the call, in which Ria says she is an AI assistant, has no recording in the voice pack: it is shown as text only');
+  else log.warn(o, 'a line has no recording in the voice pack: it is shown as text only');
 }
 
 /** what the runtime is given as the caller id of a browser call; never dialled */

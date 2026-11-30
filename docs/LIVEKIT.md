@@ -17,6 +17,11 @@ This downloads LiveKit server 1.11.0 for your computer from the LiveKit releases
 published checksum, and puts it in `tools/livekit/bin/` (not committed). It then runs `livekit-server --version`
 to make sure it works here.
 
+If the checksum list (`checksums.txt` of the release) cannot be downloaded, or does not list the archive, nothing
+is installed and the command ends with an error. To install anyway, unchecked, run
+`node tools/livekit/server.mjs fetch --no-verify` (or `npm run livekit:fetch -- --no-verify`); it then says that
+the download was not checked. A download whose listed checksum differs is never installed.
+
 - Linux (x64, arm64) and Windows (x64, arm64): downloaded as above.
 - macOS: LiveKit publishes no macOS build on GitHub. Install it with Homebrew instead: `brew install livekit`.
   The tools then find `livekit-server` on the PATH. Homebrew installs its current version, which may not be 1.11.0.
@@ -40,6 +45,12 @@ Development mode is for a laptop demo and for tests. Never use it for a server o
 and secret are public.
 
 ## 3. Settings for the product
+
+Browser calls run only in demo mode (`DEMO=true`): in a browser call you answer as the customer, and outside
+demo mode your answers would be saved as a real customer's outcome and real messages would be sent. The server
+refuses to start with `LIVEKIT_MODE=browser` (the default with `CARRIER=livekit`) without `DEMO=true`. In demo
+mode the scheduler does not start browser calls by itself either: a call starts only when a person presses the
+button, and that person's browser takes it.
 
 Put these lines in a file named `.env` in the repository folder:
 
@@ -98,9 +109,9 @@ In these tests, speech to text and Ria's voice are fakes (nothing is sent to a p
 speaks faster than a person, so one call takes about half a minute. The script engine, understanding, call
 session, carrier, SDK and LiveKit server are the real ones.
 
-The test with no microphone track fails at present: the carrier treats a browser call as answered only once the
-customer's audio track arrives, and the call stage joins without one when the microphone is refused in offline
-mode. Such a call is reported as not answered after the ring time.
+A browser call is answered as soon as the customer's browser joins the room, with or without a microphone track,
+so a person who refuses the microphone can still take the call by typing (the test with no microphone track
+covers this).
 
 The bot customer (`test/livekit/harness.ts`, `BotCustomer`) can be used for more tests: `say(ms)` (synthetic
 speech), `type(text)`, `sayText(text)` (speech plus the recognised words, as Chrome sends them),

@@ -57,10 +57,16 @@ export class FakeLiveKitSdk implements LiveKitSdk {
   readonly transfers: { room: string; identity: string; to: string }[] = [];
   /** make the next createRoom fail */
   failCreate: Error | null = null;
+  /** createRoom never answers (an unreachable server) */
+  hangCreate = false;
+  /** join waits for releaseJoin() (a slow server) */
+  holdJoin = false;
+  private heldJoins: (() => void)[] = [];
   private dialOutcomes = new Map<string, { resolve: () => void; reject: (e: unknown) => void }>();
 
   async createRoom(name: string, o: { emptyTimeoutSec: number }): Promise<void> {
     if (this.failCreate) { const e = this.failCreate; this.failCreate = null; throw e; }
+    if (this.hangCreate) await new Promise<never>(() => undefined);
     this.created.push({ name, emptyTimeoutSec: o.emptyTimeoutSec });
   }
 
@@ -72,6 +78,7 @@ export class FakeLiveKitSdk implements LiveKitSdk {
   }
 
   async join(room: string, identity: string, events: RoomEvents, o: { sampleRate: number }): Promise<JoinedRoom> {
+    if (this.holdJoin) await new Promise<void>((r) => this.heldJoins.push(r));
     const r: FakeRoom = { name: room, identity, events, out: new FakeAudioOut(o.sampleRate), sent: [], left: false };
     this.rooms.set(room, r);
     return {
@@ -85,6 +92,9 @@ export class FakeLiveKitSdk implements LiveKitSdk {
     this.dials.push(d);
     return new Promise((resolve, reject) => this.dialOutcomes.set(d.room, { resolve, reject }));
   }
+
+  /** let joins held by holdJoin complete */
+  releaseJoin(): void { for (const r of this.heldJoins.splice(0)) r(); }
 
   async transferSip(room: string, identity: string, to: string): Promise<void> { this.transfers.push({ room, identity, to }); }
 

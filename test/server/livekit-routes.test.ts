@@ -16,8 +16,10 @@ const OTHER_POSP: Actor = { id: 'u4', name: 'Ravi', role: 'posp' };
 
 const TOKEN = 'eyJhbGciOiJIUzI1NiJ9.eyJ2aWRlbyI6eyJyb29tIjoicmlhLWMxIn19.9876543210987654321';
 const policy = (no: string, agent: string) => ({ no, name: 'Karthik', agent, owner: agent }) as unknown as Policy;
-const start = (id: string, policyNo: string, by: string, state: CallStart['state'] = 'dialling'): CallStart => ({
+const ID_OF: Record<string, string> = { Asha: 'u1', Arun: 'u2', Priya: 'u3', Ravi: 'u4' };
+const start = (id: string, policyNo: string, by: string, state: CallStart['state'] = 'dialling', o: { byId?: string | null } = {}): CallStart => ({
   id, policyNo, at: '2026-11-30T11:00:00+05:30', by, byRole: 'posp', reason: 'manual', lang: 'en', attempt: 1, state, stoppedBy: null,
+  ...(o.byId === null ? {} : { byId: o.byId ?? ID_OF[by] }),
 });
 
 const quietBus: HeardTextBus = { publish() {}, next: async () => null, clear() {} };
@@ -43,10 +45,14 @@ function setup(o: { waiting?: string[]; joinFails?: boolean } = {}) {
         c2: start('c2', 'P1', 'Asha'),
         c3: start('c3', 'P1', 'Priya', 'finished'),
         c4: start('c4', 'P2', 'Priya'),
+        // started by an account named like the person asking, but another account
+        c5: start('c5', 'P1', 'Priya', 'dialling', { byId: 'u9' }),
+        // recorded before the account id was kept: the name decides
+        c6: start('c6', 'P1', 'Priya', 'dialling', { byId: null }),
       },
     },
   });
-  const calls = fakeCalls(new Set(o.waiting ?? ['c1', 'c2', 'c4']));
+  const calls = fakeCalls(new Set(o.waiting ?? ['c1', 'c2', 'c4', 'c5', 'c6']));
   if (o.joinFails) calls.joinFor = async () => { throw new Error('LiveKit refused the token ' + TOKEN); };
   const logs: string[] = [];
   const routes = livekitRoutes({ calls, read: (fn) => fn(store), settings: SETTINGS, log: { error: (obj, m) => logs.push(JSON.stringify(obj) + ' ' + (m ?? '')) } });
@@ -96,6 +102,18 @@ describe('GET /api/voice/livekit/join', () => {
     }
     expect(calls.asked).toEqual([]);
     expect((await join(routes, ADMIN, 'c2')).status).toBe(200);
+  });
+
+  it('decides who started the call by account id, not by the name shown', async () => {
+    const { routes, calls } = setup();
+    // same display name, another account
+    const r = await join(routes, POSP, 'c5');
+    expect(r.status).toBe(403);
+    expect(calls.asked).toEqual([]);
+    // a namesake account gets no token for Priya's call either
+    expect((await join(routes, { id: 'u7', name: 'Priya', role: 'posp' }, 'c1')).status).toBe(403);
+    // an older record without the id still works by name
+    expect((await join(routes, POSP, 'c6')).status).toBe(200);
   });
 
   it('refuses a call on a customer who is no longer the starter\'s', async () => {

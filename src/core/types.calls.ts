@@ -21,6 +21,8 @@ export interface CallStart {
   at: string;
   /** who asked: a person's name, or 'Automatic' for the scheduler */
   by: string;
+  /** the account id of who asked (records made before it was kept have only the name) */
+  byId?: string;
   byRole: ActorKind;
   reason: StartReason;
   /** language the call starts in */

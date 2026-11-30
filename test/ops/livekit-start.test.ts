@@ -2,7 +2,8 @@
    and the runtime is not handed one. A phone call over LiveKit still needs the number. */
 import { afterEach, describe, expect, it } from 'vitest';
 import type { AppConfig } from '../../src/server/contracts.js';
-import { ADMIN, DESK, FakeClock, FIXED_NOW, HoldingVoice, importList, world, type World } from './helpers.js';
+import { SYSTEM } from '../../src/core/kernel.js';
+import { ADMIN, DESK, FakeClock, FIXED_NOW, HoldingVoice, importList, jobRows, world, type World } from './helpers.js';
 
 let w: World | undefined;
 afterEach(async () => { await w?.close(); w = undefined; });
@@ -42,5 +43,42 @@ describe('starting a LiveKit call', () => {
     expect(voice.started).toEqual([]);
     const calls = await w.store.list('call', { where: { policyNo: 'HD-T-0102' } });
     expect(calls[0]!.failure).toMatch(/^No phone number is stored for Arjun V/);
+  });
+
+  it('browser mode: the scheduler starts no call by itself, opens no room and reports nothing, however often it runs', async () => {
+    const voice = new HoldingVoice(new FakeClock(FIXED_NOW.getTime()));
+    w = await world({ config: { voice: voiceConfig('browser') }, overrides: { voice: { runtime: voice, native: true } } });
+    await importList(w, [{ no: 'HD-T-0103', name: 'Ravi Kumar', phone: '9876543210', expiresInDays: 5 }]);
+    await w.runner.run('script.approve', { lang: 'en', version: await englishVersion(w) }, ADMIN);
+    for (let i = 0; i < 3; i++) await w.ops.scheduler.runOnce();
+    expect(voice.started).toEqual([]);
+    expect(await w.store.list('callStart', { where: { policyNo: 'HD-T-0103' } })).toEqual([]);
+    expect(await w.store.list('call', { where: { policyNo: 'HD-T-0103' } })).toEqual([]);
+    expect((await jobRows(w.db)).filter((j) => j.effect_type === 'start_call')).toEqual([]);
+    expect(w.logs.filter((l) => l.msg?.startsWith('planned calls are not started: browser calls'))).toHaveLength(1);
+
+    // a call the planner queued some other way (before a restart) is closed as not made: no report, no retry
+    await w.runner.run('calls.runPlanned', { policyNo: 'HD-T-0103' }, SYSTEM);
+    await w.ops.scheduler.runOnce();
+    await w.ops.scheduler.runOnce();
+    expect(voice.started).toEqual([]);
+    expect(await w.store.list('call', { where: { policyNo: 'HD-T-0103' } })).toEqual([]);
+    const starts = await w.store.list('callStart', { where: { policyNo: 'HD-T-0103' } });
+    expect(starts.map((x) => x.state)).toEqual(['finished']);
+    const jobs = (await jobRows(w.db)).filter((j) => j.effect_type === 'start_call');
+    expect(jobs.map((j) => [j.status, j.attempts])).toEqual([['done', 0]]);
+    const activity = (await w.store.listAudit({ policyNo: 'HD-T-0103' })).map((a) => a.text);
+    expect(activity.some((t) => /was not made: .*in browser calls a call starts only when a person starts it/.test(t))).toBe(true);
+
+    // a scheduled call (a callback the customer asked for) does not start one either
+    await w.jobs.enqueue({ kind: 'effect', effect: { type: 'schedule_call', policyNo: 'HD-T-0103', at: FIXED_NOW.toISOString(), reason: 'callback' }, by: SYSTEM }, { runAt: w.clock.now() });
+    await w.ops.scheduler.runOnce();
+    expect(voice.started).toEqual([]);
+    expect(await w.store.list('callStart', { where: { policyNo: 'HD-T-0103' } })).toHaveLength(1);
+
+    // a person can still start one
+    await w.runner.run('calls.start', { policyNo: 'HD-T-0103' }, DESK);
+    await w.ops.scheduler.runOnce();
+    expect(voice.started.map((r) => r.policyNo)).toEqual(['HD-T-0103']);
   });
 });

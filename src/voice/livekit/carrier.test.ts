@@ -69,7 +69,7 @@ describe('LiveKit carrier, browser calls', () => {
     expect(s.format).toEqual(LIVEKIT_AUDIO);
   });
 
-  it('gives a join token only while the call waits or is live', async () => {
+  it('gives a join token only while the call waits for a browser', async () => {
     const r = rig();
     expect(await r.carrier.joinFor('C1')).toBeNull();
     await r.place();
@@ -79,7 +79,8 @@ describe('LiveKit carrier, browser calls', () => {
     await r.clock.advance(0);
     r.sdk.customerJoins(ROOM);
     r.sdk.customerPublishes(ROOM);
-    expect(await r.carrier.joinFor('C1')).not.toBeNull();
+    // live: a second browser with the same identity would push the first one out
+    expect(await r.carrier.joinFor('C1')).toBeNull();
     await r.carrier.hangup(ROOM);
     expect(await r.carrier.joinFor('C1')).toBeNull();
     expect(await r.carrier.joinFor('other')).toBeNull();
@@ -167,6 +168,32 @@ describe('LiveKit carrier, browser calls', () => {
     r.sdk.customerAudio(ROOM, tone(40, 48000, 2), 48000, 2);
     expect(frames).toHaveLength(5);
     expect(rmsDb(frames[4], LIVEKIT_AUDIO)).toBeGreaterThan(-20);
+  });
+
+  it('fails the call quickly when LiveKit does not answer, and leaves a room it joins too late', async () => {
+    const r = rig();
+    r.sdk.hangCreate = true;
+    let err: unknown = null;
+    const p = r.place().catch((e: unknown) => { err = e; });
+    await r.clock.advance(9_999);
+    expect(err).toBeNull();
+    await r.clock.advance(1);
+    await p;
+    expect(String(err)).toMatch(/LiveKit did not respond within 10 s; check that the LiveKit server \(LIVEKIT_URL\) is running/);
+    expect(r.carrier.openCalls()).toBe(0);
+    expect(r.types()).toEqual([]);
+
+    const s = rig('browser', { openTimeoutMs: 3_000 });
+    s.sdk.holdJoin = true;
+    let err2: unknown = null;
+    const p2 = s.place().catch((e: unknown) => { err2 = e; });
+    await s.clock.advance(3_000);
+    await p2;
+    expect(String(err2)).toMatch(/within 3 s/);
+    s.sdk.releaseJoin();
+    await s.clock.advance(0);
+    expect(s.sdk.room(ROOM).left).toBe(true);
+    expect(s.carrier.openCalls()).toBe(0);
   });
 
   it('refuses a second room for the same call and reports a room that cannot be opened', async () => {
@@ -268,7 +295,7 @@ describe('LiveKit carrier, words from the browser', () => {
     const r = rig();
     await r.live();
     r.sdk.customerSends(ROOM, { text: '  yes speaking ', source: 'speech', lang: 'en' });
-    expect(await r.carrier.heard.next('C1', 0)).toEqual({ text: 'yes speaking', source: 'speech', lang: 'en' });
+    expect(await r.carrier.heard.next('C1', 0)).toEqual({ text: 'yes speaking', source: 'speech', lang: 'en', at: r.clock.now() });
     // dropped: too long, empty, not JSON, wrong source, another topic, another participant
     r.sdk.customerSends(ROOM, { text: 'x'.repeat(501), source: 'speech' });
     r.sdk.customerSends(ROOM, { text: '   ', source: 'typed' });
@@ -301,7 +328,7 @@ describe('LiveKit carrier, words from the browser', () => {
     const frames: Buffer[] = [];
     s.onAudio((f) => frames.push(f));
     r.sdk.customerSends(ROOM, { text: 'renew', source: 'typed' });
-    expect(await r.carrier.heard.next('C1', 0)).toEqual({ text: 'renew', source: 'typed' });
+    expect(await r.carrier.heard.next('C1', 0)).toEqual({ text: 'renew', source: 'typed', at: r.clock.now() });
     // the customer's own (silent) audio during the clip is dropped
     r.sdk.customerAudio(ROOM, new Int16Array(320));
     await r.clock.advance(1_600);
@@ -436,8 +463,11 @@ describe('LiveKit carrier, personal data', () => {
     r.sdk.failSip(ROOM, 486);
     await r.clock.advance(0);
     const b = rig('browser');
-    const s = await b.live();
+    await b.place();
     const join = await b.carrier.joinFor('C1');
+    await b.clock.advance(0);
+    b.sdk.customerJoins(ROOM);
+    const s = b.streams.get('C1')!;
     b.sdk.customerSends(ROOM, 'garbage');
     s.close();
     await b.clock.advance(0);

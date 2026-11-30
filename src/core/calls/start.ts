@@ -75,7 +75,7 @@ export async function startCall(ctx: Ctx, policy: Policy, o: { lang?: LangCode |
   const callId = await allocateCallId(ctx, policy.no);
   const input = await buildDialogueInput(ctx, policy, { callId, lang: o.lang, reason: o.reason === 'manual' ? undefined : o.reason, attempt: o.attempt });
   const start: CallStart = {
-    id: callId, policyNo: policy.no, at: istIso(ctx.now), by: ctx.actor.name, byRole: ctx.actor.role,
+    id: callId, policyNo: policy.no, at: istIso(ctx.now), by: ctx.actor.name, byId: ctx.actor.id, byRole: ctx.actor.role,
     reason: o.reason, lang: input.lang, attempt: input.attempt, state: 'dialling', stoppedBy: null,
   };
   await ctx.store.put('callStart', callId, start);

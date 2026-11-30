@@ -20,7 +20,7 @@ import type { CallRecord, Lead, Policy } from '../../core/types.js';
 import { audioCacheFor } from '../wiring/audio.js';
 import type { OpsContext } from './context.js';
 import { approvalLine } from '../wiring/rules.js';
-import { runPlannedFor } from './effects.js';
+import { browserCallsOnly, runPlannedFor } from './effects.js';
 import { cancelledStart, openJobsForCall, waitingStartJobs, withLock } from './records.js';
 import { errorLine } from './retry.js';
 
@@ -31,6 +31,9 @@ export const START_GIVE_UP_MS = 20 * 60_000;
 const OTHER_PER_PASS = 100;
 
 /* ---------- plan ---------- */
+
+/** said once per server run, not every minute */
+const toldNoCalls = new WeakSet<OpsContext>();
 
 export interface PlanResult { due: number; calls: number; other: number; /** set while all calling is paused: the reason, in the Rules screen's words */ paused?: string }
 
@@ -64,8 +67,14 @@ export async function plan(ctx: OpsContext): Promise<PlanResult> {
   /* calls only as many as there are free lines, so the queue never fills with calls that wait */
   let free = ctx.config.voice.maxConcurrentCalls - ctx.calls.size() - (await waitingStartJobs(ctx.db));
   let callsStarted = 0, other = 0;
+  // browser calls start only from a person's own browser: the planner starts none (messages and hand-overs still go)
+  const noCalls = browserCallsOnly(ctx.config);
+  if (noCalls && due.some((d) => d.kind === 'call') && !toldNoCalls.has(ctx)) {
+    toldNoCalls.add(ctx);
+    ctx.log.info({}, 'planned calls are not started: browser calls start only when a person starts them (CARRIER=livekit, LIVEKIT_MODE=browser)');
+  }
   for (const d of due) {
-    if (d.kind === 'call') { if (free <= 0) continue; free--; callsStarted++; }
+    if (d.kind === 'call') { if (noCalls || free <= 0) continue; free--; callsStarted++; }
     else { if (other >= OTHER_PER_PASS) continue; other++; }
     await runPlannedFor(ctx, d.no);
   }

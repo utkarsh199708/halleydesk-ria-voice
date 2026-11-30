@@ -5,17 +5,34 @@
 
    The browser recognises in the language it was set to and does not translate, so for a customer speaking
    Tamil or Hindi `english` holds the same non-English words; the rules that understand replies may not
-   recognise them. */
+   recognise them.
+
+   Words that are too old for this utterance are dropped, so a stray result is not joined into the next answer:
+   - spoken words come from the same microphone audio the session cut the utterance from, and the browser reports
+     them after they were said, so a spoken result from more than SPEECH_LEAD_MS before the utterance began is
+     not part of it (most often Ria's own voice picked up by the microphone while she spoke, or words the
+     session did not hear);
+   - typed words make their own short stretch of audio when they arrive (see the LiveKit carrier), but may wait
+     while Ria finishes a line that cannot be interrupted, so they are kept for TYPED_GRACE_MS before it.
+   The utterance began about its own length ago: the session asks for its words as soon as it ends. */
 import type { LangCode } from '../../core/kernel.js';
 import type { AudioFormat, Heard, SpeechToText } from '../contracts.js';
 import type { HeardMessage, HeardTextBus } from '../livekit/contracts.js';
 import { durationMs } from '../audio/index.js';
+import { realClock, type Clock } from '../runtime/clock.js';
 import { baseLang } from './pack.js';
 
 export interface BrowserHeardSttOptions {
   /** how long to wait for the browser's words after an utterance ends, ms (default 2500, at most 10000) */
   waitMs?: number;
+  /** the clock the bus stamps messages with (the carrier's); the machine's clock by default */
+  clock?: Clock;
 }
+
+/** how long before the utterance began a spoken result may have arrived and still belong to it */
+export const SPEECH_LEAD_MS = 1_000;
+/** how long before the utterance began a typed reply may have arrived and still belong to it */
+export const TYPED_GRACE_MS = 3_000;
 
 /** the most messages joined into one reply, and the longest reply kept: a page cannot flood understanding */
 const MAX_JOIN = 20;
@@ -25,8 +42,10 @@ const LANG = /^[a-z]{2,3}$/;
 export class BrowserHeardStt implements SpeechToText {
   readonly name = 'offline-browser';
   private readonly waitMs: number;
+  private readonly clock: Clock;
 
   constructor(private readonly heard: HeardTextBus, o: BrowserHeardSttOptions = {}) {
+    this.clock = o.clock ?? realClock();
     const w = o.waitMs ?? 2500;
     this.waitMs = Number.isFinite(w) ? Math.max(0, Math.min(10_000, Math.round(w))) : 2500;
   }
@@ -40,16 +59,20 @@ export class BrowserHeardStt implements SpeechToText {
     if (!opts.callId) return result('', opts.langHint);
 
     const got: HeardMessage[] = [];
+    const now = this.clock.now();
+    const began = now - (audio.length ? durationMs(audio.length, format) : 0);
+    // a message without a time (another bus) is taken as before
+    const fresh = (m: HeardMessage): boolean => typeof m.at !== 'number'
+      || m.at >= began - (m.source === 'typed' ? TYPED_GRACE_MS : SPEECH_LEAD_MS);
     try {
-      const first = await this.heard.next(opts.callId, this.waitMs);
-      if (first) {
-        got.push(first);
+      const deadline = now + this.waitMs;
+      for (;;) {
+        const m = await this.heard.next(opts.callId, got.length ? 0 : Math.max(0, deadline - this.clock.now()));
+        if (!m) break;
+        if (!fresh(m)) continue;
+        got.push(m);
         // the browser may have sent its words in pieces; take whatever else is already waiting
-        while (got.length < MAX_JOIN) {
-          const more = await this.heard.next(opts.callId, 0);
-          if (!more) break;
-          got.push(more);
-        }
+        if (got.length >= MAX_JOIN) break;
       }
     } catch {
       // a failing bus is the same as not hearing anything: the session asks again

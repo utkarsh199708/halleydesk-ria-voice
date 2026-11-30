@@ -38,6 +38,17 @@ export interface LiveKitCarrierOptions {
   typedSpeechMs?: number;
   /** mode 'sip': LiveKit's own limit on the call, as a backstop if this process stops mid-call */
   maxCallSec?: number;
+  /** longest wait for LiveKit to open the room and let Ria in, ms (default 10 s); an unreachable server fails the call */
+  openTimeoutMs?: number;
+}
+
+const OPEN_TIMEOUT_MS = 10_000;
+
+class OpenTimeout extends Error {
+  constructor(ms: number) {
+    super('LiveKit did not respond within ' + Math.round(ms / 1000) + ' s; check that the LiveKit server (LIVEKIT_URL) is running and reachable from this server');
+    this.name = 'OpenTimeout';
+  }
 }
 
 /* ---------- the customer's words from the browser ---------- */
@@ -288,10 +299,13 @@ export class LiveKitCarrier implements TelephonyProvider, InProcessCarrier, Carr
     };
     this.calls.set(call.callId, call);
     this.byRoom.set(room, call);
+    const limitMs = this.o.openTimeoutMs ?? OPEN_TIMEOUT_MS;
+    let joining: Promise<JoinedRoom> | null = null;
     try {
       // the room outlives the ring time a little, so a browser that is slow to connect still finds it
-      await this.o.sdk.createRoom(room, { emptyTimeoutSec: req.ringSec + 60, departureTimeoutSec: 10 });
-      const joined = await this.o.sdk.join(room, RIA_IDENTITY, this.roomEvents(call), { sampleRate: LIVEKIT_AUDIO.sampleRate });
+      await this.within(this.o.sdk.createRoom(room, { emptyTimeoutSec: req.ringSec + 60, departureTimeoutSec: 10 }), limitMs);
+      joining = this.o.sdk.join(room, RIA_IDENTITY, this.roomEvents(call), { sampleRate: LIVEKIT_AUDIO.sampleRate });
+      const joined = await this.within(joining, limitMs);
       // hung up while the room was being opened: the room was closed without Ria in it, so she leaves now
       if (call.state === 'ended') {
         await this.closeRoom(call, joined);
@@ -300,8 +314,11 @@ export class LiveKitCarrier implements TelephonyProvider, InProcessCarrier, Carr
       call.joined = joined;
     } catch (e) {
       this.log.error({ callId: call.callId, room, err: safeText(errorText(e)) }, 'LiveKit call room could not be opened');
-      await this.end(call);
-      throw new CarrierError('livekit', 0, 'the call room could not be opened: ' + safeText(errorText(e)));
+      // a join that completes after the time limit leaves again at once
+      if (joining) joining.then((j) => j.leave()).catch(() => undefined);
+      // not awaited: an unreachable LiveKit would hold the call slot through the room deletion as well
+      void this.end(call);
+      throw new CarrierError('livekit', 0, e instanceof OpenTimeout ? e.message : 'the call room could not be opened: ' + safeText(errorText(e)));
     }
     call.state = 'waiting';
     this.log.info({ callId: call.callId, room, mode: this.mode }, 'LiveKit call room open');
@@ -321,6 +338,14 @@ export class LiveKitCarrier implements TelephonyProvider, InProcessCarrier, Carr
     return { providerCallId: room };
   }
 
+  /** p, or an OpenTimeout when LiveKit takes longer than ms */
+  private within<T>(p: Promise<T>, ms: number): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      const t = this.clock.setTimeout(() => reject(new OpenTimeout(ms)), ms);
+      p.then((v) => { this.clock.clearTimeout(t); resolve(v); }, (e: unknown) => { this.clock.clearTimeout(t); reject(e); });
+    });
+  }
+
   async hangup(providerCallId: string): Promise<void> {
     const call = this.byRoom.get(providerCallId);
     if (!call) return;
@@ -330,7 +355,8 @@ export class LiveKitCarrier implements TelephonyProvider, InProcessCarrier, Carr
   async joinFor(callId: string): Promise<LiveKitJoin | null> {
     if (this.mode !== 'browser') return null;
     const call = this.calls.get(callId);
-    if (!call || (call.state !== 'waiting' && call.state !== 'live')) return null;
+    // only before anyone has joined: a second browser with the same identity would push the first out of a live call
+    if (!call || call.state !== 'waiting') return null;
     const ttlSec = this.o.joinTtlSec ?? 600;
     const token = await this.o.sdk.token({
       room: call.room, identity: CUSTOMER_IDENTITY, ttlSec, canPublishAudio: true, canPublishData: true, canSubscribe: true,

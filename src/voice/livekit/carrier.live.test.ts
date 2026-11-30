@@ -88,7 +88,7 @@ describe.skipIf(!URL_)('LiveKit carrier against a LiveKit server', () => {
 
       // typed words reach the bus, and voiced audio is put into the customer's side
       await bot.localParticipant!.publishData(new TextEncoder().encode(JSON.stringify({ text: 'renew', source: 'typed' })), { reliable: true, topic: HEARD_TOPIC });
-      expect(await carrier.heard.next(callId, 5_000)).toEqual({ text: 'renew', source: 'typed' });
+      expect(await carrier.heard.next(callId, 5_000)).toMatchObject({ text: 'renew', source: 'typed' });
 
       // an interruption: Ria's audio stops reaching the customer soon after clear()
       s.play(samplesToPcm16(tone(5_000, 300)));

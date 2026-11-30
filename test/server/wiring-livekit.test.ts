@@ -10,8 +10,8 @@ import type { OfflineSpeechOptions } from '../../src/voice/offline/index.js';
 import { testConfig } from './helpers.js';
 
 const offlineCalls: OfflineSpeechOptions[] = [];
-vi.mock('../../src/voice/offline/index.js', () => ({
-  offlineLineText: (s: string) => s,
+vi.mock('../../src/voice/offline/index.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/voice/offline/index.js')>()),
   createOfflineSpeech: (o: OfflineSpeechOptions) => {
     offlineCalls.push(o);
     return {
@@ -21,7 +21,8 @@ vi.mock('../../src/voice/offline/index.js', () => ({
   },
 }));
 
-const { buildNative, BROWSER_CALLER_ID, voicePackDir } = await import('../../src/server/wiring/voice.js');
+const { buildNative, BROWSER_CALLER_ID, voicePackDir, isOpeningLine, lineHash, packCheck } = await import('../../src/server/wiring/voice.js');
+const { getPack } = await import('../../src/core/langs/index.js');
 
 const quiet = { debug() {}, info() {}, warn() {}, error() {} };
 const LK = { url: 'ws://127.0.0.1:7880', apiKey: 'devkey', apiSecret: 'secret', publicUrl: 'ws://127.0.0.1:7880' };
@@ -114,5 +115,44 @@ describe('wiring calls over LiveKit', () => {
     expect(b.livekit).toBeUndefined();
     expect(b.runtime.name).toBe('native:loopback');
     expect(b.checks.find((c) => c.part === 'Carrier')!.detail).toMatch(/^Loopback/);
+  });
+
+  it('logs a line missing from the voice pack by language and a short hash, never its words; the first line at error level', () => {
+    const logged: { level: string; o: object; m: string }[] = [];
+    const at = (level: string) => (o: object, m: string) => { logged.push({ level, o, m }); };
+    const log = { debug: at('debug'), info: at('info'), warn: at('warn'), error: at('error') };
+    const b = buildNative(config({ carrier: 'livekit', speech: 'offline', livekit: { ...LK, mode: 'browser' } }), log, { livekitSdk: new FakeLiveKitSdk() });
+    built.push(b);
+    const onMissing = offlineCalls[0]!.onMissing!;
+    const opening = 'Good evening, this is Ria. I\'m an AI assistant calling on behalf of Sri Sai Insurance Brokers.';
+    const offer = 'Your premium for TN 10 AB 2291 is 16,600 rupees.';
+    onMissing({ lang: 'en', text: opening, reason: 'not_in_pack' });
+    onMissing({ lang: 'en', text: offer, reason: 'not_in_pack' });
+    const missing = logged.filter((l) => /voice pack/.test(l.m));
+    expect(missing.map((l) => [l.level, l.o])).toEqual([
+      ['error', { lang: 'en', line: lineHash(opening), reason: 'not_in_pack' }],
+      ['warn', { lang: 'en', line: lineHash(offer), reason: 'not_in_pack' }],
+    ]);
+    expect(missing[0]!.m).toMatch(/first line of the call.*AI assistant/);
+    expect(lineHash(offer)).toMatch(/^[0-9a-f]{10}$/);
+    expect(JSON.stringify(logged)).not.toContain('2291');
+  });
+
+  it('tells the first line of a call apart in each language', () => {
+    expect(isOpeningLine('en', 'Good morning, this is Ria. I\'m an AI assistant calling on behalf of HD Brokers.')).toBe(true);
+    expect(isOpeningLine('en', 'This call may be recorded. Am I speaking with Ravi?')).toBe(false);
+    const ta = getPack('ta').lines.open1.replace(/\{\{\w+\}\}/g, 'X');
+    expect(isOpeningLine('ta', ta)).toBe(true);
+    expect(isOpeningLine('ta', 'வணக்கம்')).toBe(false);
+    expect(isOpeningLine('xx', 'anything')).toBe(false);
+  });
+
+  it('says at start-up how many recorded lines the voice pack has per language', () => {
+    const b = buildNative(config({ carrier: 'livekit', speech: 'offline', livekit: { ...LK, mode: 'browser' } }), quiet, { livekitSdk: new FakeLiveKitSdk() });
+    built.push(b);
+    const pack = b.checks.find((c) => c.part === 'Voice pack');
+    expect(pack).toMatchObject({ ok: true });
+    expect(pack!.detail).toMatch(/^Recorded lines: English \d+, Tamil \d+\. Lines not in the pack are shown as text only\.$/);
+    expect(packCheck('/nonexistent-pack')).toMatchObject({ ok: false, detail: expect.stringMatching(/has no recorded lines .*every line is shown as text only/) });
   });
 });

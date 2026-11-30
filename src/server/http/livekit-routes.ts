@@ -76,7 +76,9 @@ export function livekitRoutes(o: LiveKitRouteOptions): RouteDef[] {
           });
           if (!found.start) return refuse(404, 'not_found', 'No call ' + callId + ' was started.');
           if (!seesPolicy(actor, found.policy ?? null)) return refuse(403, 'forbidden', 'This customer is not one of yours, so you cannot take this call.');
-          if (found.start.by !== actor.name) return refuse(403, 'forbidden', 'This call was started by ' + found.start.by + '. Only the person who started a call can take it in their browser.');
+          // by account id; a start recorded before the id was kept has only the name
+          const starter = found.start.byId !== undefined ? found.start.byId === actor.id : found.start.by === actor.name;
+          if (!starter) return refuse(403, 'forbidden', 'This call was started by ' + found.start.by + '. Only the person who started a call can take it in their browser.');
           if (found.start.state === 'finished') return refuse(404, 'not_found', 'This call has ended.');
           const join: LiveKitJoin | null = await o.calls.joinFor(callId);
           if (!join) return refuse(404, 'not_found', 'This call is not ready for your browser yet. Ask again in a moment.');

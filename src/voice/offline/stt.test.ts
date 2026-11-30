@@ -3,6 +3,8 @@ import type { AudioFormat } from '../contracts.js';
 import type { HeardMessage, HeardTextBus } from '../livekit/contracts.js';
 import { silence } from '../audio/index.js';
 import { loopbackRig } from '../sim/harness.js';
+import { MemoryHeardBus } from '../livekit/heard-bus.js';
+import { VirtualClock } from '../runtime/clock.js';
 import { BrowserHeardStt } from './stt.js';
 
 const LIVEKIT: AudioFormat = { encoding: 'pcm16', sampleRate: 16000 };
@@ -95,6 +97,39 @@ describe('BrowserHeardStt', () => {
     expect(h).toMatchObject({ text: 'ஆமாம்', english: 'ஆமாம்', lang: 'ta' });
     bus.publish('C1', { text: 'yes', source: 'typed' });
     expect((await stt.transcribe(utterance, LIVEKIT, { langHint: 'en', callId: 'C1' })).lang).toBe('en');
+  });
+
+  it('drops spoken words from before the utterance and old typed words, so they are not joined into the answer', async () => {
+    const clock = new VirtualClock();
+    const bus = new MemoryHeardBus({ clock });
+    const stt = new BrowserHeardStt(bus, { waitMs: 0, clock });
+    // the utterance is 1.5 s long and ends now, so it began 1.5 s ago
+    bus.publish('C1', { text: 'Ria\'s own voice', source: 'speech' }); // 10 s ago
+    bus.publish('C1', { text: 'typed long ago', source: 'typed' });
+    await clock.advance(5_500);
+    bus.publish('C1', { text: 'also too early', source: 'speech' }); // 4.5 s ago: 3 s before the utterance
+    bus.publish('C1', { text: 'typed', source: 'typed' }); // 4.5 s ago: within the grace for typed words
+    await clock.advance(2_500);
+    bus.publish('C1', { text: 'just', source: 'speech' }); // 2 s ago: 0.5 s before the utterance
+    await clock.advance(2_000);
+    bus.publish('C1', { text: 'now', source: 'speech' });
+    const h = await stt.transcribe(utterance, LIVEKIT, { langHint: 'en', callId: 'C1' });
+    expect(h.text).toBe('typed just now');
+    expect(bus.size('C1')).toBe(0);
+  });
+
+  it('keeps waiting for fresh words after dropping stale ones', async () => {
+    const clock = new VirtualClock();
+    const bus = new MemoryHeardBus({ clock });
+    const stt = new BrowserHeardStt(bus, { waitMs: 1_000, clock });
+    bus.publish('C1', { text: 'stale', source: 'speech' });
+    await clock.advance(10_000);
+    let text: string | null = null;
+    void stt.transcribe(utterance, LIVEKIT, { langHint: 'en', callId: 'C1' }).then((h) => { text = h.text; });
+    await clock.advance(300);
+    bus.publish('C1', { text: 'renew', source: 'speech' });
+    await clock.advance(0);
+    expect(text).toBe('renew');
   });
 
   it('treats a failing bus as hearing nothing', async () => {

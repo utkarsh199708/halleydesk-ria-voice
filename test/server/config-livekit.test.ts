@@ -16,14 +16,26 @@ describe('configuration for calls over LiveKit', () => {
     expect(notes.some((n) => n.startsWith('Speech is offline'))).toBe(true);
   });
 
+  it('refuses browser calls outside demo mode, where a staff browser would answer as a real customer', () => {
+    for (const mode of [{}, { LIVEKIT_MODE: 'browser' }] as Record<string, string>[]) {
+      const p = problems({ DATA_KEY: KEY, VOICE_MODE: 'native', CARRIER: 'livekit', SPEECH: 'offline', ...LK, ...mode });
+      expect(p).toHaveLength(1);
+      expect(p[0]).toMatch(/^LIVEKIT_MODE=browser \(the default with CARRIER=livekit\) needs DEMO=true: .*real call outcome.*Set DEMO=true for a browser demo, or LIVEKIT_MODE=sip for phone calls\.$/);
+    }
+    // phone calls over LiveKit are real calls and need no demo mode
+    expect(problems({ DATA_KEY: KEY, VOICE_MODE: 'native', CARRIER: 'livekit', LIVEKIT_MODE: 'sip', SARVAM_API_KEY: 'k', CALLER_ID: '+911600123456', LIVEKIT_SIP_TRUNK_ID: 'ST_1', ...LK })).toEqual([]);
+    // and the simulator never reads the LiveKit mode
+    expect(problems({ DATA_KEY: KEY, CARRIER: 'livekit', ...LK })).toEqual([]);
+  });
+
   it('uses a separate public address for browsers when given', () => {
-    const c = loadConfig({ DATA_KEY: KEY, VOICE_MODE: 'native', CARRIER: 'livekit', SARVAM_API_KEY: 'k', ...LK, LIVEKIT_PUBLIC_URL: 'wss://lk.example.in' });
+    const c = loadConfig({ DATA_KEY: KEY, DEMO: 'true', VOICE_MODE: 'native', CARRIER: 'livekit', SARVAM_API_KEY: 'k', ...LK, LIVEKIT_PUBLIC_URL: 'wss://lk.example.in' });
     expect(c.voice.livekit?.publicUrl).toBe('wss://lk.example.in');
     expect(c.voice.speech).toBe('sarvam');
   });
 
   it('names every missing LiveKit setting', () => {
-    const p = problems({ DATA_KEY: KEY, VOICE_MODE: 'native', CARRIER: 'livekit', SARVAM_API_KEY: 'k' });
+    const p = problems({ DATA_KEY: KEY, DEMO: 'true', VOICE_MODE: 'native', CARRIER: 'livekit', SARVAM_API_KEY: 'k' });
     expect(p.filter((x) => x.startsWith('LIVEKIT_'))).toHaveLength(3);
   });
 
@@ -37,11 +49,11 @@ describe('configuration for calls over LiveKit', () => {
   it('refuses offline speech on the phone, and a speech key is needed otherwise', () => {
     expect(problems({ DATA_KEY: KEY, VOICE_MODE: 'native', CARRIER: 'livekit', LIVEKIT_MODE: 'sip', SPEECH: 'offline', CALLER_ID: '+911600123456', LIVEKIT_SIP_TRUNK_ID: 'ST_1', ...LK })
       .some((x) => x.startsWith('SPEECH=offline works only with'))).toBe(true);
-    expect(problems({ DATA_KEY: KEY, VOICE_MODE: 'native', CARRIER: 'livekit', ...LK }).some((x) => x.startsWith('SARVAM_API_KEY is required'))).toBe(true);
+    expect(problems({ DATA_KEY: KEY, DEMO: 'true', VOICE_MODE: 'native', CARRIER: 'livekit', ...LK }).some((x) => x.startsWith('SARVAM_API_KEY is required'))).toBe(true);
   });
 
   it('checks the address form', () => {
-    expect(problems({ DATA_KEY: KEY, VOICE_MODE: 'native', CARRIER: 'livekit', SPEECH: 'offline', ...LK, LIVEKIT_URL: 'localhost:7880' }))
+    expect(problems({ DATA_KEY: KEY, DEMO: 'true', VOICE_MODE: 'native', CARRIER: 'livekit', SPEECH: 'offline', ...LK, LIVEKIT_URL: 'localhost:7880' }))
       .toContain('LIVEKIT_URL must start with ws://, wss://, http:// or https://');
   });
 });

@@ -17,9 +17,17 @@
    The names below are the same as in src/voice/livekit/contracts.ts.
    ===================================================================== */
 const LK_HEARD_TOPIC = 'ria.heard';
+const LK_LINE_TOPIC = 'ria.line';
 const LK_RIA = 'ria';
 const LK_SR_LANG = { en: 'en-IN', hi: 'hi-IN', ta: 'ta-IN' };
 const LK_POLL_MS = 500, LK_POLL_FOR_MS = 15000;
+/* recognised words that come in while Ria's voice plays, or this soon after, are her own voice heard back by the
+   microphone (laptop speakers), not the customer */
+const LK_ECHO_MS = 500;
+/* speech recognition is started again after it stops; after this many failures in a row it is left off */
+const LK_SR_MAX_FAILS = 6;
+/* words said or typed while the connection is being restored wait for it, up to this many */
+const LK_QUEUE_MAX = 10;
 /* Things a customer often says, for a quick test without speaking. Sent as typed words, so the server
    understands them exactly as it would understand speech. */
 const LK_QUICK = ['Yes, this is me', 'Yes, please renew it', 'The price is too high', 'Call me later', 'I have already renewed', 'I want to talk to a person'];
@@ -70,9 +78,11 @@ async function lkStart(no, btn, from) {
   }
   /* made while the click still counts as the person's own action, so the browser lets the sound play */
   try { LK.ctx = LK.ctx || new (window.AudioContext || window.webkitAudioContext)(); LK.ctx.resume(); } catch (e) { LK.ctx = null; }
+  if (LK.s) { lkEnd(LK.s); LK.s = null; }
   LK.starting = true;
+  let mic = null, handed = false;
   try {
-    let mic = null, micErr = '';
+    let micErr = '';
     try { mic = await LivekitClient.createLocalAudioTrack({ echoCancellation: true, noiseSuppression: true, autoGainControl: true }); }
     catch (e) {
       /* without a speech service on this server the words can be typed, so a missing microphone does not stop the call */
@@ -81,16 +91,20 @@ async function lkStart(no, btn, from) {
     }
     const lang = lcLangFor(p);
     const r = await cmd('calls.start', { policyNo: no, lang }, { el: btn });
-    if (!r.ok) { if (mic) mic.stop(); return; }
+    if (!r.ok) return;
     const c = lcCall(r.result.callId, no); c.lang = r.result.lang || lang; c.browser = true;
     /* the state fetched after the start may already have listed this call as one started elsewhere */
     if (c.fromState && !c.lines.length) { c.fromState = false; c.status = 'dialling'; c.stage = 'Connecting'; c.started = Date.now(); }
     c.lines.unshift({ who: 'note', text: 'Checks before the call passed: not on the do-not-call list, inside calling hours, under the call limit' });
     LC.sel = c.id; S.ui.pick = no;
-    LK.s = lkSession(c, mic, micErr);
+    LK.s = lkSession(c, mic, micErr); handed = true;
     if (from !== 'call') showTab('call'); else lcPaint();
     lkJoin(LK.s);
-  } finally { LK.starting = false; }
+  } finally {
+    LK.starting = false;
+    /* the microphone is the session's from here; before that, any way out closes it */
+    if (mic && !handed) { try { mic.stop(); } catch (e) { /* stopped */ } }
+  }
 }
 
 /* ---------- the call in this browser ---------- */
@@ -108,7 +122,8 @@ function lkQuickList(s) {
 function lkSession(c, mic, micErr) {
   const name = lkName(), offline = lkOffline(), sr = !!lkSpeechApi();
   const s = { callId: c.id, policyNo: c.policyNo, lang: c.lang, mic, room: null, remote: null, ended: false, state: '', riaActive: false,
-    level: { mic: 0, rem: 0 }, an: {}, timer: 0, sr: null, srBlocked: false, srFails: 0, sent: 0 };
+    level: { mic: 0, rem: 0 }, an: {}, timer: 0, sr: null, srBlocked: '', srFails: 0, sent: 0,
+    joined: false, reconnecting: false, queue: [], lastRia: 0, lines: [] };
   /* Ria's voice: one audio element outside the screens, so a re-drawn screen never cuts her off */
   let audio = $('#lkAudio');
   if (!audio) { audio = lkEl('audio', { id: 'lkAudio', autoplay: true, hidden: true }); document.body.appendChild(audio); }
@@ -136,7 +151,7 @@ function lkNote(s, words) {
   const n = s.bar && s.bar.querySelector('#lkNote'); if (!n) return;
   n.textContent = words || ''; n.hidden = !words;
 }
-const LK_STATE_WORDS = { connecting: 'Connecting', speaking: '', listening: 'Listening', ended: 'Call ended', failed: 'Not connected' };
+const LK_STATE_WORDS = { connecting: 'Connecting', reconnecting: 'Reconnecting', speaking: '', listening: 'Listening', ended: 'Call ended', failed: 'Not connected' };
 function lkSetState(s, st) {
   if (s.state === st) return;
   s.state = st;
@@ -164,7 +179,7 @@ async function lkJoin(s) {
     await lkWait(LK_POLL_MS);
   }
   if (s.ended) return;
-  if (!join || !join.token) { lkFail(s, 'The call did not open for this browser within ' + Math.round(LK_POLL_FOR_MS / 1000) + ' seconds. Stop the call and start it again.'); return; }
+  if (!join || !join.token) { lkFail(s, 'The call did not open for this browser within ' + Math.round(LK_POLL_FOR_MS / 1000) + ' seconds, so it was stopped. Start it again.', true); return; }
   const L = LivekitClient;
   const room = new L.Room({ adaptiveStream: false, dynacast: false });
   s.room = room;
@@ -172,26 +187,46 @@ async function lkJoin(s) {
     if (track.kind !== L.Track.Kind.Audio) return;
     track.attach(s.audio); s.remote = track; lkAnalyse(s, 'rem', track.mediaStreamTrack);
   });
-  room.on(L.RoomEvent.TrackUnsubscribed, (track) => { try { track.detach(s.audio); } catch (e) { /* already detached */ } if (s.remote === track) { s.remote = null; s.an.rem = null; } });
+  room.on(L.RoomEvent.TrackUnsubscribed, (track) => { try { track.detach(s.audio); } catch (e) { /* already detached */ } if (s.remote === track) { s.remote = null; lkUnanalyse(s, 'rem'); } });
   room.on(L.RoomEvent.AudioPlaybackStatusChanged, () => lkPlayable(s));
   room.on(L.RoomEvent.ActiveSpeakersChanged, (speakers) => { s.riaActive = speakers.some(p => p.identity === LK_RIA); });
-  room.on(L.RoomEvent.Reconnecting, () => { if (!s.ended) lkSetState(s, 'connecting'); });
+  /* the connection drops and LiveKit restores it: Reconnecting, then Reconnected (or Disconnected when it gives up) */
+  const lost = () => { if (s.ended || !s.joined) return; s.reconnecting = true; lkSetState(s, 'reconnecting'); };
+  room.on(L.RoomEvent.Reconnecting, lost);
+  room.on(L.RoomEvent.SignalReconnecting, lost);
+  room.on(L.RoomEvent.Reconnected, () => { if (s.ended) return; s.reconnecting = false; lkSetState(s, 'listening'); lkFlush(s); });
   room.on(L.RoomEvent.Disconnected, () => lkEnd(s));
+  room.on(L.RoomEvent.DataReceived, (payload, participant, kind, topic) => {
+    if (topic !== LK_LINE_TOPIC) return;
+    try { const m = JSON.parse(new TextDecoder().decode(payload)); if (m && typeof m.text === 'string') { s.lines.push(m.text); if (s.lines.length > 3) s.lines.shift(); s.lastRia = Date.now(); } }
+    catch (e) { /* not a caption */ }
+  });
   try {
     await room.connect(join.url, join.token, { autoSubscribe: true });
     if (s.ended) { room.disconnect(); return; }
     if (s.mic) { await room.localParticipant.publishTrack(s.mic, { source: L.Track.Source.Microphone }); lkAnalyse(s, 'mic', s.mic.mediaStreamTrack); }
   } catch (e) {
-    lkFail(s, 'This browser could not join the call (' + (e && e.message ? e.message : 'no reason given') + '). Check that the LiveKit server can be reached, then stop the call and start it again.');
+    lkFail(s, 'This browser could not join the call (' + (e && e.message ? e.message : 'no reason given') + '), so it was stopped. Check that the LiveKit server can be reached, then start it again.', true);
     return;
   }
+  s.joined = true;
   lkSetState(s, 'listening');
   try { await room.startAudio(); } catch (e) { /* the button below lets the person allow it */ }
   lkPlayable(s);
   s.timer = setInterval(() => lkTick(s), 100);
   if (lkOffline()) lkListen(s);
 }
-function lkFail(s, words) { lkNote(s, words); lkEnd(s, 'failed'); }
+/* `stop`: the server's call is still waiting for this browser, so it is stopped too */
+function lkFail(s, words, stop) {
+  if (s.ended) return;
+  lkNote(s, words); lkEnd(s, 'failed');
+  if (stop) lkStopServer(s);
+}
+/* the server's call, before this browser joined it (once joined, leaving the room is the customer hanging up) */
+function lkStopServer(s) {
+  const at = s.bar && s.bar.querySelector('#lkState');
+  return cmd('calls.stop', { callId: s.callId }, { at, key: 'lk-stop:' + s.callId });
+}
 /* The browser may hold back sound until the person clicks on the page: then a button lets them allow it. */
 function lkPlayable(s) {
   const b = s.bar && s.bar.querySelector('#lkPlay'); if (!b || !s.room) return;
@@ -206,8 +241,14 @@ function lkAnalyse(s, which, track) {
   try {
     const src = LK.ctx.createMediaStreamSource(new MediaStream([track]));
     const an = LK.ctx.createAnalyser(); an.fftSize = 512; src.connect(an);
-    s.an[which] = { an, buf: new Uint8Array(an.fftSize) };
+    lkUnanalyse(s, which);
+    s.an[which] = { src, an, buf: new Uint8Array(an.fftSize) };
   } catch (e) { s.an[which] = null; }
+}
+function lkUnanalyse(s, which) {
+  const a = s.an[which]; if (!a) return;
+  try { a.src.disconnect(); a.an.disconnect(); } catch (e) { /* already disconnected */ }
+  s.an[which] = null;
 }
 function lkLevel(a) {
   if (!a) return 0;
@@ -223,33 +264,57 @@ function lkTick(s) {
   if (bar) bar.style.transform = 'scaleX(' + Math.min(1, s.level.mic * 5).toFixed(3) + ')';
   /* her real audio decides, for the waveform too (call.js otherwise guesses from the length of each line) */
   const now = Date.now();
-  if (s.level.rem > 0.02 || s.riaActive) s.hold = now + 250;
+  if (s.level.rem > 0.02 || s.riaActive) { s.hold = now + 250; s.lastRia = now; }
   const c = LC.calls[s.callId]; if (c) c.speakUntil = s.hold || 0;
-  if (s.state !== 'connecting') lkSetState(s, (s.hold || 0) > now ? 'speaking' : 'listening');
+  if (s.joined && !s.reconnecting) lkSetState(s, (s.hold || 0) > now ? 'speaking' : 'listening');
 }
 function lkEnd(s, how) {
   if (s.ended) return;
   s.ended = true;
   clearInterval(s.timer);
   if (s.sr) { try { s.sr.abort(); } catch (e) { /* stopped */ } s.sr = null; }
-  if (s.room) { try { s.room.disconnect(); } catch (e) { /* gone */ } }
-  if (s.remote) { try { s.remote.detach(s.audio); } catch (e) { /* gone */ } }
+  if (s.room) { try { s.room.disconnect(); } catch (e) { /* gone */ } try { s.room.removeAllListeners(); } catch (e) { /* none */ } }
+  if (s.remote) { try { s.remote.detach(s.audio); } catch (e) { /* gone */ } s.remote = null; }
+  if (s.audio) { try { s.audio.srcObject = null; } catch (e) { /* not set */ } }
   if (s.mic) { try { s.mic.stop(); } catch (e) { /* stopped */ } }
-  s.an = {};
+  lkUnanalyse(s, 'mic'); lkUnanalyse(s, 'rem');
+  s.queue = [];
   lkSetState(s, how === 'failed' ? 'failed' : 'ended');
 }
 
 /* ---------- the words, with SPEECH=offline ---------- */
+function lkLast(s, words) { const last = s.say && s.say.querySelector('#lkLast'); if (last) last.textContent = words; }
 function lkSend(s, msg) {
-  if (!s.room || s.ended || s.state === 'connecting') { lkNote(s, 'Not connected yet. Wait until the call shows Listening.'); return false; }
+  if (s.ended) return false;
+  if (!s.joined) { lkNote(s, 'Not connected yet. Wait until the call shows Listening.'); return false; }
   const text = String(msg.text || '').trim().slice(0, 300); if (!text) return false;
   const body = Object.assign({}, msg, { text });
+  /* while the connection is being restored the words wait, and go as soon as it is back */
+  if (s.reconnecting) {
+    if (s.queue.length >= LK_QUEUE_MAX) { lkNote(s, 'Reconnecting. Wait until the call shows Listening, then say it again.'); return false; }
+    s.queue.push(body);
+    lkLast(s, 'Waiting for the connection: ' + text);
+    return true;
+  }
+  lkPublish(s, body);
+  return true;
+}
+function lkPublish(s, body) {
   s.room.localParticipant.publishData(new TextEncoder().encode(JSON.stringify(body)), { reliable: true, topic: LK_HEARD_TOPIC })
     .catch(() => lkNote(s, 'Your words could not be sent. Check the connection and try again.'));
   s.sent++;
-  const last = s.say && s.say.querySelector('#lkLast');
-  if (last) last.textContent = (body.source === 'speech' ? 'Heard by this browser: ' : 'Sent: ') + text;
-  return true;
+  lkLast(s, (body.source === 'speech' ? 'Heard by this browser: ' : 'Sent: ') + body.text);
+}
+function lkFlush(s) {
+  const q = s.queue; s.queue = [];
+  q.forEach(b => { if (!s.ended) lkPublish(s, b); });
+}
+/* her own line heard back: the same words as a recent caption, or three or more words found inside one */
+function lkNorm(t) { return String(t || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim(); }
+function lkEcho(s, text) {
+  if (Date.now() - s.lastRia < LK_ECHO_MS || (s.hold || 0) > Date.now()) return true;
+  const t = lkNorm(text); if (!t) return true;
+  return s.lines.some(l => { const n = lkNorm(l); return n === t || (t.split(' ').length >= 3 && n.indexOf(t) >= 0); });
 }
 function lkSendTyped(s) {
   const inp = s.say && s.say.querySelector('#lkText'); if (!inp) return;
@@ -270,15 +335,22 @@ function lkListen(s) {
     for (let i = ev.resultIndex; i < ev.results.length; i++) {
       const r = ev.results[i];
       const t = r.isFinal && r[0] ? String(r[0].transcript || '').trim() : '';
-      if (t) lkSend(s, { text: t, lang: s.lang, source: 'speech' });
+      if (!t) continue;
+      if (lkEcho(s, t)) { lkLast(s, 'Not sent (it sounded like ' + lkName() + '\'s own voice): ' + t); continue; }
+      lkSend(s, { text: t, lang: s.lang, source: 'speech' });
     }
   };
   rec.onerror = ev => {
-    if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
-      s.srBlocked = true; lkNote(s, 'Speech recognition is not allowed in this browser. Type what you would say below.');
-    } else if (ev.error === 'network' || ev.error === 'audio-capture') {
+    const err = ev.error;
+    if (err === 'no-speech' || err === 'aborted') return;
+    if (err === 'not-allowed' || err === 'service-not-allowed') {
+      s.srBlocked = 'blocked'; lkNote(s, 'Speech recognition is not allowed in this browser. Type what you would say below.');
+    } else if (err === 'language-not-supported') {
+      s.srBlocked = 'lang:' + s.lang; lkNote(s, 'This browser cannot recognise ' + langName(s.lang) + ' speech. Type what you would say below.');
+    } else {
       s.srFails++;
-      if (s.srFails === 3) lkNote(s, 'Speech recognition keeps failing in this browser (' + ev.error + '). Type what you would say below; it keeps trying.');
+      if (s.srFails >= LK_SR_MAX_FAILS) { s.srBlocked = 'failing'; lkNote(s, 'Speech recognition stopped after failing ' + s.srFails + ' times in a row (' + err + '). Type what you would say below.'); }
+      else if (s.srFails === 3) lkNote(s, 'Speech recognition keeps failing in this browser (' + err + '). Type what you would say below; it keeps trying.');
     }
   };
   rec.onend = () => { if (s.sr === rec) s.sr = null; if (!s.ended && !s.srBlocked) setTimeout(() => lkListen(s), s.srFails > 2 ? 3000 : 250); };
@@ -293,7 +365,11 @@ liveCallEvent = function (e) {
   if (e.event === 'ended') { lkEnd(s); return; }
   /* the customer switched language: recognition follows from its next start */
   const c = LC.calls[s.callId];
-  if (c && c.lang && c.lang !== s.lang) { s.lang = c.lang; if (s.sr) { try { s.sr.stop(); } catch (err) { /* restarts on end */ } } }
+  if (c && c.lang && c.lang !== s.lang) {
+    s.lang = c.lang;
+    if (s.sr) { try { s.sr.stop(); } catch (err) { /* restarts on end */ } }
+    else if (s.srBlocked.indexOf('lang:') === 0) { s.srBlocked = ''; lkNote(s, ''); if (s.joined && lkOffline()) lkListen(s); }
+  }
 };
 
 /* ---------- drawing: the call stage keeps its own drawing; this adds the browser call to it ---------- */
@@ -341,7 +417,7 @@ document.addEventListener('click', e => {
   const t = e.target.closest && e.target.closest('button'); if (!t || t.disabled) return;
   if (t.id === 'lkStart') { if (S) lcStart(lcPolicyPick(), t, 'call'); return; }
   const s = LK.s; if (!s) return;
-  if (t.id === 'lkHangup') { lkEnd(s); return; }
+  if (t.id === 'lkHangup') { const early = !s.joined; lkEnd(s); if (early) lkStopServer(s); return; }
   if (t.id === 'lkPlay') { if (s.room) s.room.startAudio().then(() => lkPlayable(s), () => lkPlayable(s)); return; }
   if (t.id === 'lkSend') { lkSendTyped(s); return; }
   if (t.dataset.lkq) { lkSend(s, { text: t.dataset.lkq, source: 'typed' }); return; }

@@ -108,7 +108,24 @@ function findFile(dir, name) {
   return null;
 }
 
-export async function fetchServer() {
+/**
+ * Whether a downloaded archive may be installed. `sums` is the text of the release's checksums.txt, or null when
+ * it could not be fetched. Without `verify` (--no-verify) a missing list or entry is allowed with a warning; a
+ * checksum that is listed and differs is refused either way.
+ */
+export function checkDownload({ sums, name, actual, verify }) {
+  const line = sums === null ? undefined : sums.split(/\r?\n/).find((l) => l.trim().endsWith(' ' + name) || l.trim().endsWith(' *' + name));
+  const expected = line ? line.trim().split(/\s+/)[0].toLowerCase() : null;
+  if (expected && expected !== actual) {
+    return { ok: false, message: 'The download does not match the published checksum (expected ' + expected + ', got ' + actual + '). Nothing was installed.' };
+  }
+  if (expected) return { ok: true, message: 'Checksum matches the published one (sha256 ' + actual + ').' };
+  const why = sums === null ? 'The published checksum list could not be downloaded' : 'The published checksum list does not list ' + name;
+  if (verify) return { ok: false, message: why + ', so the download could not be checked. Nothing was installed. Try again later, or run with --no-verify to install it unchecked (sha256 ' + actual + ').' };
+  return { ok: true, message: why + '; installed without checking, because of --no-verify (sha256 ' + actual + ').' };
+}
+
+export async function fetchServer({ verify = true } = {}) {
   const asset = releaseAsset();
   if (asset.error) { console.error(asset.error); return 1; }
   mkdirSync(BIN_DIR, { recursive: true });
@@ -127,17 +144,14 @@ export async function fetchServer() {
       if (asset.os === 'darwin') console.error('On a Mac, install it with Homebrew instead: brew install livekit. It is then found on the PATH; nothing else is needed.');
       return 1;
     }
-    const sums = join(work, 'checksums.txt');
-    let expected = null;
+    const sumsFile = join(work, 'checksums.txt');
+    let sums = null;
     try {
-      if (await download(asset.checksumsUrl, sums)) {
-        const line = readFileSync(sums, 'utf8').split(/\r?\n/).find((l) => l.trim().endsWith(' ' + asset.name));
-        expected = line ? line.trim().split(/\s+/)[0].toLowerCase() : null;
-      }
+      if (await download(asset.checksumsUrl, sumsFile)) sums = readFileSync(sumsFile, 'utf8');
     } catch (e) { console.warn('The checksum list could not be downloaded (' + e.message + ').'); }
-    const actual = sha256(archive);
-    if (expected && expected !== actual) throw new Error('The download does not match the published checksum (expected ' + expected + ', got ' + actual + '). Nothing was installed.');
-    console.log(expected ? 'Checksum matches the published one (sha256 ' + actual + ').' : 'No published checksum found for ' + asset.name + '; not verified (sha256 ' + actual + ').');
+    const verdict = checkDownload({ sums, name: asset.name, actual: sha256(archive), verify });
+    if (!verdict.ok) { console.error(verdict.message); return 1; }
+    (verify ? console.log : console.warn)(verdict.message);
     const out = join(work, 'unpacked');
     mkdirSync(out);
     extract(archive, asset.ext, out);
@@ -199,7 +213,11 @@ export async function startDev(port) {
 
 async function main(argv) {
   const [cmd, ...rest] = argv;
-  if (cmd === 'fetch') return fetchServer();
+  if (cmd === 'fetch') {
+    const unknown = rest.filter((a) => a !== '--no-verify');
+    if (unknown.length) { console.error('fetch takes only --no-verify (install even when the published checksum cannot be checked).'); return 2; }
+    return fetchServer({ verify: !rest.includes('--no-verify') });
+  }
   if (cmd === 'which') {
     const bin = findServerBin();
     if (!bin) { console.error('No LiveKit server found.'); return 1; }
@@ -213,7 +231,7 @@ async function main(argv) {
     if (!Number.isInteger(port) || port < 1 || port > 65533) { console.error('--port takes a port number, for example 7880.'); return 2; }
     return startDev(port);
   }
-  console.error('Usage: node tools/livekit/server.mjs fetch | start [--port 7880] | which');
+  console.error('Usage: node tools/livekit/server.mjs fetch [--no-verify] | start [--port 7880] | which');
   return 2;
 }
 
