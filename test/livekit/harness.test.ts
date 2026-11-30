@@ -50,6 +50,10 @@ describe.skipIf(!hasLiveKitServer())('LiveKit test harness (real server)', () =>
     await second.stop();
   }, 60_000);
 
+  it('refuses a port that is already in use instead of using the server found there', async () => {
+    await expect(startLiveKit({ port: lk.ports.http })).rejects.toThrow(/in use/);
+  });
+
   it('rejects a token signed with another secret', async () => {
     const wrong = await tokenFor({ apiKey: lk.apiKey, apiSecret: 'not-the-secret-of-this-server-000000' }, 'room-x', 'someone');
     await expect(BotCustomer.join(lk.url, wrong)).rejects.toThrow();

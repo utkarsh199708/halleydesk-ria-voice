@@ -20,7 +20,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AudioSource, AudioStream, LocalAudioTrack, RemoteParticipant, RemoteTrack, Room } from '@livekit/rtc-node';
-import { AccessToken } from 'livekit-server-sdk';
+import { AccessToken, RoomServiceClient } from 'livekit-server-sdk';
 import { findServerBin } from '../../tools/livekit/server.mjs';
 import { CUSTOMER_IDENTITY, HEARD_TOPIC, RIA_IDENTITY, type HeardMessage } from '../../src/voice/livekit/contracts.js';
 import { speechClip } from '../../src/voice/telephony/loopback.js';
@@ -107,11 +107,21 @@ export function freeUdpPort(): Promise<number> {
   });
 }
 
-async function answers(httpUrl: string): Promise<boolean> {
+/** the server at httpUrl is this one: it accepts a call signed with this server's own random secret (an older
+    server still on the port would answer HTTP too, but refuse the secret) */
+async function isOurs(httpUrl: string, apiKey: string, apiSecret: string): Promise<boolean> {
   try {
-    const res = await fetch(httpUrl + '/', { signal: AbortSignal.timeout(1000) });
-    return res.ok;
+    await new RoomServiceClient(httpUrl, apiKey, apiSecret).listRooms();
+    return true;
   } catch { return false; }
+}
+
+function tcpPortFree(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const s = createServer();
+    s.once('error', () => resolve(false));
+    s.listen(port, '127.0.0.1', () => s.close(() => resolve(true)));
+  });
 }
 
 async function startOnce(bin: string, ports: LiveKitServer['ports'], timeoutMs: number): Promise<LiveKitServer | { retry: boolean; why: string }> {
@@ -166,7 +176,7 @@ async function startOnce(bin: string, ports: LiveKitServer['ports'], timeoutMs: 
   const deadline = now() + timeoutMs;
   while (now() < deadline) {
     if (exited) break;
-    if (await answers(httpUrl)) {
+    if (await isOurs(httpUrl, apiKey, apiSecret)) {
       return {
         url: 'ws://127.0.0.1:' + ports.http, httpUrl, apiKey, apiSecret, ports,
         logTail: () => lines.slice(-40).join('\n'), stop,
@@ -183,6 +193,9 @@ async function startOnce(bin: string, ports: LiveKitServer['ports'], timeoutMs: 
 export async function startLiveKit(opts: StartOptions = {}): Promise<LiveKitServer> {
   const bin = findServerBin();
   if (!bin) throw new Error('No LiveKit server binary: run npm run livekit:fetch or set LIVEKIT_SERVER_BIN.');
+  if (opts.port !== undefined && !(await tcpPortFree(opts.port))) {
+    throw new Error('Port ' + opts.port + ' on 127.0.0.1 is in use; the test server needs a port of its own (leave out port to get a free one).');
+  }
   let last = '';
   for (let attempt = 0; attempt < 4; attempt++) {
     const ports = { http: opts.port ?? (await freeTcpPort()), rtcTcp: await freeTcpPort(), rtcUdp: await freeUdpPort() };
