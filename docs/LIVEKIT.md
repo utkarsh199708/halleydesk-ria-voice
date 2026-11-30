@@ -91,7 +91,7 @@ What they cover:
 | File | What |
 |---|---|
 | `harness.test.ts` | the server starts and stops on free ports, two at once; a token signed with another secret is refused; two bots hear each other's audio at about its true length; typed and spoken messages arrive on the `ria.heard` topic; a bot without a microphone sends no audio; a bot that leaves is gone for the others |
-| `call.test.ts` | a whole renewal call through the native runtime and the LiveKit carrier: a bot customer joins with the token the carrier hands out and answers each question by voice (outcome: renewal agreed, every guardrail flag set); the customer hangs up while Ria talks (the report says the customer hung up, and the room is deleted); nobody joins (not answered after the ring time); barge-in (Ria's audio stops when the customer talks over an interruptible line) |
+| `call.test.ts` | a whole renewal call through the native runtime and the LiveKit carrier: a bot customer joins with the token the carrier hands out and answers each question by voice (outcome: renewal agreed, every guardrail flag set; the bot hears every line and gets each line's words as a caption); the customer hangs up while Ria talks (the report says the customer hung up, and the room is deleted); nobody joins (not answered after the ring time); barge-in (Ria's audio stops when the customer talks over an interruptible line) |
 | `typed.test.ts` | the same call with speech to text reading the browser's words (as offline speech does): typed answers with a silent microphone; typed answers with no microphone track; answers spoken and recognised by the browser |
 
 In these tests, speech to text and Ria's voice are fakes (nothing is sent to a provider); Ria's fake voice

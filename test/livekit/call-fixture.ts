@@ -115,6 +115,9 @@ export async function callRig(lk: LiveKitServer, o: { stt: (carrier: () => LiveK
   const waiters: (() => void)[] = [];
   native.runtime.onEvent((e) => {
     events.push({ ...(e as VoiceEvent), t: performance.now() });
+    // captions for the browser, as the server's wiring sends them
+    const line = e.data as { text?: unknown; lang?: unknown };
+    if (e.type === 'line' && typeof line.text === 'string' && typeof line.lang === 'string') carrier.sendLine(e.callId, { text: line.text, lang: line.lang });
     for (const w of waiters.splice(0)) w();
   });
   const report = new Promise<CallReport>((resolve) => native.runtime.onFinished(async (r) => { resolve(r); }));

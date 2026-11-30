@@ -4,7 +4,7 @@
 import { RoomServiceClient } from 'livekit-server-sdk';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { CallReport } from '../../src/core/kernel.js';
-import { roomName } from '../../src/voice/livekit/contracts.js';
+import { LINE_TOPIC, roomName, type LineMessage } from '../../src/voice/livekit/contracts.js';
 import { callRig, guardrailProblems, RENEWAL_REPLIES, ScriptedStt, type CallRig, type TimedEvent } from './call-fixture.js';
 import { hasLiveKitServer, startLiveKit, type LiveKitServer } from './harness.js';
 
@@ -67,6 +67,10 @@ describe.skipIf(!hasLiveKitServer())('a renewal call over LiveKit (real server, 
     expect(lines.length).toBeGreaterThanOrEqual(7);
     expect(bot.spurts.length).toBeGreaterThanOrEqual(RENEWAL_REPLIES.length + 1);
     expect(bot.heardVoicedMs).toBeGreaterThan(8000);
+    // and got each line's words as a caption
+    const captions = bot.messages<LineMessage>(LINE_TOPIC);
+    expect(captions.map((c) => c.text)).toEqual(lines.map((e) => (e.data as { text: string }).text));
+    expect(captions.every((c) => c.lang === 'en')).toBe(true);
     // the room is closed with the call
     expect(rig.carrier.openCalls()).toBe(0);
     expect(await bot.until(() => !bot.riaPresent(), 5000)).toBe(true);
