@@ -5,7 +5,7 @@
    src/server/main.ts imports this module and calls createOperations(deps). */
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { RIA, type CallReport, type VoiceRuntime } from '../../core/kernel.js';
+import { RIA, SYSTEM, type CallReport, type VoiceRuntime } from '../../core/kernel.js';
 import { insurerName } from '../../core/langs/index.js';
 import { callingPausedReason } from '../../core/calls/eligibility.js';
 import { istIso } from '../../core/time.js';
@@ -35,6 +35,7 @@ import { buildNative, buildSimulator, type SimulatorOptions } from './voice.js';
 import { livekitRoutes, voiceCallSettings, voiceSettingsRoute } from '../http/livekit-routes.js';
 import type { RouteDef } from '../contracts.js';
 import { browserCallsOnly } from '../scheduler/effects.js';
+import { createIntegrations, type IntegrationOptions, type Integrations } from '../integrations/index.js';
 
 /** what tests (and tools) may put in place of the configured parts */
 export interface OpsOverrides {
@@ -49,6 +50,8 @@ export interface OpsOverrides {
   scrypt?: ScryptParams;
   /** longest wait in stop() for calls in progress (default 100 seconds; main gives 120 in all) */
   stopTimeoutMs?: number;
+  /** API connections: fetch, resolver, key opener and retry wait in place of the real ones */
+  integrations?: Pick<IntegrationOptions, 'fetchImpl' | 'resolveHost' | 'openSecret' | 'sleep'>;
 }
 
 export interface OpsHandle extends Operations {
@@ -56,6 +59,8 @@ export interface OpsHandle extends Operations {
   ctx: OpsContext;
   guard: ChangeGuard;
   simulator?: SimulatedVoiceRuntime;
+  /** API connections: the tool runner for prompted agents, call-start inputs, after-call results */
+  integrations: Integrations;
   demo: { seeded: boolean; password?: string; accounts: { email: string; name: string; role: string }[] };
 }
 
@@ -106,6 +111,12 @@ export async function createOperationsWith(deps: ServerDeps, o: OpsOverrides = {
     if (built.livekit && settings) browserRoutes = livekitRoutes({ calls: built.livekit, read: (fn) => deps.runner.read((s) => fn(s)), settings, log });
   }
 
+  const integrations = await createIntegrations({
+    config, log, now, read: (fn) => deps.runner.read((s) => fn(s)),
+    record: async (text) => { await ops.record(SYSTEM, 'integration', text); },
+    ...o.integrations,
+  });
+
   let stopping = false;
   const unapplied = new Map<string, CallReport>();
 
@@ -118,6 +129,11 @@ export async function createOperationsWith(deps: ServerDeps, o: OpsOverrides = {
     const work = (async () => {
       try {
         await applyReport(r);
+        /* agent builder: after-call results to the agent's API connection, once the record is saved; not awaited
+           here (it may wait 5 s to try again), but stop() waits for it with the calls */
+        const sending = integrations.afterCall(r);
+        calls.applying.add(sending);
+        void sending.finally(() => calls.applying.delete(sending));
       } catch (err) {
         log.error({ callId: r.callId, policyNo: r.policyNo, err: errorLine(err) }, 'the result of a call could not be recorded; it is kept and tried again');
         try {
@@ -195,7 +211,7 @@ export async function createOperationsWith(deps: ServerDeps, o: OpsOverrides = {
     voice: runtime,
     ...(voiceHttp ? { voiceHttp } : {}),
     routes: [...routes.routes, ...browserRoutes],
-    scheduler, ctx, guard, ...(simulator ? { simulator } : {}), demo,
+    scheduler, ctx, guard, ...(simulator ? { simulator } : {}), integrations, demo,
     start() { scheduler.start(); },
     async stop() {
       stopping = true;
