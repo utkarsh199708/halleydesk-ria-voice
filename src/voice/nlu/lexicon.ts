@@ -35,6 +35,10 @@ export const PHRASES: Array<[string, string]> = [
   // yes in many forms
   ['no problem', '#yes'], ['no issues', '#yes'], ['no issue', '#yes'], ['not a problem', '#yes'], ['why not', '#yes'], ['no worries', '#yes'],
   ['of course', '#yes'], ['go ahead', '#yes'], ['all right', '#yes'], ['that is right', '#yes'], ['that is correct', '#yes'], ['yes yes', '#yes'],
+  // "I have time / I am listening": a yes to "do you have a minute?" (Hinglish and English)
+  ['not have time', '#later'], ['not have a minute', '#later'], ['not got time', '#later'], ['time nahi hai', '#later'], ['time nahin hai', '#later'],
+  ['abhi time hai', '#yes'], ['time hai', '#yes'], ['have time', '#yes'], ['have a minute', '#yes'], ['got a minute', '#yes'], ['got time', '#yes'],
+  ['sun raha', '#yes'], ['sun rahi', '#yes'], ['sun rahe', '#yes'], ['bataiye', '#yes'], ['batao', '#yes'], ['boliye na', '#yes'],
   ['theek hai', '#yes'], ['thik hai', '#yes'], ['sahi hai', '#yes'], ['haan bolo', '#yes'], ['ji bolo', '#yes'], ['ji boliye', '#yes'], ['haan haan', '#yes'], ['haan ji', '#yes'], ['ji haan', '#yes'], ['ha ji', '#yes'], ['sari sari', '#yes'], ['seri seri', '#yes'],
   ['sure thing', '#yes'], ['tell me', '#yes'], ['carry on', '#yes'], ['please continue', '#yes'], ['bolo', '#yes'], ['boliye', '#yes'],
   ['sollunga', '#yes'], ['sollu', '#yes'], ['it is me', '#yes #speak'], ['this is he', '#yes #speak'], ['this is she', '#yes #speak'],
