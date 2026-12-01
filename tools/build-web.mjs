@@ -27,9 +27,9 @@ const out = outArg > 0 ? resolve(process.argv[outArg + 1]) : join(root, 'src', '
 
 /* The order matters: later files replace functions of earlier ones by assignment. */
 const CSS = ['base.css', 'renewals.css', 'schedule.css', 'call.css', 'leads.css', 'dashboard.css', 'features.css', 'tasks.css', 'team.css',
-  'compliance.css', 'score.css', 'live.css', 'livekit.css', 'responsive.css'];
+  'compliance.css', 'score.css', 'agents.css', 'agents2.css', 'live.css', 'livekit.css', 'responsive.css'];
 const JS = ['core.js', 'outcomes.js', 'shared.js', 'renewals.js', 'schedule.js', 'call.js', 'leads.js', 'dashboard.js', 'features.js',
-  'tasks.js', 'team.js', 'compliance.js', 'score-model.js', 'score.js', 'shell.js',
+  'tasks.js', 'team.js', 'compliance.js', 'score-model.js', 'score.js', 'agents.js', 'agents-script.js', 'agents-tools.js', 'shell.js',
   'live/api.js', 'live/state.js', 'live/signin.js', 'live/screens.js', 'live/rules.js', 'live/team.js', 'live/voice.js', 'live/livekit.js', 'live/boot.js'];
 const FONTS = [
   ['Bricolage Grotesque', 'bricolage-grotesque-latin-wght-normal.woff2', '200 800', 'latin'],

@@ -81,7 +81,9 @@ export type Effect =
   | { type: 'transfer_call'; callId: string; to: string }
   | { type: 'start_call'; policyNo: string; callId: string; lang?: LangCode; reason: 'manual' | 'queue';
       /** true when the person who started it will play the customer themselves (only honoured by the simulator) */
-      interactive?: boolean };
+      interactive?: boolean;
+      /** the agent to run (absent: the default agent for renewals, or the built-in script) and whether to use its draft (test call) */
+      agentId?: string; useDraft?: boolean };
 
 /* ---------- Commands ----------
    Everything a person or the system can change goes through a command. The HTTP layer
@@ -95,6 +97,8 @@ export interface Ctx {
       dialled, so the calling hours do not stop a call a person starts (the call record still says when it was
       outside them). Never set otherwise. */
   browserDemo?: boolean;
+  /** seals and opens secrets (API connection keys) with the server's key; absent in pure unit tests that do not need it */
+  secrets?: { seal(plain: string): string; open(sealed: string): string };
   /** record an Activity entry (who and when are filled in) */
   audit(action: string, text: string, policyNo?: string): void;
   effect(e: Effect): void;
@@ -177,6 +181,9 @@ export interface Dialogue {
   peek?(intentId: string, data?: IntentData): SpokenLine[];
   /** ids of the answers worth preparing for at this point, most likely first; empty when the call is over */
   likely?(): string[];
+  /** prompted agents only: the customer said `heard`; the dialogue decides (with its language model and tools)
+      what Ria says next. When present, the call session calls this instead of understanding + handle(). */
+  respond?(heard: { text: string; english: string; lang?: LangCode }): Promise<Turn>;
 }
 export type CreateDialogue = (input: DialogueInput) => Dialogue;
 

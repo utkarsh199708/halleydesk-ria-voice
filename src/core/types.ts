@@ -450,6 +450,8 @@ export interface DialogueInput {
   langs: LangCode[];
   /** checks the caller made before dialling */
   checks: { dnc: boolean; window: boolean };
+  /** the configured agent this call runs with (absent: the built-in renewal script with default settings) */
+  agent?: import('./agents/types.js').ResolvedAgent;
 }
 export interface CallResult {
   outcome: CallOutcomeCode;

@@ -24,6 +24,8 @@ function renderAll() {
   if (t === 'activity') renderActivity();
   if (t === 'compliance') renderCompliance();
   if (t === 'score') renderScore();
+  if (t === 'agents') renderAgents();
+  if (t === 'integrations') renderIntegrations();
 }
 function showTab(t, fromHistory) {
   const changed = S.ui.tab !== t;
@@ -99,6 +101,6 @@ setInterval(() => {
 }, 30000);
 
 /* The open screen is in the address (#leads), so reload keeps it and Back goes to the screen before. */
-const SHELL_TABS = ['renewals', 'score', 'schedule', 'call', 'leads', 'tasks', 'log', 'dashboard', 'rules', 'compliance', 'activity'];
+const SHELL_TABS = ['renewals', 'score', 'schedule', 'call', 'leads', 'tasks', 'log', 'dashboard', 'rules', 'compliance', 'activity', 'agents', 'integrations'];
 function shellTabFromHash() { const h = String(location.hash || '').replace(/^#/, ''); return SHELL_TABS.indexOf(h) >= 0 ? h : ''; }
 window.addEventListener('popstate', () => { const t = shellTabFromHash(); if (t && S && LIVE.booted && S.ui.tab !== t) showTab(t, true); });
