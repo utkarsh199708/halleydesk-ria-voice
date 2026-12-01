@@ -31,6 +31,7 @@ import { Player } from './player.js';
 import { Recorder } from './recorder.js';
 import { SESSION_DEFAULTS, type CallSessionOptions, type SessionTuning } from './types.js';
 import { LISTEN_MS } from '../../core/script/dialogue.js';
+import { clearSwitch } from '../nlu/detect-lang.js';
 
 /** the offline voice says whether it had a recording of the line (LineAudio & { voiced }); other voices say nothing */
 function voicedOf(la: LineAudio): { voiced?: boolean } {
@@ -326,21 +327,24 @@ export class CallSession {
     this.setState('thinking');
     this.lastHeardSec = Math.max(0, (u.startedAt - this.o.answeredAt) / 1000);
     const heard = await this.ender.race(this.within(
-      this.o.stt.transcribe(u.audio, u.format, { langHint: this.d.lang, callId: this.o.callId }), this.t.sttTimeoutMs, 'speech to text'));
+      this.o.stt.transcribe(u.audio, u.format, { langHint: this.d.lang, callId: this.o.callId, ...(this.o.langs ? { langs: this.o.langs } : {}) }),
+      this.t.sttTimeoutMs, 'speech to text'));
     this.usage.sttSec += heard.audioSec > 0 ? heard.audioSec : durationMs(u.audio.length, u.format) / 1000;
-    this.followLanguage(heard);
 
     // a provider may return only one of the two renderings: either is enough to understand
     const words = heard.text.trim() ? heard.text : heard.english.trim() ? heard.english : '';
-    if (typeof this.d.respond === 'function') return this.respondTo(heard, words);
+    if (typeof this.d.respond === 'function') { this.followLanguage(heard); return this.respondTo(heard, words); }
     let nlu: NluResult | null = null;
     if (words) {
       nlu = await this.ender.race(this.within(this.o.nlu.classify({
         heard, options: turn.expect, lang: this.d.lang, lastLineEnglish: this.turnEnglish,
       }), this.t.nluTimeoutMs, 'understanding'));
       if (nlu.source === 'model') this.usage.llmCalls++;
-      if (nlu.data?.lang && nlu.data.lang !== this.d.lang) this.switchLanguage(nlu.data.lang, 'asked');
     }
+    /* a language the customer asked for ("Hindi mein baat karo") wins over the language the words are in (that
+       request is in Hinglish); either way the switch comes before the answer is handled, so the reply is in it */
+    if (nlu?.data?.lang && nlu.data.lang !== this.d.lang) this.switchLanguage(nlu.data.lang, 'asked');
+    else this.followLanguage(heard);
     const option = nlu?.intent ? turn.expect.find((x) => x.id === nlu!.intent) : undefined;
     const confident = !!option && nlu!.confidence >= this.t.minConfidence;
     this.emit('heard', {
@@ -520,18 +524,30 @@ export class CallSession {
 
   /* ---------- language ---------- */
 
+  /** Ria follows the customer into another of the call's languages after langSwitchAfter clear utterances in it
+      in a row (English, Hinglish and Hindi are all languages of their own here); never when it is 0 */
   private followLanguage(heard: Heard): void {
     const lang = heard.lang;
-    if (!lang || lang === this.d.lang) { this.otherLang = null; return; }
+    if (!lang || lang === this.d.lang || !this.mayUse(lang)) { this.otherLang = null; return; }
+    // too little to go on (a Hinglish speaker's "yes, correct"): neither a step towards a switch nor away from one
+    if (!clearSwitch(this.d.lang, lang, heard.text.trim() || heard.english)) return;
     this.otherLang = this.otherLang?.lang === lang ? { lang, count: this.otherLang.count + 1 } : { lang, count: 1 };
-    if (this.otherLang.count >= this.t.langSwitchAfter) this.switchLanguage(lang, 'spoke');
+    if (this.t.langSwitchAfter > 0 && this.otherLang.count >= this.t.langSwitchAfter) this.switchLanguage(lang, 'spoke');
+  }
+
+  /** a language enabled for this call (all when the runtime did not say) */
+  private mayUse(lang: LangCode): boolean {
+    return !this.o.langs || this.o.langs.map((l) => l.toLowerCase()).includes(lang.toLowerCase());
   }
 
   private switchLanguage(lang: LangCode, why: 'spoke' | 'asked'): void {
     this.otherLang = null;
-    if (lang === this.d.lang) return;
+    if (lang === this.d.lang || !this.mayUse(lang)) return;
     let ok = false;
-    try { ok = this.d.setLang(lang); } catch (e) { throw new SessionFailure('script engine', errorText(e)); }
+    /* the reason goes to the script engine, which bridges a switch it did not ask for with a short line in the new
+       language; the kernel's Dialogue takes the language only, and an engine without the reason ignores it */
+    const d = this.d as Dialogue & { setLang(lang: LangCode, why?: 'spoke' | 'asked'): boolean };
+    try { ok = d.setLang(lang, why); } catch (e) { throw new SessionFailure('script engine', errorText(e)); }
     if (!ok) return;
     this.langs.add(lang);
     this.emit('state', { state: 'language', lang, why });

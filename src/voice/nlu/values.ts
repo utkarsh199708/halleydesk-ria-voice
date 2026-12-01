@@ -1,7 +1,7 @@
 /* Values an intent can carry: a callback time or slot, a quote choice, a clock time, a language. */
 import type { LangCode } from '../../core/kernel.js';
 import { cleanEnglish } from './normalize.js';
-import { LANGUAGE_NAMES, NUMBER_WORDS, ORDINALS, WEEKDAYS, WEEKDAY_SHORT } from './lexicon.js';
+import { HINDI_HOURS, LANGUAGE_NAMES, NUMBER_WORDS, ORDINALS, WEEKDAYS, WEEKDAY_SHORT } from './lexicon.js';
 
 export type Part = 'morning' | 'afternoon' | 'evening' | 'night';
 export interface TimeRef {
@@ -41,19 +41,33 @@ function to24(h: number, marker: string | undefined, part: Part | undefined): nu
   return h >= 1 && h <= 8 ? h + 12 : h;
 }
 
+const HINDI_HOUR = '(\\d{1,2}|' + Object.keys(HINDI_HOURS).join('|') + ')';
+const hindiHour = (w: string): string => String(/^\d+$/.test(w) ? Number(w) : HINDI_HOURS[w]);
+
+/** Hinglish times in the order English puts them: "char baje" is "4 baje", "saadhe chaar" is "4:30",
+    "5 baje ke baad" is "after 5 baje", "6 baje se pehle" is "before 6 baje" */
+function hinglishTimes(t: string): string {
+  return t
+    .replace(new RegExp('\\b(?:saadhe|sadhe|sadhe|saade)\\s+' + HINDI_HOUR + '\\b(\\s+baje)?', 'g'), (_m, h: string) => hindiHour(h) + ':30 baje')
+    .replace(new RegExp('\\bsawa\\s+' + HINDI_HOUR + '\\b(\\s+baje)?', 'g'), (_m, h: string) => hindiHour(h) + ':15 baje')
+    .replace(new RegExp('\\b' + HINDI_HOUR + '\\s+baje\\b', 'g'), (_m, h: string) => hindiHour(h) + ' baje')
+    .replace(/\b(\d{1,2}(?::\d{2})?) baje (?:ke )?baad\b/g, 'after $1 baje')
+    .replace(/\b(\d{1,2}(?::\d{2})?) baje se pehle\b/g, 'before $1 baje');
+}
+
 export function parseTime(english: string): TimeRef | undefined {
-  const t = cleanEnglish(english);
+  const t = hinglishTimes(cleanEnglish(english));
   const ref: TimeRef = {};
-  if (/\bday after tomorrow\b|\bparso\b|\bnaalai marunaal\b|\bnalai marunal\b/.test(t)) ref.day = 'day_after';
+  if (/\bday after tomorrow\b|\bparso\b|\bparson\b|\bnaalai marunaal\b|\bnalai marunal\b/.test(t)) ref.day = 'day_after';
   else if (/\b(tomorrow|naalaikku|nalaikku|naalai|kal)\b/.test(t)) ref.day = 'tomorrow';
   else if (/\b(today|tonight|aaj|indru|inniki|innaikku|this evening|this afternoon|this morning)\b/.test(t)) ref.day = 'today';
   else {
     for (const d of WEEKDAYS) if (new RegExp('\\b' + d + '\\b').test(t)) { ref.day = d; break; }
     if (!ref.day) for (const [s, d] of Object.entries(WEEKDAY_SHORT)) if (new RegExp('\\b' + s + '\\b').test(t)) { ref.day = d; break; }
   }
-  if (/\b(morning|subah|kaalai|kalai)\b/.test(t)) ref.part = 'morning';
+  if (/\b(morning|subah|subha|kaalai|kalai)\b/.test(t)) ref.part = 'morning';
   else if (/\b(afternoon|dopahar|madhiyam|lunch)\b/.test(t)) ref.part = 'afternoon';
-  else if (/\b(evening|shaam|saayangalam|sayankalam|saayankaalam|maalai)\b/.test(t)) ref.part = 'evening';
+  else if (/\b(evening|shaam|sham|saayangalam|sayankalam|saayankaalam|maalai)\b/.test(t)) ref.part = 'evening';
   else if (/\b(night|tonight|raat|iravu)\b/.test(t)) ref.part = 'night';
   if (/\bnoon\b/.test(t) && !/\bafternoon\b/.test(t)) { ref.hour = 12; ref.minute = 0; }
 

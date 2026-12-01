@@ -10,6 +10,7 @@ import { FileAudioCache } from '../../src/voice/cache/index.js';
 import { retention, syncTeam } from '../../src/server/scheduler/ticks.js';
 import { engines, FAST_SCRYPT } from '../server/helpers.js';
 import { importList, world, type World } from './helpers.js';
+import { demoPolicies } from '../../src/core/sample/index.js';
 
 const open: World[] = [];
 afterEach(async () => { while (open.length) await open.pop()!.close(); });
@@ -33,7 +34,10 @@ describe('demo mode', () => {
     open.push(w);
     expect(w.ops.demo.seeded).toBe(true);
     expect(w.ops.demo.password).toMatch(/^.{20}$/);
-    expect(await w.store.list('policy')).toHaveLength(12);
+    // the twelve sample policies and the three customers who prefer Hindi or Hinglish
+    const sample = demoPolicies(new Date());
+    expect(sample).toHaveLength(15);
+    expect((await w.store.list('policy')).map((p) => p.no).sort()).toEqual(sample.map((p) => p.no).sort());
     const members = await w.store.list('teamMember');
     expect(members.map((m) => [m.name, m.role]).sort()).toEqual([
       ['Administrator', 'admin'], ['Arun Kumar Pandian', 'posp'], ['Deepa Rani', 'desk'], ['Kowsalya Ravi', 'desk'], ['Vasanth Raj', 'posp'],
@@ -53,7 +57,7 @@ describe('demo mode', () => {
     const again = await world({ db, config: { demo: true } });
     open.push(again);
     expect(again.ops.demo.seeded).toBe(false);
-    expect(await again.store.list('policy')).toHaveLength(12);
+    expect(await again.store.list('policy')).toHaveLength(15);
   });
 });
 

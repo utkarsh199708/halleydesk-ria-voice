@@ -2,7 +2,7 @@
    cautious: when two options are close, the result is "not confident" and the caller may ask
    the language model or treat the reply as unclear. */
 import type { IntentData, IntentOption, NluInput } from '../contracts.js';
-import { tokenize, weight, type Tokens } from './normalize.js';
+import { romanizeHindi, tokenize, weight, type Tokens } from './normalize.js';
 import { DEFAULT_OVERRIDE_IDS, detectOverride, optionForOverride, overrideOfOption, type OverrideKind } from './overrides.js';
 import { parseAmounts, parseLanguage, parseOrdinal, parsePriceChoice, parseTime, resolveTime, timeFit, type TimeRef } from './values.js';
 
@@ -57,7 +57,8 @@ function profile(o: IntentOption, ids: Record<OverrideKind, string[]>): Profile 
   const texts = [o.label, ...o.examples].filter(s => typeof s === 'string' && s.trim());
   const phrases = texts.map(s => tokenize(s));
   let polarity: Polarity = YES_IDS.has(o.id) ? 'yes' : NO_IDS.has(o.id) ? 'no' : null;
-  if (!polarity) {
+  // asking for a language is neither yes nor no ("I do not understand this language" is not a no)
+  if (!polarity && o.takes !== 'language') {
     const votes = phrases.map(leadingPolarity).filter(Boolean);
     const yes = votes.filter(v => v === 'yes').length, no = votes.filter(v => v === 'no').length;
     polarity = yes > no ? 'yes' : no > yes ? 'no' : null;
@@ -85,7 +86,8 @@ function similarity(u: string[], p: string[]): number {
 
 /** "yes, but call me later": what comes after "but" is what the customer wants */
 function mainClause(english: string): string {
-  const parts = english.split(/\b(?:but|however|lekin|par|aana|anaa)\b/i);
+  // not "par": in Hinglish it is far more often "on" ("WhatsApp par bhej do") than "but"
+  const parts = english.split(/\b(?:but|however|lekin|magar|aana|anaa)\b/i);
   const last = parts[parts.length - 1];
   return parts.length > 1 && tokenize(last).tokens.length ? last : english;
 }
@@ -101,8 +103,12 @@ function offeredTimes(line: string): TimeRef[] {
 }
 
 export function classifyByRules(input: NluInput, overrideIds: Record<OverrideKind, string[]> = DEFAULT_OVERRIDE_IDS, now: Date = new Date()): RulesOutcome {
-  const english = input.heard.english ?? '';
-  const native = input.heard.text && input.heard.text !== english ? input.heard.text : '';
+  /* Hindi in Devanagari is read through its Roman spelling (the Hinglish words); words in any script other than
+     Roman are also read as the customer's own words, also when speech to text gave no separate English (the
+     browser's recognition, a typed reply) */
+  const heardEnglish = input.heard.english ?? '';
+  const english = romanizeHindi(heardEnglish);
+  const native = input.heard.text && input.heard.text !== heardEnglish ? input.heard.text : /[^\p{Script=Latin}\P{L}]/u.test(heardEnglish) ? heardEnglish : '';
   const whole = tokenize(english, native);
   if (whole.empty || !input.options.length) return { ranked: [], empty: whole.empty };
 

@@ -4,6 +4,11 @@ import { agentIssues } from './checks.js';
 import { checkContext } from './commands.js';
 import { templateVars } from './config.js';
 import { sampleAgents, SAMPLE_CONNECTION_URL } from './sample.js';
+import { hasPack } from '../langs/index.js';
+import { defaultRules } from '../types.js';
+
+/** the demo's call languages that have a pack (Hinglish once its pack is there) */
+const CALL_LANGS = defaultRules().languages.enabled.filter(hasPack);
 
 describe('sample agents', () => {
   it('adds Motor renewals (published, live, the default) and Customer support (a draft) once', async () => {
@@ -15,7 +20,7 @@ describe('sample agents', () => {
     ]);
     const renewals = first!.agents[0].draft;
     expect(renewals.overview).toMatchObject({ purpose: 'renewals', isDefault: true });
-    expect(renewals.voice).toMatchObject({ langs: ['en', 'ta'], defaultLang: 'en', stt: { provider: 'sarvam', model: 'saaras:v3', mode: 'transcribe' }, tts: { provider: 'sarvam', model: 'bulbul:v3', speaker: 'ishita', pace: 1 } });
+    expect(renewals.voice).toMatchObject({ langs: CALL_LANGS, defaultLang: 'en', stt: { provider: 'sarvam', model: 'saaras:v3', mode: 'transcribe' }, tts: { provider: 'sarvam', model: 'bulbul:v3', speaker: 'ishita', pace: 1 } });
     expect(first!.versions.map(v => v.id)).toEqual(['ag-1:v1']);
     expect(first!.connections.map(c => [c.id, c.name, c.kind, c.method, c.url])).toEqual([['cn-1', 'Policy lookup (sample)', 'http', 'GET', SAMPLE_CONNECTION_URL]]);
     const support = first!.agents[1].draft;

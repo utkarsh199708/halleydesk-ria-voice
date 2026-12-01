@@ -266,6 +266,7 @@ export class NativeVoiceRuntime implements VoiceRuntime {
       ...(Object.keys(tuning).length ? { tuning } : {}),
       ...(this.o.saveRecording ? { record: this.o.saveRecording } : {}),
       ...(this.o.closingLine ? { closingLine: this.o.closingLine } : {}),
+      ...(Array.isArray(call.input.langs) && call.input.langs.length ? { langs: [...new Set([call.input.lang, ...call.input.langs])] } : {}),
       log: this.log,
     });
     call.session = session;
@@ -385,5 +386,7 @@ export function agentSessionTuning(agent: ResolvedAgent, serverMaxCallMs: number
   if (num(c?.silencePromptSec)) out.silenceMs = c.silencePromptSec * 1000;
   if (num(c?.maxCallMin)) out.maxCallMs = Math.min(c.maxCallMin * 60_000, serverMaxCallMs);
   if (num(u?.minConfidence)) out.minConfidence = u.minConfidence;
+  const follow = c?.followLanguage;
+  if (follow === 'after1' || follow === 'after2' || follow === 'never') out.langSwitchAfter = follow === 'never' ? 0 : follow === 'after2' ? 2 : 1;
   return out;
 }

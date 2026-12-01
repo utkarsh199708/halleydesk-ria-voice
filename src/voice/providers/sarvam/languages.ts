@@ -1,24 +1,33 @@
 /* Language codes as Sarvam names them. The product uses ISO 639 base codes ('ta', 'or');
    Sarvam uses BCP-47 with -IN and calls Odia 'od'. These lists are the provider's own
    (docs.sarvam.ai, 22 November 2026), not a statement of what Ria speaks: that is decided by
-   the language packs. */
+   the language packs.
+
+   Hinglish ('hg', Hindi and English mixed, written in Roman letters) is not a language of its own to Sarvam: it is
+   spoken and transcribed as Hindi (hi-IN). Bulbul reads Roman Hinglish as it is written, so its lines are sent
+   unchanged; speech to text uses the "codemix" mode for it (Hindi words in Devanagari, English words in Roman
+   letters), which is what tells Hinglish from Hindi (see ../../nlu/detect-lang.ts, hindiOrHinglish). */
 import type { LangCode } from '../../../core/kernel.js';
 
-/** Bulbul v3 and v4-flash: 11 languages */
-export const SARVAM_TTS_LANGS: readonly string[] = ['en', 'hi', 'bn', 'gu', 'kn', 'ml', 'mr', 'or', 'pa', 'ta', 'te'];
+/** the product's codes Sarvam takes under another code */
+const SARVAM_AS: Readonly<Record<string, string>> = { or: 'od', hg: 'hi' };
 
-/** Saaras v4: 22 Indian languages and English */
+/** Bulbul v3 and v4-flash: 11 languages, and Hinglish spoken as Hindi */
+export const SARVAM_TTS_LANGS: readonly string[] = ['en', 'hi', 'bn', 'gu', 'kn', 'ml', 'mr', 'or', 'pa', 'ta', 'te', 'hg'];
+
+/** Saaras v4: 22 Indian languages and English, and Hinglish transcribed as Hindi */
 export const SARVAM_STT_LANGS: readonly string[] = [
-  'en', 'hi', 'bn', 'kn', 'ml', 'mr', 'or', 'pa', 'ta', 'te', 'gu', 'as', 'ur', 'ne', 'kok', 'ks', 'sd', 'sa', 'sat', 'mni', 'brx', 'mai', 'doi',
+  'en', 'hi', 'hg', 'bn', 'kn', 'ml', 'mr', 'or', 'pa', 'ta', 'te', 'gu', 'as', 'ur', 'ne', 'kok', 'ks', 'sd', 'sa', 'sat', 'mni', 'brx', 'mai', 'doi',
 ];
 
 export function base(lang: LangCode): string {
   return lang.toLowerCase().split(/[-_]/)[0];
 }
 
+/** 'ta' -> 'ta-IN', 'or' -> 'od-IN', 'hg' -> 'hi-IN' */
 export function toSarvamCode(lang: LangCode): string {
   const b = base(lang);
-  return (b === 'or' ? 'od' : b) + '-IN';
+  return (SARVAM_AS[b] ?? b) + '-IN';
 }
 
 /** 'ta-IN' -> 'ta', 'od-IN' -> 'or'; undefined for anything unrecognised */

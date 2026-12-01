@@ -16,18 +16,26 @@ const STOP: RegExp[] = [
   /\b(do not|dont) (call|phone|contact) (me|this number)\s*$/,
   /\b(do not disturb|dnd)\b/,
   /\bnot (call|phone|contact) (me )?(again|anymore|any more|ever)\b/,
-  /\b(call|phone) (mat|mut) (karo|karna|kijiye|karein)\b/,
+  /\b(call|phone) (mat|mut) (karo|karna|kijiye|karein|kariye|karte|kare)\b/,
+  /\b(dobara|phir se|fir se|kabhi bhi|kabhi|aage se)\b.{0,20}\b(call|phone)\b.{0,12}\b(mat|mut|nahi|nahin|na)\b/,
+  /\b(call|phone) (karna|karne ki) (band|zarurat nahi)\b/,
+  /\bnumber (hata|hatao|hata do|delete kar)\b/,
   /\b(inimel|inime|ini mel)\b.*\b(koopid|kooppid|kupid)\w*\b/,
   /\b(koopidatheenga|kooppidatheenga|koopidadheenga|kupidatheenga|koopida vendam)\b/,
 ];
-const STOP_NATIVE: RegExp[] = [/கூப்பிடாதீங்க|கூப்பிட வேண்டாம்|அழைக்க வேண்டாம்/u, /(फोन|कॉल) मत/u, /दोबारा (फोन|कॉल) (मत|न)/u];
+const STOP_NATIVE: RegExp[] = [/கூப்பிடாதீங்க|கூப்பிட வேண்டாம்|அழைக்க வேண்டாம்/u, /(फोन|फ़ोन|कॉल) मत/u, /दोबारा (फोन|फ़ोन|कॉल) (मत|न)/u];
+/* "abhi call mat karo, shaam ko karna" asks for a call later, not for no calls */
+const HINGLISH_NOT_NOW = /\b(call|phone) (mat|mut|nahi|na)\b/;
+const HINGLISH_LATER = /\b(abhi|kal|parso|shaam|sham|subah|dopahar|raat|baad|baje|busy|meeting|thodi der)\b/;
+const HINGLISH_EVER = /\b(dobara|kabhi|phir|fir|aage se|band)\b/;
 
 const HUMAN: RegExp[] = [
   /\b(speak|talk|connect|transfer|put me through|pass me|hand me over|give the phone)\b.{0,30}\b(person|human|someone|somebody|agent|executive|representative|manager|staff|officer|advisor|adviser|customer care|operator|real person|team)\b/,
   /\b(want|need|like|prefer|get me|give me)\s+(to talk to |to speak to |to speak with |to talk with )?(a |an |some |your )?(real |actual |live )?(person|human|agent|executive|representative|manager|operator|someone|somebody)\b/,
   /\b(is there|any) (a |any )?(real )?(person|human|agent|executive) (there|available|i can)\b/,
-  /\b(insaan|aadmi|kisi) (se|ko)\b.*\bbaat\b/,
-  /\bkisi (insaan |aadmi )?se baat\b/,
+  /\b(insaan|aadmi|kisi|agent|manager|executive|staff|person|team|asli insaan)\s+(se|ko)\b.*\b(baat|connect|transfer|de do|dijiye)\b/,
+  /\bkisi (insaan |aadmi |person |agent )?se baat\b/,
+  /\b(insaan|aadmi) (chahiye|se baat)\b/,
   /\b(aal|aalu|oru aal)\s*(kitta|kita)\b/,
   /\b(human|person|agent) please\b/,
   /^(a )?(human|person|agent|executive|operator)$/,
@@ -69,7 +77,8 @@ export function detectOverride(english: string, native = ''): OverrideKind | nul
   const n = native.normalize('NFC');
   // "don't call me now, I'm driving" is a request to call later, not a do-not-call request
   const stopHit = STOP.some(r => r.test(e)) || STOP_NATIVE.some(r => r.test(n));
-  const onlyNotNow = /\b(do not|dont) (call|phone)\b/.test(e) && LATER_WORDS.test(e) && !/\b(again|anymore|any more|ever|never|stop)\b/.test(e);
+  const onlyNotNow = (/\b(do not|dont) (call|phone)\b/.test(e) && LATER_WORDS.test(e) && !/\b(again|anymore|any more|ever|never|stop)\b/.test(e))
+    || (HINGLISH_NOT_NOW.test(e) && HINGLISH_LATER.test(e) && !HINGLISH_EVER.test(e));
   if (stopHit && !onlyNotNow) return 'stop';
   if (!/\bare you (a |an )?(real )?(person|human)\b/.test(e) && (HUMAN.some(r => r.test(e)) || HUMAN_NATIVE.some(r => r.test(n)))) return 'human';
   if (WHO.some(r => r.test(e)) || WHO_NATIVE.some(r => r.test(n))) return 'who';

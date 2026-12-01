@@ -10,6 +10,11 @@ import { archiveAgent, createAgent, publishAgent, updateAgent } from './commands
 import { inputValues } from './resolve.js';
 import { sampleAgents } from './sample.js';
 import type { AgentConfig } from './types.js';
+import { hasPack } from '../langs/index.js';
+import { defaultRules } from '../types.js';
+
+/** the demo's call languages that have a pack (Hinglish once its pack is there) */
+const CALL_LANGS = defaultRules().languages.enabled.filter(hasPack);
 
 const ANITHA = 'HD-MOT-2026-00106'; // prefers Tamil, Kowsalya's customer
 const REVATHI = 'HD-MOT-2026-00107'; // prefers English
@@ -44,7 +49,7 @@ describe('the agent on a call', () => {
     expect(input.agent).toMatchObject({ id: 'ag-1', name: 'Motor renewals', version: 1 });
     expect(input.agent!.config.overview.mode).toBe('scripted');
     expect(input.agent!.values).toMatchObject({ customer_name: 'Anitha Dharshini', first_name: 'Anitha', company: 'SSG Insurance Brokers', agent_name: 'Ria', vehicle_no: 'TN 12 AJ 5336', insurer: 'Insurer A' });
-    expect(input.langs).toEqual(['en', 'ta']);
+    expect(input.langs).toEqual(CALL_LANGS);
 
     await applyReport(s.w.ctx(RIA).ctx, report(ANITHA, input.now.toISOString(), { callId: r.callId, result: result('callback_requested') }));
     expect(await s.store.get('call', r.callId)).toMatchObject({ agentId: 'ag-1', agentVersion: 1 });

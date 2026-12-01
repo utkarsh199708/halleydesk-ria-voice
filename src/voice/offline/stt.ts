@@ -4,8 +4,14 @@
    words. No words means an empty result, which the session treats as not understood and asks again.
 
    The browser recognises in the language it was set to and does not translate, so for a customer speaking
-   Tamil or Hindi `english` holds the same non-English words; the rules that understand replies may not
-   recognise them.
+   Tamil, Hindi or Hinglish `english` holds the same words; the understanding rules read Hinglish and Hindi
+   (Devanagari) words themselves.
+
+   Which language the customer spoke (Heard.lang) comes from the words (detectSpokenLang), not from the browser:
+   its recognizer's locale says only what it listened for, and en-IN writes Hinglish in Roman letters just as it
+   writes English. Devanagari is Hindi, Roman words with clear Hindi in them are Hinglish, English words are
+   English. When the words do not say clearly ("ok", "WhatsApp", a typed "yes") the call's current language is
+   reported, so Ria does not switch on them.
 
    Words that are too old for this utterance are dropped, so a stray result is not joined into the next answer:
    - spoken words come from the same microphone audio the session cut the utterance from, and the browser reports
@@ -21,7 +27,7 @@ import type { AudioFormat, Heard, SpeechToText } from '../contracts.js';
 import type { HeardMessage, HeardTextBus } from '../livekit/contracts.js';
 import { durationMs } from '../audio/index.js';
 import { realClock, type Clock } from '../runtime/clock.js';
-import { baseLang } from './pack.js';
+import { detectSpokenLang } from '../nlu/detect-lang.js';
 
 export interface BrowserHeardSttOptions {
   /** how long to wait for the browser's words after an utterance ends, ms (default 2500, at most 10000) */
@@ -52,7 +58,7 @@ export class BrowserHeardStt implements SpeechToText {
     this.waitMs = Number.isFinite(w) ? Math.max(0, Math.min(10_000, Math.round(w))) : 2500;
   }
 
-  async transcribe(audio: Buffer, format: AudioFormat, opts: { langHint?: LangCode; callId?: string }): Promise<Heard> {
+  async transcribe(audio: Buffer, format: AudioFormat, opts: { langHint?: LangCode; callId?: string; langs?: LangCode[] }): Promise<Heard> {
     const t0 = performance.now();
     const audioSec = audio.length ? durationMs(audio.length, format) / 1000 : 0;
     const result = (text: string, lang: LangCode | undefined): Heard => ({
@@ -83,7 +89,7 @@ export class BrowserHeardStt implements SpeechToText {
 
     const parts = got.map((m) => (typeof m?.text === 'string' ? m.text.replace(/\s+/g, ' ').trim() : '')).filter(Boolean);
     const text = [...parts.join(' ')].slice(0, MAX_CHARS).join('');
-    const said = got.map((m) => (typeof m?.lang === 'string' ? baseLang(m.lang) : '')).find((l) => LANG.test(l));
-    return result(text, said ?? opts.langHint);
+    const said = detectSpokenLang(text, opts.langs ?? []);
+    return result(text, said && LANG.test(said) ? said : opts.langHint);
   }
 }

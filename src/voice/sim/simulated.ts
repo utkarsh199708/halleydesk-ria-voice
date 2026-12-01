@@ -222,7 +222,10 @@ class SimRun {
       if (reply === 'silence') { await this.wait(turn.listenMs / 1000); turn = this.step(() => d.silence()); continue; }
       await this.wait(this.between(0.8, 2.5));
       if (typeof reply === 'object' && 'lang' in reply) {
-        if (d.setLang(reply.lang)) { this.langs.add(reply.lang); this.emit('state', { state: 'language', lang: reply.lang, why: 'spoke' }); }
+        // the reason lets the script engine bridge the switch with its short line (an engine without it ignores it)
+        if ((d as Dialogue & { setLang(lang: LangCode, why?: 'spoke' | 'asked'): boolean }).setLang(reply.lang, 'spoke')) {
+          this.langs.add(reply.lang); this.emit('state', { state: 'language', lang: reply.lang, why: 'spoke' });
+        }
         continue;
       }
       if (reply === 'unclear' || (typeof reply === 'object' && 'unclear' in reply)) {

@@ -38,6 +38,8 @@ describe('a call with an agent\'s settings', () => {
     });
     expect(agentSessionTuning(agent, 10 * 60_000)).toEqual({
       endPauseMs: 900, allowBargeIn: false, bargeInMs: 500, silenceMs: 5000, minConfidence: 0.7,
+      // "Follow the customer's language" at its default: after one answer
+      langSwitchAfter: 1,
       // longer than the server allows: the server's limit stays
       maxCallMs: 10 * 60_000,
     });
