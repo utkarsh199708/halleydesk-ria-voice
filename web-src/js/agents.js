@@ -311,7 +311,8 @@ function renderAgentList(v) {
     : '<div class="table-wrap" id="abListWrap"><table class="ab-table"><thead><tr><th scope="col">Agent</th><th scope="col">Status</th><th scope="col">Languages</th><th scope="col" class="num">Calls</th><th scope="col" class="num">Connected</th><th scope="col" class="num">Transferred</th><th scope="col">Last edited</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead><tbody>' +
       rows.map(a => {
         const cfg = a.live || a.draft, st = a.stats || { calls: 0, connected: 0, transferred: 0 };
-        return '<tr data-abrow="' + esc(a.id) + '"><td class="ab-c-name"><button type="button" class="ab-name" data-abopen="' + esc(a.id) + '">' + esc(a.draft.overview.name) + '</button>' + abTags(a, cfg) + '</td>' +
+        return '<tr data-abrow="' + esc(a.id) + '"><td class="ab-c-name"><button type="button" class="ab-name" data-abopen="' + esc(a.id) + '">' + esc(a.draft.overview.name) + '</button>' + abTags(a, cfg) +
+            '<div class="sub2 ab-ed-in">Edited by ' + esc(a.draftEditedBy || '') + ', ' + esc(abWhen(a.draftEditedAt)) + '</div></td>' +
           '<td>' + abStatusChip(a) + abLookLine(a) + '</td>' +
           '<td>' + esc((cfg.voice.langs || []).map(abLangName).join(', ')) + '</td>' +
           '<td class="num">' + (st.calls ? grp(st.calls) : '—') + '</td>' +
@@ -844,7 +845,10 @@ function abOverviewRender(a, d, ro) {
 function abSttWords(mode) {
   return { transcribe: ['Their own words', 'The transcript keeps the language the customer spoke.'], translate: ['English', 'What the customer says is written in English.'], codemix: ['Mixed, as spoken', 'Languages mixed in one sentence (for example Hindi with English) are kept as spoken.'] }[mode] || [mode, ''];
 }
+function abList(a) { return a.length < 2 ? (a[0] || '') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]; }
 function abPrice(n, unit) { return n ? '₹' + (Math.round(n * 1000) / 1000) + ' ' + unit : 'price not set'; }
+/* a model's typical time from the catalog; 0 means nobody measured it, which is said as such, not as "0 ms" */
+function abLatency(ms) { return ms > 0 ? 'About ' + grp(ms) + ' ms' : 'Time not measured yet'; }
 function abVoiceRender(a, d, ro) {
   const cat = abCatalog(), v = d.voice, scripted = d.overview.mode === 'scripted';
   const off = cat.speech === 'offline' ? '<p class="ab-note">This server runs in offline speech mode: test calls use the recorded voice and your browser\'s speech recognition; these choices apply when Sarvam is connected.</p>' : '';
@@ -857,14 +861,19 @@ function abVoiceRender(a, d, ro) {
     return '<label class="ab-tile' + (on ? ' on' : '') + '" for="' + id + '"><input type="checkbox" id="' + id + '" data-ablang="' + esc(l.code) + '"' + (on ? ' checked' : '') + (ro || only ? ' disabled' : '') + (only ? ' title="An agent speaks at least one language"' : '') + '>' +
       '<span class="ab-tile-n">' + esc(l.name) + '</span><span class="ab-tile-s ' + w[1] + '">' + w[0] + '</span>' + (l.voice ? '' : '<span class="ab-tile-s ab-t-fix">No voice</span>') + '</label>';
   }).join('');
+  const noApproval = typeof CONFIG !== 'undefined' && CONFIG.languages && CONFIG.languages.requireApproval === false;
   const notes = v.langs.map(c => known.find(l => l.code === c)).filter(Boolean).map(l => {
     const bits = [];
-    if (l.script !== 'approved' && !l.unknown) bits.push('<p><b class="ab-t-warn">' + esc(l.name) + (l.script === 'draft' ? ' is a draft.' : ' has no script yet.') + '</b> ' + (v.approvedOnly ? 'No calls in ' + esc(l.name) + ' until its script is approved on Script and consent.' : 'Calls in ' + esc(l.name) + ' use wording nobody has approved.') + '</p>');
+    if (l.script !== 'approved' && !l.unknown && !(noApproval && v.approvedOnly)) bits.push('<p><b class="ab-t-warn">' + esc(l.name) + (l.script === 'draft' ? ' is a draft.' : ' has no script yet.') + '</b> ' + (!v.approvedOnly ? 'Calls in ' + esc(l.name) + ' use wording nobody has approved.'
+      : 'No calls in ' + esc(l.name) + ' until its script is approved on Script and consent.') + '</p>');
     if (!l.voice) bits.push('<p><b class="ab-t-fix">' + esc(l.name) + '</b> has no voice on this server. Pick another voice model or leave it off.</p>');
     return bits.join('');
   }).join('');
+  /* demo mode asks for no approval: one plain line for every language not approved, instead of a claim that no calls are made */
+  const notApproved = noApproval && v.approvedOnly ? v.langs.map(c => known.find(l => l.code === c)).filter(l => l && !l.unknown && l.script !== 'approved').map(l => l.name) : [];
+  const demoNote = notApproved.length ? '<p><b class="ab-t-warn">' + esc(abList(notApproved)) + (notApproved.length === 1 ? ' is not approved.' : ' are not approved.') + '</b> This server does not ask for approved scripts (demo mode), so test calls go ahead. Where approval is required, no calls in a language until its script is approved on Script and consent.</p>' : '';
   const langCard = abCard('Languages', '<p class="ab-hint ab-card-hint">The call starts in the customer\'s language and follows them if they switch.</p><div class="ab-tiles" role="group" aria-label="Languages">' + (tiles || '<p class="ab-hint">No language packs on this server.</p>') + '</div>' +
-    (notes ? '<div class="ab-note">' + notes + '</div>' : '') +
+    (notes || demoNote ? '<div class="ab-note">' + demoNote + notes + '</div>' : '') +
     '<div class="ab-grid2 ab-tight">' + abSelect('voice.defaultLang', v.langs.map(c => [c, abLangName(c)]), v.defaultLang, { label: 'First language', hint: 'Used when the customer\'s own language is not one of these.' }) + '</div>',
   { right: '<div class="ab-card-r">' + abToggle('voice.approvedOnly', 'Call only in approved scripts', v.approvedOnly) + '</div>' });
   /* reply time */
@@ -889,7 +898,7 @@ function abVoiceRender(a, d, ro) {
   const modes = (sttM && sttM.modes && sttM.modes.length ? sttM.modes : ['transcribe', 'translate', 'codemix']);
   const sttCard = abCard('Speech to text',
     abSelect('voice.stt.provider', cat.stt.map(p => [p.provider, p.label]), v.stt.provider, { label: 'Provider' }) +
-    abSelect('voice.stt.model', sttModels.map(m => [m.id, m.label]), v.stt.model, { label: 'Model', hint: sttM ? 'About ' + grp(sttM.latencyMs) + ' ms · ' + abPrice(sttM.costPerMin, 'per minute') : '' }) +
+    abSelect('voice.stt.model', sttModels.map(m => [m.id, m.label]), v.stt.model, { label: 'Model', hint: sttM ? abLatency(sttM.latencyMs) + ' · ' + abPrice(sttM.costPerMin, 'per minute') : '' }) +
     abRadios('voice.stt.mode', modes.map(m => [m, abSttWords(m)[0]]), v.stt.mode, { label: 'Keep for the transcript', hint: esc(abSttWords(v.stt.mode)[1]) }) +
     abText('voice.stt.keyTerms', v.stt.keyTerms, { label: 'Words to listen for · ' + (v.stt.keyTerms || []).length + ' of 50', csv: true, placeholder: 'IDV, no-claim bonus, insurer names', hint: 'Names and terms the model should expect. A comma between them.' }));
   /* understanding and the language model */
@@ -918,7 +927,7 @@ function abVoiceRender(a, d, ro) {
   const voiceChanged = a.live && JSON.stringify(a.live.voice.tts) !== JSON.stringify(v.tts);
   const voiceCard = abCard('Voice',
     abSelect('voice.tts.provider', cat.tts.map(p => [p.provider, p.label]), v.tts.provider, { label: 'Provider' }) +
-    (ttsModels.length ? abSelect('voice.tts.model', ttsModels.map(m => [m.id, m.label]), v.tts.model, { label: 'Model', hint: ttsM ? 'About ' + grp(ttsM.latencyMs) + ' ms · ' + abPrice(ttsM.costPer1kChars, 'per 1,000 characters') : '' }) : '<p class="ab-hint">No model to choose for this provider.</p>') +
+    (ttsModels.length ? abSelect('voice.tts.model', ttsModels.map(m => [m.id, m.label]), v.tts.model, { label: 'Model', hint: ttsM ? abLatency(ttsM.latencyMs) + ' · ' + abPrice(ttsM.costPer1kChars, 'per 1,000 characters') : '' }) : '<p class="ab-hint">No model to choose for this provider.</p>') +
     (sp.all.length ? abSelect('voice.tts.speaker', spOpts, v.tts.speaker, { label: 'Voice', hint: sp.fit.length ? '' : 'No voice of this model speaks every language chosen.' }) : '') +
     abRange('voice.tts.pace', v.tts.pace, { label: 'Speaking pace', min: 0.5, max: 2, step: 0.05, fmt: x => Number(x).toFixed(2) + '×', hint: '1.00× is normal speed.' }) +
     '<p class="ab-hint' + (voiceChanged ? ' ab-t-warn' : '') + '">' + (voiceChanged ? '<b>Changed since live.</b> ' : '') + 'Changing the voice, model or pace means the fixed lines are made again in the new voice (re-cached) before the next call.</p>');
@@ -954,18 +963,28 @@ function abConversationRender(a, d, ro) {
 
 /* ---------- Transfer ---------- */
 const AB_E164 = /^\+\d{10,15}$/;
-function abE164Words(n) { return !n ? 'Empty: the server\'s own transfer number (TRANSFER_TO) is used.' : AB_E164.test(n) ? '✓ A full number with the country code.' : 'Write the full number with + and the country code, 10 to 15 digits, for example +919800000000.'; }
-function abPaintE164(el) { const h = document.getElementById(el.id + '-h'); if (h) { h.textContent = abE164Words(el.value.trim()); h.className = 'ab-hint ' + (!el.value.trim() ? '' : AB_E164.test(el.value.trim()) ? 'ab-t-ok' : 'ab-t-fix'); } }
+/* the server hides anything that looks like a phone number in what it sends to the page, the team number too: a
+   saved number comes back as 98XXX XX000. It is shown as saved, not as a mistake. */
+function abMaskedNo(n) { return /X/.test(n) && /\d/.test(n); }
+function abE164Words(n) {
+  return !n ? 'Empty: the server\'s own transfer number (TRANSFER_TO) is used.' : AB_E164.test(n) ? '✓ A full number with the country code.'
+    : abMaskedNo(n) ? 'Saved. The number is hidden on screen, like every phone number. To change it, type the full number again, with + and the country code.'
+    : 'Write the full number with + and the country code, 10 to 15 digits, for example +919800000000.';
+}
+function abE164Cls(n) { return !n || abMaskedNo(n) ? '' : AB_E164.test(n) ? 'ab-t-ok' : 'ab-t-fix'; }
+function abPaintE164(el) { const h = document.getElementById(el.id + '-h'); if (h) { h.textContent = abE164Words(el.value.trim()); h.className = 'ab-hint ' + abE164Cls(el.value.trim()); } }
 function abTransferRender(a, d, ro) {
   const t = d.transfer, off = !t.enabled;
   const cols = ((d.inputs && d.inputs.fields) || []).filter(f => f.source === 'list');
   const list = '<datalist id="abRowCols">' + cols.map(f => '<option value="' + esc(f.field || f.key) + '">' + esc(f.label) + (f.type === 'phone' ? ' (phone)' : '') + '</option>').join('') + '</datalist>';
   const warmNote = t.kind === 'warm' ? '<p class="ab-note">Warm transfer is not available yet on browser test calls: a test call says the transfer line and ends.</p>' : '';
   const n = (t.number || '').trim();
+  /* a hidden number that the server now flags was saved in its hidden form (the page never has the full one) */
+  const lost = abMaskedNo(n) && abIssues(a, 'transfer').some(i => i.level === 'fix' && /number/i.test(i.text));
   AB_RO = ro || off;
   const who = t.to === 'team'
     ? '<div class="ab-field" data-errhost><label class="ab-label" for="ab-transfer-number">Team number</label><input type="tel" class="ab-in" id="ab-transfer-number" data-ab="transfer.number" value="' + esc(t.number) + '" maxlength="20" autocomplete="off" placeholder="+91…" aria-describedby="ab-transfer-number-h"' + (ro || off ? ' disabled' : '') + '>' +
-      '<p class="ab-hint ' + (!n ? '' : AB_E164.test(n) ? 'ab-t-ok' : 'ab-t-fix') + '" id="ab-transfer-number-h">' + esc(abE164Words(n)) + '</p></div>'
+      '<p class="ab-hint ' + (lost ? 'ab-t-fix' : abE164Cls(n)) + '" id="ab-transfer-number-h">' + esc(lost ? 'The saved number was lost: this page only sees it hidden, and the hidden form was saved with your last change here. Type the full number again, with + and the country code.' : abE164Words(n)) + '</p></div>'
     : abText('transfer.rowField', t.rowField, { label: 'Column with the number', max: 80, list: 'abRowCols', placeholder: 'rm_phone', hint: 'The column of the uploaded list that holds the number, for example the customer\'s relationship manager.' + (t.rowField ? '' : ' <span class="ab-t-fix">Needed when the number comes from the row.</span>') }) + list;
   const body = '<div class="ab-dim' + (off ? ' is-off' : '') + '">' +
     abCard('Warm or cold', abRadios('transfer.kind', [['warm', 'Warm transfer', 'Ria tells the person about the customer first, then connects them.'], ['cold', 'Cold transfer', 'Connects straight away. Faster, but the person starts without a summary.']], t.kind, { tiles: true }) + warmNote) +

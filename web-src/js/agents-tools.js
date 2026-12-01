@@ -315,7 +315,7 @@ function adTestBody() {
   if (!agent) return shell('Test call', '<p>This agent is no longer listed. Close this and open it again.</p>', close);
   const name = (agent.draft && agent.draft.overview && agent.draft.overview.name) || 'Agent';
   const label = name + (TC.useDraft ? ', draft' : ', live v' + agent.liveVersion);
-  const title = 'Test call · ' + esc(label);
+  const title = 'Test call · ' + esc(name);
   if (TC.useDraft && !adAdmin()) return shell(title, '<p>Only an administrator can test the draft. You can test the live version' + (agent.liveVersion ? ' (v' + agent.liveVersion + ')' : '') + ' from the agents list.</p>', close);
   const cfg = adTestConfig(agent, TC.useDraft);
   if (!cfg) return shell(title, '<p>This agent has no live version yet, so there is nothing to test for real calls. An administrator can test the draft, then publish it.</p>', close);
@@ -335,14 +335,22 @@ function adTestBody() {
   const noModel = cfg.overview && cfg.overview.mode === 'prompted' && !cat.serverLlm && !(cfg.voice && cfg.voice.llm && cfg.voice.llm.connectionId);
   const enabled = typeof liveLangs === 'function' ? liveLangs().map(l => l.code) : langs;
   const off = enabled.indexOf(TC.lang) < 0;
+  /* an administrator chooses the version when the agent has both a live version and a draft; others test the live one */
+  const both = adAdmin() && agent.liveVersion && agent.status !== 'archived';
+  const same = both && !(agent.changed || []).length && !(typeof AB !== 'undefined' && AB.works[agent.id] && abHasUnsaved(AB.works[agent.id]));
+  const which = both
+    ? '<fieldset class="ad-field ad-fs"><legend class="ad-flabel">Version</legend>' +
+        '<label class="ad-radio"><input type="radio" name="tcVer" value="live" data-tc="ver"' + (TC.useDraft ? '' : ' checked') + '><span><b>Live v' + agent.liveVersion + '</b><span class="ad-hint">What real calls use now.</span></span></label>' +
+        '<label class="ad-radio"><input type="radio" name="tcVer" value="draft" data-tc="ver"' + (TC.useDraft ? ' checked' : '') + '><span><b>Draft</b><span class="ad-hint">' + (same ? 'The same as live v' + agent.liveVersion + ' just now.' : 'Your changes, saved or not, not yet published.') + '</span></span></label></fieldset>'
+    : '<p class="ad-hint"><b>Version: ' + esc(TC.useDraft ? 'draft' : 'live v' + agent.liveVersion) + '.</b> ' + (TC.useDraft ? 'Your changes as they are now, saved or not, not yet published.' : 'What real calls use now.') + '</p>';
   return shell(title,
-    '<p class="ad-hint">The call runs in this browser: you answer as the customer, nobody is dialled. ' + (TC.useDraft ? 'It uses the draft as it is now, saved or not yet published.' : 'It uses the live version, as real calls do.') + '</p>' +
+    '<p class="ad-hint">The call runs in this browser: you answer as the customer, nobody is dialled.</p>' + which +
     '<div class="ad-field"><label class="ad-flabel" for="tcWho">Sample customer</label><select id="tcWho" data-tc="who">' +
       people.map(p => { const no = noCallWord(p); return '<option value="' + esc(p.no) + '"' + (p.no === TC.policyNo ? ' selected' : '') + (no ? ' disabled' : '') + '>' + esc(p.name) + ' · ' + esc(p.no) + (p.lang ? ' · ' + esc(langName(p.lang)) : '') + (no ? ' · ' + esc(no) : '') + '</option>'; }).join('') + '</select>' +
       '<p class="ad-hint">One of your customers: the call uses their details, and what you answer is recorded for them, as on any call in demo mode.</p></div>' +
     '<div class="ad-field"><label class="ad-flabel" for="tcLang">Language</label><select id="tcLang" data-tc="lang">' + langs.map(l => '<option value="' + esc(l) + '"' + (l === TC.lang ? ' selected' : '') + '>' + esc(langName(l)) + '</option>').join('') + '</select>' +
       (off ? '<p class="ad-warnt">' + esc(langName(TC.lang)) + ' is not switched on in Rules, so the call opens in ' + esc(langName((CONFIG.languages && CONFIG.languages.default) || 'en')) + '.</p>' : '') + '</div>' +
-    (noModel ? '<div class="ad-warnbox" role="alert"><p><b>No language model is set up for this agent.</b> A prompted agent writes its replies with a language model, and this server has none of its own (LLM settings), and the agent names no language model connection on Voice and models. The call will open with the opening line and then cannot answer.</p>' +
+    (noModel ? '<div class="ad-warnbox" role="alert"><p><b>No language model is set up for this agent.</b> A prompted agent writes its replies with a language model. This server has none of its own (LLM settings), and the agent names no language model connection on Voice and models. The server will stop the call before anything is said, and the call stage will show why.</p>' +
       '<label class="ad-check"><input type="checkbox" id="tcAck" data-tc="ack"' + (TC.ack ? ' checked' : '') + '><span>Start it anyway</span></label></div>' : ''),
     '<button type="button" class="btn btn-primary" id="tcStart" data-tc="start"' + (noModel && !TC.ack ? ' disabled' : '') + '>Start test call</button>' + close);
 }
@@ -352,7 +360,10 @@ function abTestCall(agent, o) {
   if (!agent) return;
   const useDraft = !!(o && o.useDraft);
   if (TC.agentId !== agent.id) { TC.policyNo = ''; TC.lang = ''; }
-  TC.agentId = agent.id; TC.useDraft = useDraft; TC.ack = false;
+  TC.agentId = agent.id; TC.ack = false;
+  /* the draft only when asked for and it differs from live (or nothing is live yet); the version can be changed in the panel */
+  const same = agent.liveVersion && !(agent.changed || []).length && !(typeof AB !== 'undefined' && AB.works[agent.id] && abHasUnsaved(AB.works[agent.id]));
+  TC.useDraft = useDraft && !same;
   const d = adTestDialog();
   adTestPaint();
   try { if (!d.open) d.showModal(); } catch (e) { d.setAttribute('open', ''); }
@@ -392,4 +403,5 @@ document.addEventListener('change', e => {
   if (t.dataset.tc === 'who') { TC.policyNo = t.value; const p = getPolicy(t.value), l = $('#tcLang'); if (p && l && Array.from(l.options).some(o => o.value === p.lang)) TC.lang = p.lang; adTestPaint(); const w = $('#tcWho'); if (w) w.focus(); return; }
   if (t.dataset.tc === 'lang') { TC.lang = t.value; adTestPaint(); const l = $('#tcLang'); if (l) l.focus(); return; }
   if (t.dataset.tc === 'ack') { TC.ack = t.checked; const s = $('#tcStart'); if (s) s.disabled = !t.checked; }
+  if (t.dataset.tc === 'ver') { TC.useDraft = t.value === 'draft' && adAdmin(); TC.ack = false; adTestPaint(); const r = $('input[name="tcVer"]:checked'); if (r) r.focus(); }
 });
