@@ -166,3 +166,18 @@ describe('demo mode: the sample policy lookup', () => {
     expect(w.seen.at(-1)!.url).toBe('http://127.0.0.1:8080/api/sample/policy-lookup?policy_no=sample');
   });
 });
+
+describe('POST /api/connections/test: a person cannot use the server to send many requests', () => {
+  let w: World;
+  beforeAll(async () => { w = await world(); });
+  afterAll(async () => { await w.app.close(); await w.db.close(); });
+
+  it('answers 429 after 20 tests in a minute, without sending the 21st', async () => {
+    for (let i = 0; i < 20; i++) expect((await post(w, '/api/connections/test', 'asha', { id: 'cn-1' })).statusCode).toBe(200);
+    const sent = w.seen.length;
+    const r = await post(w, '/api/connections/test', 'asha', { id: 'cn-1' });
+    expect(r.statusCode).toBe(429);
+    expect(JSON.stringify(r.json())).toMatch(/Too many tests in a minute/);
+    expect(w.seen.length).toBe(sent);
+  });
+});
