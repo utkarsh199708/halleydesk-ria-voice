@@ -19,6 +19,11 @@
 #view-call .cl-stage .btn.lk-hang:hover{background:rgba(240,138,128,.16)}
 #view-call .lk-note{flex-basis:100%;margin:0;font-size:var(--t-sm);line-height:1.45;color:var(--marigold-soft);max-width:72ch}
 #view-call .lk-note[hidden]{display:none}
+/* which browser voice speaks her lines without a recording (SPEECH=offline) */
+#view-call .lk-vh{flex-basis:100%;margin:0;font-size:var(--t-xs);line-height:1.45;color:var(--on-dark-2);max-width:72ch;display:flex;flex-wrap:wrap;gap:4px var(--s-3);align-items:baseline}
+#view-call .lk-vh-pick{display:inline-flex;align-items:center;gap:6px}
+#view-call .lk-vh-pick select{max-width:22em;font:inherit;color:var(--on-dark);background:transparent;border:1px solid var(--dark-line);border-radius:4px;padding:2px 4px}
+#view-call .lk-vh-pick option{color:var(--ink);background:var(--surface)}
 
 #view-call .lk-say{flex:none;border-top:1px solid var(--line);padding:var(--s-3) var(--s-5);background:var(--surface)}
 #view-call .lk-say-h{display:flex;flex-wrap:wrap;gap:2px var(--s-3);align-items:baseline;margin:0 0 var(--s-2);font-size:var(--t-sm);color:var(--ink-3)}

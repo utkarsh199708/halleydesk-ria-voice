@@ -1,0 +1,320 @@
+/* =====================================================================
+   Ria's voice when this browser speaks a line itself (SPEECH=offline: a line with no recording, which today is
+   every Hindi and Hinglish line and any English or Tamil line outside the recorded pack).
+
+   Three things make the browser's voice sound less like a machine reading text:
+   1. The voice. vhPickVoice ranks speechSynthesis.getVoices() for the language: natural (neural) voices first
+      (Microsoft Edge's "Online (Natural)" voices such as Neerja, Swara, Pallavi; macOS "Premium"/"Enhanced"),
+      then Google's network voices in Chrome, then the computer's own voices; a female voice for Ria; an Indian
+      locale first. A man's voice is used only when there is no other.
+   2. The words. Amounts are said the way a person says them ("16,600 rupees", "1 lakh 44 thousand 170 rupees"),
+      a registration number or the last digits of one are read digit by digit, "AI" is read as the letters A.I.
+   3. The rhythm. The line is spoken a sentence at a time with a short pause between sentences (a long sentence
+      is split at its commas), at a pace tuned to the kind of voice: natural voices at their own pace, older
+      voices a little slower. Short pieces also avoid Chrome's habit of stopping a long utterance after about
+      15 seconds; speechSynthesis.resume() is called while she speaks for the same reason.
+
+   Hinglish (hg, Hindi and English in Roman letters): every browser voice reads Roman letters with English
+   spelling rules, a Hindi voice too (Hindi voices are made for Devanagari and treat Roman words as English
+   loan words). So the choice is about accent and about Ria keeping one voice: an Indian English voice comes
+   first (Edge: Neerja, the same voice as her English lines), then a Hindi voice (Chrome without Indian English
+   voices: Google हिन्दी, whose Indian accent suits Hindi words better than Google UK English), then British and
+   American English. Not listened to in this workspace (its headless browser has no voices); the person can pick
+   another voice on the call stage, and the choice is kept in this browser (localStorage 'ria.voice.<lang>').
+
+   Everything above the "speaking" section is pure (no page, no speech), so test/web/voice-human.test.ts runs it
+   in Node.
+   ===================================================================== */
+const VH_NAMES = { en: 'English', hg: 'Hinglish', hi: 'Hindi', ta: 'Tamil' };
+const VH_RUPEES = { en: ['rupee', 'rupees'], hg: ['rupaya', 'rupaye'], hi: ['रुपया', 'रुपये'], ta: ['ரூபாய்', 'ரூபாய்'] };
+/* a sentence longer than this is split at its commas (Chrome stops some voices after about 15 seconds) */
+const VH_MAX_CHUNK = 160;
+/* pauses after a piece, in ms: a person breathes between sentences, a little longer after a question */
+const VH_PAUSE = { sentence: 200, question: 240, clause: 60 };
+const VH_RESUME_MS = 4000;
+const VH_VOICES_WAIT_MS = 1500;
+const VH_ABBR = new Set(['mr', 'mrs', 'ms', 'dr', 'rs', 'no', 'st', 'vs', 'sr', 'jr', 'smt', 'shri', 'etc']);
+/* female and male names of the voices browsers ship (Edge, Windows, macOS, Chrome); "female" is tested first,
+   because it contains "male" */
+const VH_FEMALE = /\b(female|woman|neerja|swara|kavya|aarti|ananya|aashi|heera|kalpana|pallavi|shruti|zira|jenny|aria|sonia|libby|hazel|susan|samantha|veena|lekha|vani|karen|moira|tessa|fiona|serena|emma|ava|allison|michelle|natasha|clara|maisie|sara|catherine|nicky|kanya)\b/i;
+const VH_MALE = /\b(male|prabhat|madhur|ravi|hemant|valluvar|david|mark|guy|ryan|thomas|george|rishi|daniel|aarav|kunal|rehaan|arjun|aaron|christopher|eric|roger|steffan|brian|andrew|william|alex|fred|aditya|rahul|james|oliver|tom)\b/i;
+/* Edge's natural Indian women's voices, named in the product owner's request */
+const VH_PREFERRED = /\b(neerja|swara|kavya|aarti|ananya|pallavi)\b/i;
+
+function vhLangName(lang) {
+  if (VH_NAMES[lang]) return VH_NAMES[lang];
+  try { if (typeof langName === 'function') return langName(lang); } catch (e) { /* not loaded */ }
+  return String(lang || '');
+}
+function vhLocale(lang) { return lang === 'hg' ? 'en-IN' : (lang ? lang + '-IN' : 'en-IN'); }
+function vhNormLocale(l) { return String(l || '').toLowerCase().replace(/_/g, '-'); }
+
+/* 3 natural (neural), 2 a network voice (Google's in Chrome), 1 a voice of the computer, 0 eSpeak */
+function vhQuality(v) {
+  const n = String((v && v.name) || '');
+  if (/\b(natural|neural|online|premium|enhanced|wavenet)\b/i.test(n)) return 3;
+  if (/espeak/i.test(n)) return 0;
+  if (/^google\b/i.test(n) || (v && v.localService === false)) return 2;
+  return 1;
+}
+/* 1 female, -1 male, 0 not known */
+function vhGender(v) {
+  const n = String((v && v.name) || '');
+  if (VH_FEMALE.test(n)) return 1;
+  if (VH_MALE.test(n)) return -1;
+  if (/^google (us english|हिन्दी|hindi)(\s|$)/i.test(n)) return 1;
+  return 0;
+}
+/* how well the voice's locale fits the language; -1 when it cannot speak it */
+function vhLocaleScore(voiceLang, lang) {
+  const l = vhNormLocale(voiceLang), base = l.split('-')[0];
+  if (lang === 'en' || !lang) return l === 'en-in' ? 40 : l === 'en-gb' ? 25 : l === 'en-us' ? 20 : base === 'en' ? 10 : -1;
+  if (lang === 'hg') return l === 'en-in' ? 40 : l === 'hi-in' ? 35 : base === 'hi' ? 33 : l === 'en-gb' ? 15 : l === 'en-us' ? 12 : base === 'en' ? 8 : -1;
+  return l === lang + '-in' ? 40 : base === lang ? 35 : -1;
+}
+/* the voices that can speak the language, best first; each { voice, score, quality, gender } */
+function vhRank(voices, lang) {
+  const out = [];
+  (voices || []).forEach((v, i) => {
+    const loc = vhLocaleScore(v && v.lang, lang); if (loc < 0) return;
+    const quality = vhQuality(v), gender = vhGender(v);
+    const score = quality * 100 + loc + (gender > 0 ? 30 : gender < 0 ? -400 : 0) + (VH_PREFERRED.test(v.name || '') ? 10 : 0) + (v.default ? 1 : 0);
+    out.push({ voice: v, score, quality, gender, i });
+  });
+  return out.sort((a, b) => b.score - a.score || a.i - b.i);
+}
+/* rate and pitch per kind of voice: natural voices at their own pace; older voices a little slower, which is
+   what makes them sound less clipped */
+function vhTune(v) {
+  if (!v) return { rate: 0.95, pitch: 1 };
+  const q = vhQuality(v), f = vhGender(v) > 0;
+  if (q >= 3) return { rate: 1, pitch: 1 };
+  if (q === 2) return { rate: 0.95, pitch: 1 };
+  if (q === 1) return { rate: 0.93, pitch: f ? 1.03 : 1 };
+  return { rate: 0.9, pitch: 1 };
+}
+
+/* ---------- the words ---------- */
+function vhSpaceDigits(d) { return String(d).replace(/\D/g, '').split('').join(' '); }
+/* "1,44,170" -> "1 lakh 44 thousand 170" in English and Hinglish (every English voice reads that right; Indian
+   grouping read by a British or American voice is not); smaller amounts keep their digits. Hindi and Tamil
+   voices read Indian grouping themselves. */
+function vhAmount(n, lang) {
+  const raw = String(n).replace(/,/g, '');
+  const m = /^(\d+)(\.\d+)?$/.exec(raw); if (!m) return n;
+  const v = Number(m[1]);
+  if (m[2]) return n;
+  /* grouped as written in India (for less than a lakh the same as everywhere), so it is read as an amount and
+     never as a string of digits */
+  if ((lang !== 'en' && lang !== 'hg') || v < 100000) return vhGroupIN(m[1]);
+  const parts = [], crore = Math.floor(v / 1e7), lakh = Math.floor((v % 1e7) / 1e5), th = Math.floor((v % 1e5) / 1000), rest = v % 1000;
+  if (crore) parts.push(crore + ' crore');
+  if (lakh) parts.push(lakh + ' lakh');
+  if (th) parts.push(th + ' thousand');
+  if (rest) parts.push(String(rest));
+  return parts.join(' ');
+}
+function vhGroupIN(d) {
+  const s = String(d); if (s.length <= 3) return s;
+  const last = s.slice(-3), head = s.slice(0, -3);
+  return head.replace(/\B(?=(\d{2})+(?!\d))/g, ',') + ',' + last;
+}
+function vhRupees(n, lang) {
+  const w = VH_RUPEES[lang] || VH_RUPEES.en;
+  return vhAmount(n, lang) + ' ' + (String(n).replace(/,/g, '') === '1' ? w[0] : w[1]);
+}
+/* the line as this browser should say it: markers resolved, amounts, numbers to read digit by digit, "AI" */
+function vhSpeechText(text, lang) {
+  let t = String(text == null ? '' : text);
+  t = t.replace(/\[\[d:([^\]]+)\]\]/g, (_m, d) => vhSpaceDigits(d));
+  t = t.replace(/\[\[[a-z]+:([^\]]*)\]\]/gi, '$1');
+  t = t.replace(/\[([^\]]+)\]\(\/[^)]*\/\)/g, '$1');
+  /* ₹16,600 / Rs. 16,600 / INR 16600 / ₹16,600/- */
+  t = t.replace(/(?:₹|\bRs\.?|\bINR)\s?(\d[\d,]*(?:\.\d+)?)(?:\s?\/-)?/g, (_m, n) => vhRupees(n, lang));
+  /* a registration number: TN 09 AB 1234, MH12AB1234 -> letters and digits one by one, a pause between groups */
+  t = t.replace(/\b([A-Z]{2})[ -]?(\d{1,2})[ -]?([A-Z]{1,3})[ -]?(\d{1,4})\b/g,
+    (_m, a, b, c, d) => [a, b, c, d].map(g => g.split('').join(' ')).join(', '));
+  /* the last digits of a registration or policy number */
+  t = t.replace(/\b(ending(?: in| with)?|ends? (?:in|with)|last (?:four|4) digits?|number|no\.|aakhri|akhri)(\s+)(\d{2,})\b/gi, (_m, w, s, d) => w + s + vhSpaceDigits(d));
+  t = t.replace(/(अंक|नंबर|नम्बर)(\s+)(\d{2,})/g, (_m, w, s, d) => w + s + vhSpaceDigits(d));
+  /* a long number with no grouping (a policy or phone number) is never an amount */
+  t = t.replace(/(^|[^\d,.])(\d{5,})(?![\d,])/g, (_m, p, d) => p + vhSpaceDigits(d));
+  /* "AI" as the two letters, not as a word */
+  const ai = lang === 'hi' ? 'ए.आई.' : 'A.I.';
+  t = t.replace(/(^|[^\p{L}\p{N}.])AI\.?(?![\p{L}\p{N}])/gu, (_m, p) => p + ai);
+  t = t.replace(/\s&\s/g, lang === 'hi' ? ' और ' : lang === 'hg' ? ' aur ' : ' and ');
+  t = t.replace(/\s+[—–]\s+/g, ', ').replace(/[—–]/g, ', ');
+  return t.replace(/\s+/g, ' ').replace(/\s+([,.?!।])/g, '$1').trim();
+}
+/* sentences, keeping "Mr.", "Rs." and "A.I." inside theirs; each { text, end } where end is the closing mark */
+function vhSentences(t) {
+  const out = [], re = /([.?!।]+)(["'”’)]*)(\s+|$)/g;
+  let start = 0, m;
+  while ((m = re.exec(t))) {
+    const before = t.slice(start, m.index), last = (/(\S+)$/.exec(before) || ['', ''])[1];
+    const abbr = m[1] === '.' && m[3] && (VH_ABBR.has(last.toLowerCase()) || /^(?:[A-Za-z]\.)*[A-Za-z]$/.test(last) || /^(?:\S\.)+\S$/.test(last));
+    if (abbr) continue;
+    const text = t.slice(start, m.index + m[1].length + m[2].length).trim();
+    if (text) out.push({ text, end: m[1].slice(-1) });
+    start = re.lastIndex;
+    if (re.lastIndex >= t.length) break;
+  }
+  const rest = t.slice(start).trim();
+  if (rest) out.push({ text: rest, end: '' });
+  return out;
+}
+/* a long sentence in pieces of at most `max` characters, cut after a comma, semicolon or colon where it can be */
+function vhClauses(s, max) {
+  if ([...s].length <= max) return [s];
+  const bits = s.split(/(?<=[,;:])\s+/), out = [];
+  let cur = '';
+  bits.forEach(b => {
+    const next = cur ? cur + ' ' + b : b;
+    if ([...next].length <= max || !cur) cur = next;
+    else { out.push(cur); cur = b; }
+  });
+  if (cur) out.push(cur);
+  /* a piece still too long (no commas) is cut at the last space before the limit */
+  const fin = [];
+  out.forEach(p => {
+    let r = p;
+    while ([...r].length > max) {
+      const head = [...r].slice(0, max).join('');
+      let cut = head.lastIndexOf(' '); if (cut <= 0) cut = head.length;
+      fin.push(r.slice(0, cut).trim()); r = r.slice(cut).trim();
+    }
+    if (r) fin.push(r);
+  });
+  return fin;
+}
+/* what is spoken, one piece at a time, with the pause after each */
+function vhChunks(text, lang, max) {
+  const lim = max || VH_MAX_CHUNK, out = [];
+  vhSentences(vhSpeechText(text, lang)).forEach(s => {
+    const parts = vhClauses(s.text, lim);
+    parts.forEach((p, i) => {
+      const lastPart = i === parts.length - 1;
+      out.push({ text: p, pause: !lastPart ? VH_PAUSE.clause : s.end === '?' ? VH_PAUSE.question : VH_PAUSE.sentence });
+    });
+  });
+  if (out.length) out[out.length - 1].pause = 0;
+  return out;
+}
+/* the one-line note on the call stage. used: [{ lang, name, quality }] (name '' when the browser has no voice for
+   the language); edge: the page is open in Microsoft Edge; who: the assistant's name */
+function vhNoteText(used, edge, who) {
+  const n = who || 'Ria';
+  if (!used || !used.length) return '';
+  const langs = used.map(u => vhLangName(u.lang));
+  const list = langs.length > 1 ? langs.slice(0, -1).join(', ') + ' and ' + langs[langs.length - 1] : langs[0];
+  const same = used.every(u => u.name === used[0].name);
+  const nameOf = u => u.name || 'none in this browser, so these lines may be silent';
+  const head = same ? n + '\'s voice for ' + list + ' lines: ' + nameOf(used[0]) + '.'
+    : n + '\'s voice for lines without a recording: ' + used.map(u => vhLangName(u.lang) + ', ' + nameOf(u)).join('; ') + '.';
+  const natural = used.every(u => u.name && u.quality >= 3);
+  if (natural) return head + ' This is one of the browser\'s natural voices; connect Sarvam to hear the same voice as her recorded lines.';
+  return head + (edge ? ' For a more natural voice, connect Sarvam.' : ' For the most natural voice open this page in Microsoft Edge (it has natural Indian voices), or connect Sarvam.');
+}
+
+/* ---------- speaking (needs the page) ---------- */
+const VH = { current: null, cancelledAt: 0, waiting: [] };
+function vhApi() { return typeof window !== 'undefined' && window.speechSynthesis && window.SpeechSynthesisUtterance ? window.speechSynthesis : null; }
+function vhVoices() { const t = vhApi(); try { return (t && t.getVoices()) || []; } catch (e) { return []; } }
+function vhIsEdge() { return typeof navigator !== 'undefined' && /\bEdg\//.test(navigator.userAgent || ''); }
+function vhChoice(lang) { try { return localStorage.getItem('ria.voice.' + lang) || ''; } catch (e) { return ''; } }
+function vhSetChoice(lang, name) {
+  try { if (name) localStorage.setItem('ria.voice.' + lang, name); else localStorage.removeItem('ria.voice.' + lang); } catch (e) { /* kept for this page only */ }
+  VH['pick:' + lang] = name || '';
+}
+/* the voice Ria uses for the language in this browser: the person's own choice when it is still there, else the
+   best ranked; null when the browser has no voice for it */
+function vhPickVoice(lang, voices) {
+  const list = voices || vhVoices();
+  const ranked = vhRank(list, lang);
+  const own = VH['pick:' + lang] !== undefined ? VH['pick:' + lang] : vhChoice(lang);
+  if (own) { const v = list.find(x => x.name === own); if (v && vhLocaleScore(v.lang, lang) >= 0) return v; }
+  return ranked.length ? ranked[0].voice : null;
+}
+/* Chrome fills its list of voices after the page loads and says so with 'voiceschanged' */
+function vhWhenVoices(cb) {
+  const t = vhApi();
+  if (!t || vhVoices().length) { cb(); return; }
+  let done = false;
+  const go = () => { if (done) return; done = true; try { t.removeEventListener('voiceschanged', go); } catch (e) { /* old browser */ } cb(); };
+  try { t.addEventListener('voiceschanged', go); } catch (e) { /* old browser: the timer below */ }
+  setTimeout(go, VH_VOICES_WAIT_MS);
+}
+if (vhApi()) { try { vhVoices(); vhApi().addEventListener('voiceschanged', () => { VH.loaded = true; }); } catch (e) { /* listed later */ } }
+
+function vhStop() {
+  const h = VH.current; if (h) h.cancel();
+  const t = vhApi(); if (!t) return;
+  try { if (t.speaking || t.pending) { t.cancel(); VH.cancelledAt = Date.now(); } } catch (e) { /* nothing to stop */ }
+}
+/* Speaks the line a piece at a time. Returns a handle { cancel(), voice, done } at once (null without speech
+   synthesis); onvoice(handle) once the voice is chosen (handle.voice, null when the browser has none for the
+   language), onstart(handle) when the first piece starts, onend(handle) when the last one ends or speaking fails
+   (handle.error), never after cancel(). */
+function vhSpeak(text, lang, o) {
+  const tts = vhApi(); if (!tts) return null;
+  const opts = o || {};
+  const chunks = vhChunks(text, lang); if (!chunks.length) return null;
+  if (VH.current) VH.current.cancel();
+  const h = { voice: null, done: false, cancelled: false, started: false, error: '', u: null, timer: 0, watch: 0, keep: 0, lang };
+  const clear = () => { clearTimeout(h.timer); clearTimeout(h.watch); clearInterval(h.keep); };
+  const finish = () => {
+    if (h.done || h.cancelled) return;
+    h.done = true; clear(); if (VH.current === h) VH.current = null;
+    if (opts.onend) opts.onend(h);
+  };
+  h.cancel = () => {
+    if (h.cancelled || h.done) return;
+    h.cancelled = true; clear();
+    if (VH.current === h) {
+      VH.current = null;
+      try { tts.cancel(); VH.cancelledAt = Date.now(); } catch (e) { /* nothing to stop */ }
+    }
+  };
+  VH.current = h;
+  const next = (i) => {
+    if (h.cancelled || h.done) return;
+    if (i >= chunks.length) { finish(); return; }
+    const c = chunks[i];
+    const u = new window.SpeechSynthesisUtterance(c.text);
+    const tune = vhTune(h.voice);
+    u.lang = h.voice ? h.voice.lang : vhLocale(lang);
+    if (h.voice) u.voice = h.voice;
+    u.rate = tune.rate; u.pitch = tune.pitch; u.volume = 1;
+    let settled = false;
+    const go = () => {
+      if (settled) return; settled = true; clearTimeout(h.watch);
+      if (h.cancelled || h.done) return;
+      if (c.pause > 0) h.timer = setTimeout(() => next(i + 1), c.pause); else next(i + 1);
+    };
+    u.onstart = () => { if (!h.started && !h.cancelled) { h.started = true; if (opts.onstart) opts.onstart(h); } };
+    u.onend = go;
+    u.onerror = (e) => {
+      if (h.cancelled) return;
+      const err = (e && e.error) || 'failed';
+      if (err === 'interrupted' || err === 'canceled') return;
+      /* the browser will not speak at all: stop rather than try every piece */
+      if (/not-allowed|unavailable/.test(err)) { settled = true; h.error = err; finish(); return; }
+      go();
+    };
+    /* some voices never say they finished (Chrome's network voices): move on after a generous time */
+    h.watch = setTimeout(go, Math.round(([...c.text].length * 110) / tune.rate) + 3000);
+    /* the utterance is kept on the handle: Chrome drops the events of one that is no longer referenced */
+    h.u = u;
+    try { tts.speak(u); } catch (e) { go(); }
+  };
+  vhWhenVoices(() => {
+    if (h.cancelled) return;
+    h.voice = vhPickVoice(lang);
+    if (opts.onvoice) opts.onvoice(h);
+    h.keep = setInterval(() => { try { if (!h.cancelled && !h.done) tts.resume(); } catch (e) { /* nothing paused */ } }, VH_RESUME_MS);
+    /* Chrome can drop an utterance given in the same moment as a cancel */
+    const wait = Math.max(0, 60 - (Date.now() - VH.cancelledAt));
+    if (wait > 0) h.timer = setTimeout(() => next(0), wait); else next(0);
+  });
+  return h;
+}

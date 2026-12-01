@@ -40,6 +40,22 @@ before it is spoken.
 | Transfer | Cold or warm, to the team number or a number from the customer's row, lines before and if nobody answers, fallback |
 | After call | Fields the model fills at the end of a call (what the customer said, its assessment) and an API connection the results are sent to, signed |
 
+## Voice settings: making Ria sound natural
+
+- **Speaker.** Keep one speaker for every language: a person does not change voice when the customer moves from
+  English to Hindi. Ishita on Bulbul v3 (the default, `TTS_SPEAKER=ishita`) is the voice of the recorded pack, so
+  recorded and live lines match; Sarvam recommends her for English and Tamil. For a Hindi-first agent Sarvam
+  recommends Priya or Suhani.
+- **Pace.** 1.0 (the default). Sarvam's guidance: 1.0 for conversational agents, 1.1 to 1.2 for notifications and
+  IVR menus, 0.8 to 0.9 for teaching.
+- **What is not set here.** Bulbul v3 also takes temperature (default 0.6), pitch (default 0) and loudness (default
+  1.0); the product sends none of them, so Sarvam's defaults apply. Sarvam publishes no advice for changing them.
+- **Hinglish and Sarvam.** Sarvam says Hindi written in Roman letters ("Aapka order confirm ho gaya hai") is spoken
+  noticeably worse than the same words in Devanagari. Listen to a Hinglish test call before using it with
+  customers.
+- **No Sarvam key (`SPEECH=offline`).** Lines without a recording are spoken by the browser on the call stage; see
+  "Making Ria sound natural" in `RUN-DEMO-WINDOWS.md` (Microsoft Edge has the most natural voices).
+
 ## API connections
 
 Method, URL, headers, sign-in (none, bearer token, own header, basic), a key (stored encrypted on the server, never

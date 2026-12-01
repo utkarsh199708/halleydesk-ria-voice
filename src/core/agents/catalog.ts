@@ -42,8 +42,14 @@ const MEASURED_MS: Readonly<Record<string, number>> = {
 };
 const ms = (id: string): number => MEASURED_MS[id] ?? 0;
 
-/** Sarvam models the product names; speakers are the provider's own lists */
-const BULBUL_V3_SPEAKERS = ['ishita', 'shreya', 'priya', 'neha', 'ritu', 'pooja', 'simran', 'kavya', 'shubh', 'aditya', 'rahul', 'rohan', 'amit', 'dev'];
+/** Sarvam models the product names; speakers are the provider's own lists. Bulbul v3: the 37 speakers on Sarvam's
+    Bulbul page (docs.sarvam.ai, read 1 Dec 2026), Ishita first (Ria's voice in every language and in the recorded
+    pack; Sarvam recommends her for English and Tamil), then Priya and Suhani (Sarvam's picks for Hindi), then the rest */
+const BULBUL_V3_SPEAKERS = [
+  'ishita', 'priya', 'suhani', 'shreya', 'neha', 'ritu', 'pooja', 'simran', 'kavya', 'roopa', 'tanya', 'shruti', 'kavitha', 'rupali',
+  'shubh', 'aditya', 'rahul', 'rohan', 'amit', 'dev', 'ratan', 'varun', 'manan', 'sumit', 'kabir', 'aayan', 'ashutosh', 'advait', 'anand',
+  'tarun', 'sunny', 'mani', 'gokul', 'vijay', 'mohit', 'rehan', 'soham',
+];
 const BULBUL_V2_SPEAKERS = ['anushka', 'manisha', 'vidya', 'arya', 'abhilash', 'karun', 'hitesh'];
 const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
