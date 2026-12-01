@@ -4,7 +4,8 @@ You take an AI renewal call from Ria in your own Chrome browser: you speak (or t
 with her recorded voice, and the outcome is saved. Nothing is dialled and no message is sent (demo mode).
 No speech-provider key is needed. Allow about 15 minutes the first time.
 
-Calls run only inside calling hours, 9 AM to 9 PM India time. Outside them the call stage says the call was not made.
+Demo calls taken in your browser can be started at any time of day: nobody is dialled, so the calling hours do not
+apply to them (the call record notes when a call was outside the hours). Real phone calls keep the calling hours.
 
 ## Once: install the tools
 
@@ -98,7 +99,7 @@ Press `Ctrl+C` in both windows.
 |---|---|
 | `npm` is not recognised | Close and reopen PowerShell after installing Node.js |
 | Window 2 lists problems and stops | It names each wrong or missing setting; check `.env` |
-| Call stage says "Call not made" | Outside 9 AM to 9 PM India time, or the customer is on do-not-call |
+| Call stage says "Call not made" | The reason is shown: the customer is on do-not-call, or (test calls) the agent needs a language model |
 | "Not connected" after 15 s | Window 1 is not running; start `npm run livekit:dev` |
 | Chrome says the microphone is blocked | Click the camera/microphone icon in the address bar, Allow, reload |
 | Port 7880 or 8080 already in use | Close the other window that uses it, or restart the computer |
