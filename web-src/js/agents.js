@@ -338,8 +338,9 @@ function abSectionDefs(agent) {
   return defs.sort((a, b) => a.order - b.order);
 }
 function abLabel(def, agent, draft) {
-  if (typeof def.label === 'function') return def.label(agent, draft || agent.draft);
+  /* the script section is named by the mode of the working copy, whoever draws it */
   if (def.key === 'script') return ((draft || agent.draft).overview.mode === 'prompted') ? 'Prompt' : 'Approved script';
+  if (typeof def.label === 'function') return def.label(agent, draft || agent.draft);
   return def.label || AB_KEY_LABEL[def.key] || def.key;
 }
 function abPromptedOnly(key, draft) { return key === 'tools' && draft.overview.mode !== 'prompted'; }
@@ -432,7 +433,7 @@ function renderAgentBuilder(v, a) {
     '<div class="ab-builder">' +
       '<nav class="ab-menu" aria-label="Sections of the agent"><p class="ab-menu-h">In call order</p><ol>' + defs.map(d => abMenuItem(d, a, draft, d.key === key)).join('') + '</ol>' +
         '<div class="ab-legend"><p><span class="ab-ed" aria-hidden="true"></span> Edited since live' + (a.liveVersion ? ' v' + a.liveVersion : '') + '</p><p><span class="ab-fix">Fix n</span> Blocks publish</p></div></nav>' +
-      '<div class="ab-body" id="abBody" data-absection="' + esc(key) + '"><h2 class="ab-sec-h">' + esc(abLabel(def, a, draft)) + '</h2>' + abIssueBox(abIssues(a, key)) + body + '</div>' +
+      '<div class="ab-body" id="abBody" data-absection="' + esc(key) + '"><h2 class="ab-sec-h">' + esc(abLabel(def, a, draft)) + '</h2>' + (body.indexOf('class="ad-issues"') >= 0 ? '' : abIssueBox(abIssues(a, key))) + body + '</div>' +
     '</div>';
   if (def.bind && !abPromptedOnly(key, draft)) { try { def.bind($('#abBody'), a); } catch (e) { console.error(e); } }
 }
