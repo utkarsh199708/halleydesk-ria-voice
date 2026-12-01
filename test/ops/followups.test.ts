@@ -141,7 +141,8 @@ describe('a call refused because no approved language is available', () => {
     expect(jobs.map((j) => [j.status, j.attempts])).toEqual([['done', 0]]);
     const said = (await w.store.listAudit({ policyNo: 'HD-F-0301' })).filter((a) => a.text.includes(callId) && a.text.includes('was not made'));
     expect(said).toHaveLength(1);
-    expect(said[0]!.text).toMatch(/An administrator approves the script of English or Tamil on the Script screen first/);
+    // every call language of the demo rules is named, English first and Tamil last
+    expect(said[0]!.text).toMatch(/An administrator approves the script of English or .*Tamil on the Script screen first/);
   });
 });
 
