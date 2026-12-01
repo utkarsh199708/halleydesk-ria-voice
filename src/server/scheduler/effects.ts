@@ -78,7 +78,9 @@ async function startView(ctx: OpsContext, e: Extract<Effect, { type: 'start_call
     const base = { exists: !!policy, made, state: start?.state ?? null, name: policy?.name ?? e.policyNo, block: null, input: null };
     if (!policy || made || start?.state === 'finished' || start?.state === 'stopping') return base;
     const calls = await store.list('call', { where: { policyNo: e.policyNo } });
-    const why = noCallReason(policy, rules, now, calls) ?? callingWindowReason(rules, now, policy.name);
+    /* demo browser calls dial nobody: the calling hours do not stop them (the call record says when they were outside) */
+    const hoursApply = !(ctx.config.demo && browserCallsOnly(ctx.config));
+    const why = noCallReason(policy, rules, now, calls) ?? (hoursApply ? callingWindowReason(rules, now, policy.name) : null);
     if (why) return { ...base, block: why.explain };
     let input: DialogueInput;
     try {

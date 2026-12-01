@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { CommandError, defineCommand, type Ctx, type LangCode } from '../kernel.js';
 import type { CallReason, DialogueInput, Lead, Policy } from '../types.js';
 import type { CallStart, StartReason } from '../types.calls.js';
-import { buildSlots, callIdFor, istIso } from '../time.js';
+import { buildSlots, callIdFor, inCallingWindow, istIso } from '../time.js';
 import { hasPack, getPack } from '../langs/index.js';
 import { chooseLang, noLanguageWords, speakableLangs } from '../compliance/script.js';
 import { seesPolicy } from '../people/permissions.js';
@@ -45,7 +45,8 @@ export async function buildDialogueInput(
     slots: buildSlots(now, rules),
     handoverTo: await transferTarget(ctx, policy),
     langs,
-    checks: { dnc: true, window: true },
+    /* true unless the call starts outside the calling hours (only a browser demo call can) */
+    checks: { dnc: true, window: inCallingWindow(now, rules.callingWindow) },
   };
 }
 
@@ -66,7 +67,7 @@ export async function startCall(ctx: Ctx, policy: Policy, o: { lang?: LangCode |
   const langs = await speakableLangs(ctx);
   const why = noCallReason(policy, ctx.rules, ctx.now, calls, { live, langs });
   if (why) throw new CommandError(why.code === 'call_in_progress' ? 'conflict' : 'blocked', why.explain, { code: why.code, word: why.word });
-  const hours = callingWindowReason(ctx.rules, ctx.now, policy.name);
+  const hours = ctx.browserDemo && o.reason === 'manual' ? null : callingWindowReason(ctx.rules, ctx.now, policy.name);
   if (hours) throw new CommandError('blocked', hours.explain, { code: hours.code, word: hours.word });
   if (o.lang && !langs.includes(o.lang.toLowerCase())) {
     throw new CommandError('blocked', 'The ' + (hasPack(o.lang) ? getPack(o.lang).meta.name : o.lang) + ' script is not switched on or not approved, so ' +

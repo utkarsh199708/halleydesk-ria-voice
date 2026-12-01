@@ -59,7 +59,9 @@ async function main(): Promise<void> {
      script is approved on the Script and consent screen */
   const first = await ensureRules(db, config.demo);
   if (first.state === 'created') log.info('First start: the rules were saved with script approval required. Ria dials nobody until an administrator approves a script on the Script and consent screen.');
-  const runner = createRunner({ db, commands: compose.commands, bus, now, defaultRules });
+  const v = config.voice;
+  const browserDemo = config.demo && v.mode === 'native' && v.carrier === 'livekit' && (v.livekit?.mode ?? 'browser') === 'browser';
+  const runner = createRunner({ db, commands: compose.commands, bus, now, defaultRules, ...(browserDemo ? { browserDemo } : {}) });
   const auth = createAuth({ db, now, record: runner.record });
 
   const admin = await auth.ensureAdmin(config.bootstrapAdmin);

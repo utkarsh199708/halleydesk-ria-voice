@@ -34,6 +34,7 @@ import { dynamicStatus, staticStatus } from './status.js';
 import { buildNative, buildSimulator, type SimulatorOptions } from './voice.js';
 import { livekitRoutes, voiceCallSettings, voiceSettingsRoute } from '../http/livekit-routes.js';
 import type { RouteDef } from '../contracts.js';
+import { browserCallsOnly } from '../scheduler/effects.js';
 
 /** what tests (and tools) may put in place of the configured parts */
 export interface OpsOverrides {
@@ -71,7 +72,7 @@ function cleanReport(r: CallReport): CallReport {
 export async function createOperationsWith(deps: ServerDeps, o: OpsOverrides = {}): Promise<OpsHandle> {
   const { config, log, bus, jobs, vault, now } = deps;
   const db = deps.db as PlatformDb;
-  const ops = createRunner({ db, commands: opsCommands, bus, now, defaultRules: startingRules(config.demo) });
+  const ops = createRunner({ db, commands: opsCommands, bus, now, defaultRules: startingRules(config.demo), ...(config.demo && browserCallsOnly(config) ? { browserDemo: true } : {}) });
   const calls = new CallTracker();
 
   /* providers: demo mode writes messages to the log and uses the manual link, whatever is set */

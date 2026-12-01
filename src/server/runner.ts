@@ -20,6 +20,8 @@ export interface RunnerDeps {
   bus: Bus;
   now: () => Date;
   defaultRules?: () => Rules;
+  /** demo mode with browser calls over LiveKit (see Ctx.browserDemo) */
+  browserDemo?: boolean;
 }
 
 /** what code running inside a command's transaction may use */
@@ -97,6 +99,7 @@ export function createRunner(deps: RunnerDeps): PlatformRunner {
       const effects: Effect[] = [];
       const ctx: Ctx = {
         now, actor, store, rules,
+        ...(deps.browserDemo ? { browserDemo: true } : {}),
         audit: (action, text, policyNo) => { audits.push({ action, text, ...(policyNo ? { policyNo } : {}) }); },
         effect: (e) => { effects.push(e); },
       };

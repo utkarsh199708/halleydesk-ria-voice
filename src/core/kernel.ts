@@ -91,6 +91,10 @@ export interface Ctx {
   actor: Actor;
   store: Store;
   rules: Rules;
+  /** demo mode with calls taken in a person's own browser (CARRIER=livekit, LIVEKIT_MODE=browser): nobody is
+      dialled, so the calling hours do not stop a call a person starts (the call record still says when it was
+      outside them). Never set otherwise. */
+  browserDemo?: boolean;
   /** record an Activity entry (who and when are filled in) */
   audit(action: string, text: string, policyNo?: string): void;
   effect(e: Effect): void;

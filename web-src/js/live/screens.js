@@ -41,7 +41,8 @@ function renderConnChip() {
    administrator, or outside the calling hours. The server checks again on every call. */
 function liveCallBlock() {
   if (CONFIG.callingPaused && CONFIG.callingPaused.on) return 'All calling is stopped';
-  if (!inCallingWindow()) return 'Outside calling hours';
+  /* demo calls taken in this browser dial nobody: the calling hours do not stop them (the call record says so) */
+  if (!inCallingWindow() && !(typeof lkBrowser === 'function' && lkBrowser() && S.demo)) return 'Outside calling hours';
   return '';
 }
 /* While Rules ask for approved scripts, Ria calls only in a language whose script is approved at its current version. */

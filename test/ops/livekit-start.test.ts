@@ -37,7 +37,7 @@ describe('starting a LiveKit call', () => {
     w = await world({ config: { demo: true, voice: voiceConfig('browser') }, overrides: { voice: { runtime: voice, native: true } } });
     await importList(w, [{ no: 'HD-T-0104', name: 'Ravi K', phone: '9876543214', expiresInDays: 5 }]);
     await w.runner.run('rules.update', { languages: { requireApproval: false } }, ADMIN);
-    expect((await w.runner.read((_s, r) => r)).languages?.requireApproval).toBe(false);
+    expect((await w.runner.read(async (_s, r) => r)).languages?.requireApproval).toBe(false);
     await w.runner.run('calls.start', { policyNo: 'HD-T-0104' }, DESK);
     await w.ops.scheduler.runOnce();
     expect(voice.started.map((r) => r.policyNo)).toEqual(['HD-T-0104']);

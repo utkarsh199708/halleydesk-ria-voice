@@ -30,6 +30,21 @@ describe('calls.start', () => {
     await expect(startCallCommand.run(t.ctx, { policyNo: NO })).rejects.toThrow('already in progress');
   });
 
+  it('a demo call in a browser (nobody dialled) may start outside calling hours; the input says it was outside them', async () => {
+    const store = storeWith();
+    const t = makeCtx({ now: T('2026-11-02T21:30:00'), store, actor: DESK });
+    const ctx = { ...t.ctx, browserDemo: true };
+    const r = await startCallCommand.run(ctx, { policyNo: NO });
+    expect(r.callId).toBe('C-261102-2130-00102');
+    const input = await buildDialogueInput(ctx, policy(), { callId: r.callId });
+    expect(input.checks).toEqual({ dnc: true, window: false });
+    // do-not-call still stops it, and nothing changes without the flag
+    await expect(startCallCommand.run({ ...makeCtx({ now: T('2026-11-02T21:30:00'), store: storeWith({ dnc: true }), actor: DESK }).ctx, browserDemo: true }, { policyNo: NO }))
+      .rejects.toThrow('do-not-call');
+    await expect(startCallCommand.run(makeCtx({ now: T('2026-11-02T21:30:00'), store: storeWith(), actor: DESK }).ctx, { policyNo: NO }))
+      .rejects.toThrow('Outside calling hours');
+  });
+
   it('refuses outside calling hours, for do-not-call customers, and for customers the person does not see', async () => {
     await expect(startCallCommand.run(makeCtx({ now: T('2026-11-02T19:30:00'), store: storeWith(), actor: DESK }).ctx, { policyNo: NO }))
       .rejects.toThrow('Outside calling hours (10 AM to 7 PM IST), so Ria has not dialled Priya Devi. Call inside the hours.');
