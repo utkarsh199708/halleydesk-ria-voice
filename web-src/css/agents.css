@@ -29,6 +29,7 @@
 .ab-c-ed{min-width:140px}
 .ab-acts{display:flex;flex-wrap:wrap;gap:4px;justify-content:flex-end;min-width:180px}
 .ab-acts .lv-err{text-align:right}
+.ab-ed-in{display:none;margin-top:6px}
 .ab-foot{font-size:var(--t-sm);color:var(--ink-3);margin:var(--s-4) 0 0;max-width:90ch}
 .ab-new{padding:var(--s-5);margin-bottom:var(--s-4);max-width:860px}
 .ab-new h2{margin-bottom:var(--s-4)}
@@ -208,7 +209,17 @@ textarea.ab-in{resize:vertical;line-height:1.5}
 @media (max-width:1280px){
   .ab-builder{grid-template-columns:186px minmax(0,1fr);gap:var(--s-4)}
   .ab-grid2{grid-template-columns:1fr}
+  /* the list fits without sideways scrolling: "Last edited" moves under the name, the actions stack */
+  .ab-table th:nth-child(7),.ab-table td.ab-c-ed{display:none}
+  .ab-ed-in{display:block}
+  .ab-c-name{min-width:170px}
+  .ab-acts{flex-direction:column;align-items:stretch;min-width:96px}
+  .ab-acts .btn{justify-content:center}
 }
+/* the three model cards are narrow: a choice of three is a list, not a row that wraps */
+.ab-grid3 .ab-seg .ab-radios-g{display:flex;flex-direction:column;align-self:stretch}
+.ab-grid3 .ab-seg .ab-opt{border-right:0;border-bottom:1px solid var(--line)}
+.ab-grid3 .ab-seg .ab-opt:last-child{border-bottom:0}
 @media (max-width:1000px){
   .ab-head{position:static;margin-top:0}
   .ab-menu{top:var(--s-2)}

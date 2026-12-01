@@ -343,12 +343,13 @@ function lcGuards(c) {
   const rec = c && c.status === 'ended' ? (S.calls || []).find(r => r.id === c.id) : null;
   if (rec && rec.checks) {
     const W = { dnc: 'Do-not-call list checked before dialling', hours: 'Dialled inside calling hours', ai: 'Says she is an AI in the first sentence', rec: 'Recording disclosed before any personal detail', id: 'Identity confirmed before policy details', card: 'No card, OTP or password taken; payment by link only' };
-    return Object.keys(W).map(k => { const m = rec.checks[k]; const s = m.s === 'ok' ? 'on' : m.s === 'bad' ? 'warn' : 'na'; return { state: s, txt: W[k], note: m.s === 'ok' ? '' : m.w }; });
+    return Object.keys(W).map(k => { const m = rec.checks[k]; const s = m.s === 'ok' ? 'on' : m.s === 'bad' ? 'warn' : 'na'; return { state: s, txt: k === 'hours' && m.s === 'bad' ? 'Started outside calling hours' : W[k], note: m.s === 'ok' ? '' : m.w }; });
   }
   const f = c ? c.flags : {}, started = !!c, wait = 'wait';
   return [
     { state: started ? 'on' : wait, txt: 'Do-not-call list checked before dialling' },
-    { state: started ? 'on' : wait, txt: started ? 'Dialled inside calling hours' : 'Dials only inside calling hours, ' + clHours() },
+    c && c.outsideHours ? { state: 'warn', txt: 'Started outside calling hours', note: 'Allowed for a demo call in this browser: nobody is dialled' }
+      : { state: started ? 'on' : wait, txt: started ? 'Dialled inside calling hours' : 'Dials only inside calling hours, ' + clHours() },
     { state: f.ai ? 'on' : wait, txt: c && c.voicemail ? 'Said she is an AI assistant in the voicemail' : 'Says she is an AI in the first sentence' },
     { state: f.rec ? 'on' : wait, txt: 'Recording disclosed before any personal detail' },
     { state: f.id ? 'on' : wait, txt: 'Identity confirmed before policy details' },

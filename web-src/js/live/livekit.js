@@ -116,7 +116,11 @@ async function lkStart(no, btn, from) {
     if (agent && agent.label) c.agentLabel = String(agent.label);
     /* the state fetched after the start may already have listed this call as one started elsewhere */
     if (c.fromState && !c.lines.length) { c.fromState = false; c.status = 'dialling'; c.stage = 'Connecting'; c.started = Date.now(); }
-    c.lines.unshift({ who: 'note', text: 'Checks before the call passed: not on the do-not-call list, inside calling hours, under the call limit' });
+    /* a demo call in this browser may start outside the calling hours (it dials nobody): the note says so plainly */
+    c.outsideHours = !inCallingWindow();
+    c.lines.unshift({ who: 'note', text: c.outsideHours
+      ? 'Checks before the call passed: not on the do-not-call list, under the call limit. Outside calling hours (' + windowLabel() + '): allowed only because this demo call is taken in this browser and dials nobody'
+      : 'Checks before the call passed: not on the do-not-call list, inside calling hours, under the call limit' });
     LC.sel = c.id; S.ui.pick = no;
     LK.s = lkSession(c, mic, micErr); handed = true;
     LK.s.agent = agent;
@@ -269,8 +273,17 @@ async function lkNotMade(s, words) {
 }
 const lcSummaryBase = lcSummary;
 lcSummary = function (c) {
-  if (!c || !c.notMade) return lcSummaryBase(c);
-  return '<section class="cl-sum" aria-label="Call summary"><div class="cl-sum-top"><h2 class="cl-sum-out">Call not made</h2></div><p class="cl-sum-what">' + esc(c.notMade) + '</p></section>';
+  if (c && c.notMade) return '<section class="cl-sum" aria-label="Call summary"><div class="cl-sum-top"><h2 class="cl-sum-out">Call not made</h2></div><p class="cl-sum-what">' + esc(c.notMade) + '</p></section>';
+  /* the server stopped the call before anything was said (for example a prompted agent with no language model): its
+     own reason is the summary, not "the call did not connect" */
+  const rec = c && (S.calls || []).find(r => r.id === c.id);
+  if (rec && rec.failure && !rec.connected) {
+    return '<section class="cl-sum" aria-label="Call summary"><div class="cl-sum-top"><h2 class="cl-sum-out">Call not made</h2>' + (c.agentLabel ? '<span class="pill p-neutral">Test call</span>' : '') + '</div>' +
+      '<p class="cl-sum-what">' + esc(rec.failure) + '</p>' +
+      '<dl class="cl-sum-kv"><div class="cl-sk-next"><dt>Next action</dt><dd>' + esc(rec.next || '') + '</dd></div><div class="cl-sk-own"><dt>Owner</dt><dd>' + esc(rec.agent || '') + '</dd></div></dl>' +
+      '<div class="cl-sum-act" data-errhost><button type="button" class="btn cl-b2" data-logopen="' + esc(rec.policyNo) + '" data-cpcall="' + esc(rec.id) + '">Open in call log</button></div></section>';
+  }
+  return lcSummaryBase(c);
 };
 function lkFail(s, words, stop) {
   if (s.ended) return;
@@ -465,6 +478,13 @@ renderConnChip = function () {
   lkConnChipBase.apply(this, arguments);
   const c = $('#connChip'); if (!c || !lkBrowser() || !S || !S.demo) return;
   const t = c.querySelector('span:last-child'); if (t) t.textContent = 'Demo mode: calls are taken in this browser and no message is sent';
+};
+/* the calling-hours chip: outside the hours, demo calls in this browser still start (they dial nobody) */
+const lkWindowChipBase = renderWindowChip;
+renderWindowChip = function () {
+  lkWindowChipBase.apply(this, arguments);
+  const el = $('#windowChip'); if (!el || !lkBrowser() || !S || !S.demo || inCallingWindow()) return;
+  const t = el.querySelector('span:last-child'); if (t) t.textContent = 'Calling hours ' + windowLabel() + ', closed now. Demo calls in this browser still start: they dial nobody';
 };
 const lcIdleBase = lcIdle;
 lcIdle = function (p, lang) {
