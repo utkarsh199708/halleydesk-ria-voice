@@ -68,8 +68,9 @@ function adConnOptions(sel, noneWord) {
 /** every {{name}} in a text, as written (spaces inside the braces are allowed, as the server allows them) */
 function adFindVars(text) { const out = []; const re = /\{\{\s*([^{}]*?)\s*\}\}/g; let m; while ((m = re.exec(String(text || '')))) out.push({ name: m[1], at: m.index, raw: m[0] }); return out; }
 function adVarList(draft) {
-  const ins = ((draft && draft.inputs && draft.inputs.fields) || []).filter(f => f.key);
-  const keys = new Set(ins.map(f => f.key));
+  const keys = new Set();
+  /* only usable keys, each once: a key being typed or a duplicate is not offered until it is fixed */
+  const ins = ((draft && draft.inputs && draft.inputs.fields) || []).filter(f => { if (!AD_KEY_RE.test(f.key || '') || keys.has(f.key)) return false; keys.add(f.key); return true; });
   return ins.map(f => ({ key: f.key, label: f.label, sample: f.sample || '', from: 'input' }))
     .concat((adCatalog().builtinVars || []).filter(b => !keys.has(b.key)).map(b => ({ key: b.key, label: b.label, sample: b.sample || '', from: 'builtin' })));
 }
@@ -109,7 +110,7 @@ function adUnknownHtml(text, draft, field, ro) {
       : ' Add an input with this key on Inputs, or remove it.') + '</p>').join('');
 }
 function adChips(draft, ro, insertable) {
-  return '<div class="ad-chips" role="group" aria-label="Variables">' + adVarList(draft).map(v => {
+  return '<div class="ad-chips" role="group" aria-label="Variables" data-adchips="' + (insertable && !ro ? 'ins' : 'plain') + '">' + adVarList(draft).map(v => {
     const tip = v.label + (v.sample ? ', for example ' + v.sample : '') + (v.from === 'builtin' ? ' (built in)' : '');
     return insertable && !ro ? '<button type="button" class="ad-chip ad-chip-btn" data-adins="' + esc(v.key) + '" title="' + esc(tip) + '" aria-label="Insert ' + esc(v.key) + ': ' + esc(tip) + '">{{' + esc(v.key) + '}}</button>'
       : '<span class="ad-chip" title="' + esc(tip) + '">{{' + esc(v.key) + '}}</span>';
@@ -240,7 +241,7 @@ function adRenderInputs(agent, draft, ro) {
         '<p class="ad-hint">The agent never says a figure it could not fetch or find in the list.</p>' +
       '</section>' +
       '<section class="ad-card" aria-labelledby="adVarH">' + adCardHead('<span id="adVarH">Variables you can use</span>', 'In the opening line, the prompt and the closing line, written as ' + adChip('key') + '. Hover a variable to see its sample.') +
-        '<div id="adVarChips">' + adChips(draft, true, false) + '</div>' +
+        adChips(draft, true, false) +
       '</section>' +
     '</div>';
   return adWrap('inputs', agent, ro, html);
@@ -254,7 +255,7 @@ function adInputsRecheck(root) {
     if (row) row.hidden = !m.length;
   });
   /* the variables list follows the keys and samples as they are typed */
-  const chips = root.querySelector('#adVarChips'); if (chips) chips.innerHTML = adChips(draft, true, false);
+  document.querySelectorAll('.ad-sec [data-adchips]').forEach(c => { const r = adRoot(c); c.outerHTML = adChips(draft, r && r.dataset.adro === '1', c.dataset.adchips === 'ins'); });
 }
 function adNewKey(fields, base) { const have = new Set(fields.map(f => f.key)); let k = base, n = 2; while (have.has(k)) k = base + n++; return k; }
 

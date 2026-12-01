@@ -1,7 +1,8 @@
 /* Script, inputs, after call, API connections, test call (UI part 2). Built on the tokens in base.css. */
 .ad-sec{display:flex;flex-direction:column;gap:var(--s-4);min-width:0}
 .ad-card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg);padding:var(--s-4) var(--s-5);min-width:0}
-.ad-card > * + *{margin-top:var(--s-3)}
+.ad-card > * + *{margin-top:var(--s-4)}
+.ad-card > .ad-card-h + *{margin-top:var(--s-3)}
 .ad-card-h{display:flex;justify-content:space-between;align-items:flex-start;gap:var(--s-3);flex-wrap:wrap}
 .ad-card-h > div{min-width:0;flex:1 1 320px}
 .ad-lbl{font-family:var(--font);font-size:var(--t-xs);font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2);margin:0 0 4px}
@@ -25,9 +26,11 @@
 .ad-also{font-size:var(--t-sm);color:var(--ink-3);display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:var(--s-3) 0 0}
 
 /* fields */
-.ad-field{display:flex;flex-direction:column;gap:6px;min-width:0;margin:0}
+.ad-field{display:flex;flex-direction:column;gap:6px;min-width:0}
+.ad-field > .btn,.ad-field > .seg,.ad-fs > .btn{align-self:flex-start}
+.ad-fs > .btn{margin-top:6px}
 .ad-flabel{font-size:var(--t-sm);font-weight:600;color:var(--ink)}
-.ad-fs{border:0;padding:0;margin:0;min-width:0}
+.ad-fs{border:0;padding:0;margin-left:0;margin-right:0;margin-bottom:0;min-width:0}
 .ad-fs legend{padding:0;margin-bottom:6px}
 .ad-in,.ad-ta{font:inherit;font-size:var(--t-sm);border:1px solid var(--line-2);border-radius:var(--r-sm);padding:6px 9px;background:var(--surface);color:var(--ink);min-width:0;width:100%}
 .ad-in:disabled,.ad-ta:disabled,.ad-sec select:disabled,.cn-editor select:disabled{background:var(--surface-2);color:var(--ink-2);opacity:1}
@@ -127,7 +130,7 @@ mark.ad-unk{background:var(--bad-soft);color:var(--bad)}
 .ad-switch input:disabled + .ad-sw{opacity:.5}
 
 /* API connections */
-.cn-editor{margin-bottom:var(--s-5);border-color:var(--plum-line)}
+.cn-editor{margin-bottom:var(--s-5);border-color:var(--plum-line);max-width:1040px}
 .cn-h2{font-size:var(--t-lg);margin:0}
 .cn-unsaved{font-family:var(--font);font-size:var(--t-sm)}
 .cn-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:var(--s-3) var(--s-4);align-items:start}
