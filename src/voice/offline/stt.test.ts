@@ -104,9 +104,9 @@ describe('BrowserHeardStt', () => {
     const bus = new MemoryHeardBus({ clock });
     const stt = new BrowserHeardStt(bus, { waitMs: 0, clock });
     // the utterance is 1.5 s long and ends now, so it began 1.5 s ago
-    bus.publish('C1', { text: 'Ria\'s own voice', source: 'speech' }); // 10 s ago
+    bus.publish('C1', { text: 'Ria\'s own voice', source: 'speech' }); // 35 s ago
     bus.publish('C1', { text: 'typed long ago', source: 'typed' });
-    await clock.advance(5_500);
+    await clock.advance(30_500);
     bus.publish('C1', { text: 'also too early', source: 'speech' }); // 4.5 s ago: 3 s before the utterance
     bus.publish('C1', { text: 'typed', source: 'typed' }); // 4.5 s ago: within the grace for typed words
     await clock.advance(2_500);
@@ -116,6 +116,17 @@ describe('BrowserHeardStt', () => {
     const h = await stt.transcribe(utterance, LIVEKIT, { langHint: 'en', callId: 'C1' });
     expect(h.text).toBe('typed just now');
     expect(bus.size('C1')).toBe(0);
+  });
+
+  it('keeps words typed while Ria said a long line the browser spoke for her, which could not be interrupted', async () => {
+    const clock = new VirtualClock();
+    const bus = new MemoryHeardBus({ clock });
+    const stt = new BrowserHeardStt(bus, { waitMs: 0, clock });
+    bus.publish('C1', { text: 'yes, it is me', source: 'typed' });
+    // the opening (no recording: about 12 s of silence on the call while the browser speaks it) ends, then the answer is heard
+    await clock.advance(13_500);
+    const h = await stt.transcribe(utterance, LIVEKIT, { langHint: 'en', callId: 'C1' });
+    expect(h.text).toBe('yes, it is me');
   });
 
   it('keeps waiting for fresh words after dropping stale ones', async () => {
