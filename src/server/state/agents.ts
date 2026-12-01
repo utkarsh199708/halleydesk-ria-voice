@@ -1,6 +1,8 @@
 /* The agent builder's part of GET /api/state: the agents with their checks, changes and last-week figures, the API
    connections without their secrets, and the catalog of what can be chosen. Administrators and the renewal desk see
    agents and connections (the desk read only); a POSP gets empty lists. */
+import type { AgentConfig } from '../../core/agents/types.js';
+import { maskPhoneNumbers } from '../vault.js';
 import { promptGuardrailsView } from '../../voice/prompted/guardrails.js';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -93,8 +95,8 @@ export async function agentState(i: AgentStateInput): Promise<{ agents: AgentVie
     const liveDoc = a.liveVersion != null ? own.find(v => v.id === versionId(a.id, a.liveVersion!)) ?? null : null;
     const live = liveDoc ? liveDoc.config : null;
     return {
-      id: a.id, status: a.status, draft: a.draft, draftRev: a.draftRev, draftEditedAt: a.draftEditedAt, draftEditedBy: a.draftEditedBy,
-      liveVersion: a.liveVersion, lastVersion: a.lastVersion, live,
+      id: a.id, status: a.status, draft: hideTeamNumber(a.draft), draftRev: a.draftRev, draftEditedAt: a.draftEditedAt, draftEditedBy: a.draftEditedBy,
+      liveVersion: a.liveVersion, lastVersion: a.lastVersion, live: live ? hideTeamNumber(live) : null,
       versions: own.map(v => ({ version: v.version, publishedAt: v.publishedAt, publishedBy: v.publishedBy, note: v.note })),
       issues: agentIssues(a.draft, checkCtx),
       changed: live ? diffSections(live, a.draft) : [],
@@ -111,4 +113,11 @@ export async function agentState(i: AgentStateInput): Promise<{ agents: AgentVie
   }).sort((x, y) => x.name.localeCompare(y.name));
 
   return { agents, integrations, agentCatalog: agentCatalogView };
+}
+
+/** the transfer team number is shown hidden like every number the screens get (agents.update keeps the stored one
+    when the hidden form comes back unchanged) */
+function hideTeamNumber(c: AgentConfig): AgentConfig {
+  const n = c.transfer.number;
+  return n ? { ...c, transfer: { ...c.transfer, number: maskPhoneNumbers(n) } } : c;
 }

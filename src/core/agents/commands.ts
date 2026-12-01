@@ -102,7 +102,7 @@ export const updateAgent = defineCommand({
     if (a.rev !== doc.draftRev) {
       throw new CommandError('conflict', doc.draftEditedBy + ' saved changes to ' + nameOf(doc) + ' after you opened it. Reload the agent to see them, then make your changes again.', { rev: doc.draftRev });
     }
-    const next = applyPatch(doc.draft, a.patch);
+    const next = keepHiddenTeamNumber(applyPatch(doc.draft, a.patch), doc.draft);
     const changed = diffSections(doc.draft, next);
     if (!changed.length) return { rev: doc.draftRev };
     if (changed.includes('overview') && next.overview.name.trim().toLowerCase() !== nameOf(doc).trim().toLowerCase()) await nameFree(ctx, next.overview.name, doc.id);
@@ -338,3 +338,19 @@ export const agentCommands: CommandDef<any, any>[] = [
   createAgent, updateAgent, publishAgent, rollbackAgent, discardDraft, duplicateAgent, archiveAgent,
   createConnection, updateConnection, removeConnection, recordConnectionTest,
 ] as CommandDef<any, any>[];
+
+/* The screens get the team number hidden (98XXX XX000, +44XXXXXXX789); when that hidden form comes back unchanged
+   with an edit to another field, the stored number stays. */
+export function keepHiddenTeamNumber(next: AgentConfig, before: AgentConfig): AgentConfig {
+  const sent = next.transfer.number, stored = before.transfer.number;
+  if (!sent || !stored || !/X/i.test(sent)) return next;
+  return matchesHidden(sent, stored) ? { ...next, transfer: { ...next.transfer, number: stored } } : next;
+}
+function matchesHidden(hidden: string, full: string): boolean {
+  const h = hidden.replace(/[\s-]/g, '').toUpperCase();
+  const tails = [full.replace(/[\s-]/g, ''), full.replace(/[\s-]/g, '').replace(/^\+91/, '')];
+  return tails.some((f) => {
+    const hh = h.startsWith('+') === f.startsWith('+') ? h : h.replace(/^\+91/, '');
+    return hh.length === f.length && [...hh].every((ch, i) => ch === 'X' || ch === f[i]);
+  });
+}

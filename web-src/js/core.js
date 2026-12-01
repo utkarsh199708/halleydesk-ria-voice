@@ -98,12 +98,13 @@ const OUTCOMES = {
   no_answer_voicemail:       { label: 'No answer',             temp: 'warm',   status: 'No answer',            next: 'retry_per_cadence', connected: false },
   call_failed:               { label: 'Call dropped',          temp: 'warm',   status: 'Call dropped',         next: 'retry_per_cadence', connected: true },
   stopped_by_team:           { label: 'Stopped by your team',  temp: 'warm',   status: 'Call stopped',         next: 'retry_per_cadence', connected: true },
+  support_resolved:          { label: 'Resolved',              temp: 'warm',   status: null,                   next: 'none', connected: true },
   paid:                      { label: 'Renewed (paid)',        temp: 'closed', status: 'Renewed',              next: 'none', connected: true }
 };
 const BREAKDOWN = [ // dashboard groups for connected calls
   ['renewal_agreed', 'Renewal agreed'], ['alternative_quote_chosen', 'Chose another quote'], ['callback_requested', 'Callback requested'],
   ['human_followup_needed', 'Advisor to follow up'], ['transferred_to_human', 'Transferred to a person'], ['person_unavailable', 'Person unavailable'],
-  ['already_renewed_elsewhere', 'Renewed elsewhere'], ['vehicle_sold', 'Vehicle sold'], ['not_interested', 'Not interested'], ['stopped_by_team', 'Stopped by your team'], ['other', 'Other: do not call, wrong number, dropped']
+  ['already_renewed_elsewhere', 'Renewed elsewhere'], ['vehicle_sold', 'Vehicle sold'], ['not_interested', 'Not interested'], ['stopped_by_team', 'Stopped by your team'], ['support_resolved', 'Resolved (support calls)'], ['other', 'Other: do not call, wrong number, dropped']
 ];
 
 /* ===================== State =====================
