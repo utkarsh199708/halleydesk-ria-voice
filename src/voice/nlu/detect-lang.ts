@@ -1,0 +1,166 @@
+/* Which language the customer spoke, from their words alone. Used where the words come without a reliable
+   language: the browser's speech recognition (its locale only says what it listened for, not what was said)
+   and typed replies; and to tell Hindi from Hinglish, which speech to text reports as one language (hi-IN).
+
+   - Devanagari -> Hindi; Tamil script -> Tamil; the other Indian scripts -> their language.
+   - Roman letters with clear Hindi words ("haan main bol raha hoon", "renew kar do") -> Hinglish ('hg'), or
+     Hindi when the call has Hindi but not Hinglish.
+   - Roman letters with English words ("yes speaking", "please renew it") -> English.
+   - Anything short or ambiguous ("ok", "yes", "WhatsApp", "haan ji") -> null: not enough to follow.
+   Only languages enabled for the call are returned (an empty list means any). */
+import type { LangCode } from '../../core/kernel.js';
+
+/* Hindi words written in Roman letters that are not also everyday English words. Strong words are clear on their
+   own; weak ones ("haan", "ji", "acha", "theek", "main") are common in Indian English too, so they count half and
+   never decide alone. */
+const STRONG_HINDI = new Set([
+  'hai', 'hain', 'hoon', 'hun', 'tha', 'thi', 'hoga', 'hogi', 'honge', 'ho',
+  'kya', 'kyu', 'kyun', 'kyon', 'kab', 'kaun', 'kon', 'kahan', 'kaise', 'kitna', 'kitni', 'kitne',
+  'aap', 'aapka', 'aapki', 'aapke', 'aapko', 'apka', 'apki', 'apko', 'mujhe', 'mujhko', 'mera', 'meri', 'mere', 'maine', 'humne', 'hum', 'hamara',
+  'humara', 'tum', 'tumhara', 'yeh', 'ye', 'woh', 'wo', 'iska', 'uska', 'isko', 'usko', 'koi', 'kisi', 'kuch', 'sab',
+  'karo', 'karna', 'karni', 'karne', 'karke', 'kariye', 'kijiye', 'kar', 'karunga', 'karungi', 'karenge', 'karwa', 'karwao', 'karao', 'kara', 'karaiye', 'karaao',
+  'raha', 'rahi', 'rahe', 'gaya', 'gayi', 'gaye', 'liya', 'diya', 'dena', 'lena', 'dijiye', 'dedo', 'dedijiye', 'rakho', 'rakhiye', 'rakhna',
+  'bhej', 'bhejo', 'bhejiye', 'bhejna', 'bhejdo', 'bhejdijiye', 'bhejiyega',
+  'nahi', 'nahin', 'nahee', 'mat', 'chahiye', 'chaiye', 'baad', 'baadmein', 'abhi', 'pehle', 'pahle', 'phir', 'fir', 'dobara', 'wapas',
+  'bolo', 'boliye', 'bol', 'bolna', 'baat', 'batao', 'bataiye', 'samajh', 'samjha', 'samjhi', 'pata', 'maloom', 'malum',
+  'mein', 'pe', 'par', 'se', 'ko', 'tak', 'liye', 'wala', 'wali', 'wale', 'bhi', 'aur', 'lekin', 'magar', 'toh', 'matlab',
+  'kal', 'parso', 'aaj', 'subah', 'shaam', 'sham', 'raat', 'dopahar', 'baje', 'der', 'thodi', 'thoda', 'jaldi',
+  'zyada', 'jyada', 'bahut', 'kam', 'mehenga', 'mahenga', 'mehnga', 'sasta', 'paisa', 'paise', 'rupaye',
+  'gaadi', 'gadi', 'bech', 'becha', 'bechi', 'bechdi', 'insaan', 'aadmi', 'chalega', 'chalo', 'chaliye', 'bilkul', 'zaroor', 'jarur', 'sahi', 'galat',
+  'shukriya', 'dhanyavad', 'dhanyavaad', 'namaste', 'namaskar', 'haanji', 'hanji', 'abhee', 'bhai', 'bhaiya',
+]);
+const WEAK_HINDI = new Set(['haan', 'han', 'haa', 'ji', 'acha', 'accha', 'achha', 'theek', 'thik', 'main', 'ka', 'ki', 'ke', 'na', 'de', 'di', 'lo']);
+
+/* Everyday English words and the words of a renewal call. A Roman reply is English only with these in it, so
+   Roman Tamil ("Tamil la pesunga") is not mistaken for English. */
+const ENGLISH = new Set([
+  'yes', 'yeah', 'yep', 'no', 'not', 'nope', 'ok', 'okay', 'sure', 'fine', 'right', 'correct', 'please', 'thanks', 'thank', 'sorry', 'hello', 'hi',
+  'i', 'me', 'my', 'mine', 'you', 'your', 'we', 'us', 'our', 'he', 'she', 'him', 'her', 'his', 'they', 'them', 'their', 'it', 'its', 'this', 'that',
+  'these', 'those', 'there', 'here', 'who', 'what', 'when', 'where', 'why', 'how', 'which',
+  'a', 'an', 'the', 'and', 'or', 'but', 'so', 'if', 'of', 'to', 'in', 'on', 'at', 'for', 'with', 'from', 'by', 'about', 'after', 'before', 'than', 'into',
+  'is', 'am', 'are', 'was', 'were', 'be', 'been', 'being', 'do', 'does', 'did', 'done', 'have', 'has', 'had', 'will', 'would', 'can', 'could', 'should',
+  'shall', 'may', 'might', 'must', 'dont', 'cant', 'wont', 'im', 'ive', 'ill', 'id', 'its', 'thats', 'whats',
+  'speaking', 'speak', 'talk', 'talking', 'tell', 'say', 'said', 'go', 'going', 'ahead', 'come', 'call', 'calling', 'called', 'back', 'later', 'now',
+  'today', 'tomorrow', 'tonight', 'morning', 'evening', 'afternoon', 'night', 'week', 'next', 'time', 'minute', 'moment', 'busy', 'driving', 'meeting',
+  'renew', 'renewal', 'renewed', 'policy', 'premium', 'price', 'cost', 'costly', 'expensive', 'cheap', 'cheaper', 'high', 'too', 'much', 'very', 'less',
+  'more', 'discount', 'offer', 'link', 'send', 'sent', 'pay', 'payment', 'message', 'text', 'whatsapp', 'sms', 'email', 'details', 'quote', 'option',
+  'first', 'second', 'one', 'two', 'three', 'interested', 'interest', 'want', 'need', 'like', 'know', 'think', 'already', 'elsewhere', 'company',
+  'sold', 'sell', 'car', 'bike', 'vehicle', 'number', 'wrong', 'person', 'human', 'someone', 'somebody', 'agent', 'real', 'robot', 'machine',
+  'stop', 'never', 'again', 'any', 'anymore', 'some', 'other', 'another', 'all', 'just', 'only', 'also', 'still', 'well', 'good', 'great', 'bad',
+  'get', 'got', 'give', 'take', 'make', 'let', 'lets', 'use', 'see', 'look', 'check', 'help', 'name', 'home', 'office', 'out', 'up', 'thing',
+  'insurance', 'insurer', 'claim', 'card', 'bank', 'otp', 'cover', 'english', 'hindi', 'tamil', 'language', 'pm', 'am', 'oclock', 'six', 'five', 'four',
+]);
+
+/* script ranges, and the call languages each may be (the first one enabled wins) */
+const SCRIPTS: Array<[RegExp, LangCode[]]> = [
+  [/[ऀ-ॿ]/u, ['hi', 'hg', 'mr']],
+  [/[஀-௿]/u, ['ta']],
+  [/[ঀ-৿]/u, ['bn', 'as']],
+  [/[ఀ-౿]/u, ['te']],
+  [/[ಀ-೿]/u, ['kn']],
+  [/[ഀ-ൿ]/u, ['ml']],
+  [/[઀-૿]/u, ['gu']],
+  [/[਀-੿]/u, ['pa']],
+  [/[଀-୿]/u, ['or']],
+  [/[؀-ۿ]/u, ['ur']],
+];
+const LATIN_WORD = /^[a-z][a-z']*$/;
+
+function pick(candidates: readonly LangCode[], enabled: readonly LangCode[]): LangCode | null {
+  if (!enabled.length) return candidates[0] ?? null;
+  return candidates.find(c => enabled.includes(c)) ?? null;
+}
+
+/** the words of an utterance, lower case, punctuation and digits dropped */
+export function wordsOf(text: string): string[] {
+  return String(text ?? '').normalize('NFC').toLowerCase().replace(/[’‘`]/g, "'")
+    .split(/[^\p{L}\p{M}']+/u).map(w => w.replace(/^'+|'+$/g, '')).filter(Boolean);
+}
+
+export interface RomanReading {
+  words: number;
+  /** strong Hindi words count 1, weak ones 0.5 */
+  hindiScore: number;
+  strongHindi: number;
+  english: number;
+}
+
+/** how Hindi and how English a Roman-letter utterance is */
+export function readRoman(text: string): RomanReading {
+  const ws = wordsOf(text).filter(w => LATIN_WORD.test(w));
+  let hindiScore = 0, strongHindi = 0, english = 0;
+  for (const w of ws) {
+    const bare = w.replace(/'/g, '');
+    if (STRONG_HINDI.has(bare)) { hindiScore += 1; strongHindi++; }
+    else if (WEAK_HINDI.has(bare)) hindiScore += 0.5;
+    else if (ENGLISH.has(bare) || ENGLISH.has(w)) english++;
+  }
+  return { words: ws.length, hindiScore, strongHindi, english };
+}
+
+/** true when Roman text is clearly Hindi: one strong Hindi word at least, and two Hindi words or 30% of them */
+export function isRomanHindi(r: RomanReading): boolean {
+  return r.strongHindi >= 1 && r.words >= 2 && (r.hindiScore >= 2 || r.hindiScore / r.words >= 0.3);
+}
+
+/** the call language of what the customer said, or null when the words do not say clearly */
+export function detectSpokenLang(text: string, enabled: readonly LangCode[] = []): LangCode | null {
+  const t = String(text ?? '').normalize('NFC');
+  if (!t.trim()) return null;
+  // another script decides at once, even for one word ("हाँ"), unless it is only a word or two among many in
+  // Roman letters (a name). Devanagari mixed with Roman English words is how Hinglish is written by speech to
+  // text in codemix mode and by people who type it so.
+  const ws = wordsOf(t);
+  const roman = ws.filter(w => LATIN_WORD.test(w)).length;
+  let best: { cands: LangCode[]; n: number } | null = null;
+  for (const [re, cands] of SCRIPTS) {
+    const n = ws.filter(w => re.test(w)).length;
+    if (n && (!best || n > best.n)) best = { cands, n };
+  }
+  if (best && best.n / (best.n + roman) >= 0.3) {
+    if (best.cands[0] === 'hi' && roman) {
+      const l = hindiOrHinglish('hi', t, enabled.length ? enabled : ['hi', 'hg']);
+      return l && (!enabled.length || enabled.includes(l)) ? l : pick(best.cands, enabled);
+    }
+    return pick(best.cands, enabled);
+  }
+
+  const r = readRoman(t);
+  if (r.words < 2) return null;
+  if (isRomanHindi(r)) return pick(['hg', 'hi'], enabled);
+  if (r.english >= 2 && r.english >= r.words * 0.5) return pick(['en'], enabled);
+  return null;
+}
+
+/** Whether a switch the words point to is clear enough to follow. Hinglish speakers use short English phrases
+    all the time ("yes, correct", "okay fine"), so a Hinglish call goes back to English only on a longer English
+    reply (four words or more). Every other switch the detector reports is clear enough. */
+export function clearSwitch(from: LangCode, to: LangCode, text: string): boolean {
+  if (from === 'hg' && to === 'en') return wordsOf(text).length >= 4;
+  return true;
+}
+
+/** Hindi as speech to text reports it (Sarvam says hi-IN for Hindi and Hinglish alike), told apart by the
+    transcript and the call:
+    - a Roman transcript with Hindi words (the browser, or a romanised transcript) is Hinglish;
+    - in "codemix" mode Sarvam writes Hindi words in Devanagari and English words in Roman letters, so the share
+      of Roman words says how much English the customer mixes in. On a Hinglish call any English word, or a
+      short reply, keeps Hinglish (Hinglish speakers say "हाँ जी" too); on a Hindi call it takes half the words in
+      English to move to Hinglish; from any other language a quarter.
+    Returns `lang` unchanged when it is not Hindi or the call does not have both Hindi and Hinglish. */
+export function hindiOrHinglish(lang: LangCode | undefined, transcript: string, enabled: readonly LangCode[], current?: LangCode): LangCode | undefined {
+  if (lang !== 'hi') return lang;
+  const hasHg = enabled.includes('hg'), hasHi = enabled.includes('hi');
+  if (!hasHg) return 'hi';
+  if (!hasHi) return 'hg';
+  const ws = wordsOf(transcript);
+  const deva = ws.filter(w => /[ऀ-ॿ]/u.test(w)).length;
+  const roman = ws.filter(w => LATIN_WORD.test(w)).length;
+  // no transcript in the customer's script to go by: stay where Hindi already is, else Hinglish (see the Sarvam
+  // speech to text for why)
+  if (!deva) return roman ? 'hg' : current === 'hi' ? 'hi' : 'hg';
+  const share = roman / (roman + deva);
+  if (current === 'hg') return roman > 0 || ws.length < 4 ? 'hg' : 'hi';
+  if (current === 'hi') return share >= 0.5 ? 'hg' : 'hi';
+  return share >= 0.25 ? 'hg' : 'hi';
+}

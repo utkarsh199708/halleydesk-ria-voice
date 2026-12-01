@@ -47,7 +47,7 @@ describe('buildClientState', () => {
     expect(s.calls).toHaveLength(2);
     expect(s.config.brokerName).toBe('SSG Insurance Brokers');
     expect(s.config.callingWindow).toEqual({ start: '10:00', end: '19:00', tzLabel: 'IST', utcOffsetMin: 330 });
-    expect(s.config.languages.enabled).toEqual(['en', 'ta']);
+    expect(s.config.languages.enabled).toEqual(['en', 'hi', 'hg', 'ta']);
     expect(s.team.map(m => m.name)).toContain('Vasanth Raj');
     expect(s.today).toBe('2026-11-22');
   });

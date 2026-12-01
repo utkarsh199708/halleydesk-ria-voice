@@ -63,13 +63,16 @@ export class RecordedPackVoice implements TextToSpeech {
   get available(): boolean { return this.pack !== null; }
   get unavailableReason(): string | undefined { return this.reason; }
 
+  /** Every language while the pack can be read: a language it has no recordings of (Hindi, Hinglish ...) plays as
+      silence line by line, marked not voiced, and the customer's browser speaks those lines. */
   supports(lang: LangCode): boolean {
-    return !!this.pack && !!packLang(this.pack, lang);
+    return !!this.pack && /^[a-z]{2,3}$/.test(String(lang).toLowerCase().split(/[-_]/)[0] ?? '');
   }
 
   voiceId(lang: LangCode): string {
-    const pl = this.pack ? packLang(this.pack, lang) : undefined;
-    if (!this.pack || !pl) throw new RangeError('the recorded voice pack has no ' + lang);
+    if (!this.pack || !this.supports(lang)) throw new RangeError('the recorded voice pack cannot be read, or "' + lang + '" is not a language code');
+    const pl = packLang(this.pack, lang);
+    if (!pl) return 'offline-pack:' + String(lang).toLowerCase() + ':none:' + this.pack.hash;
     return 'offline-pack:' + pl.lang + ':' + (pl.voice || 'unnamed') + ':' + this.pack.hash;
   }
 
@@ -92,7 +95,7 @@ export class RecordedPackVoice implements TextToSpeech {
       chars: recorded ? [...text].length : 0,
       ms: Math.round(performance.now() - t0),
     });
-    if (!this.pack || !this.supports(req.lang)) return done(this.silent(req, 'language_not_in_pack'), false);
+    if (!this.pack || !packLang(this.pack, req.lang)) return done(this.silent(req, 'language_not_in_pack'), false);
     const clip = text ? this.find(req.lang, text) : undefined;
     if (!clip) return done(this.silent(req, 'not_in_pack'), false);
     try {

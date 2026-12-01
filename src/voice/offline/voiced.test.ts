@@ -36,6 +36,18 @@ describe('offline voice with the voiced mark', () => {
     expect(typeof voice.stats).toBe('function');
   });
 
+  it('marks Hindi and Hinglish lines as not voiced (the pack has no recordings of them), so the browser speaks them', async () => {
+    const tts = new RecordedPackVoice({ packDir: REAL_PACK, silenceFor: browserSpeechMs });
+    opened.push(tts);
+    const voice = withVoicedFlag(createVoice({ tts, cache: new MemoryAudioCache(), prepare: offlineLineText }), tts);
+    const hg: SpokenLine = { key: 'switched', lang: 'hg', text: 'Haan ji, bilkul — Hindi mein baat karte hain.', speak: 'Haan ji, bilkul — Hindi mein baat karte hain.', personal: false };
+    const hi: SpokenLine = { key: 'switched', lang: 'hi', text: 'जी, बिल्कुल — हिन्दी में बात करते हैं।', speak: 'जी, बिल्कुल — हिन्दी में बात करते हैं।', personal: false };
+    expect((await voice.lineAudio(hg, 'shared') as VoicedLineAudio).voiced).toBe(false);
+    expect((await voice.lineAudio(hi, 'shared') as VoicedLineAudio).voiced).toBe(false);
+    // even a Hinglish line worded like a recorded English one is not taken from the English recordings
+    expect((await voice.lineAudio({ ...line(recorded(), 'open1'), lang: 'hg' }, 'shared') as VoicedLineAudio).voiced).toBe(false);
+  });
+
   it('keeps the short silence when no length is asked for', async () => {
     const tts = new RecordedPackVoice({ packDir: REAL_PACK });
     opened.push(tts);

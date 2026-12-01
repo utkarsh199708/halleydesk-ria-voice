@@ -3,6 +3,7 @@ import { RIA, SYSTEM, type Actor } from '../kernel.js';
 import { makeCtx } from '../testing/ctx.js';
 import { MemoryStore } from '../testing/memory-store.js';
 import { defaultRules, type Policy } from '../types.js';
+import { hasPack } from '../langs/index.js';
 import { applyReport } from './outcomes.js';
 import { buildDialogueInput, runPlanned, startCallCommand, stopCallCommand } from './start.js';
 import { pastCall, policy, report, result } from './testkit.js';
@@ -65,7 +66,7 @@ describe('calls.start', () => {
     const off = { ...defaultRules(), languages: { enabled: ['en'], default: 'en', requireApproval: false } };
     expect((await buildDialogueInput({ ...ctx, rules: off }, policy({ lang: 'ta' }))).lang).toBe('en');
     const input = await buildDialogueInput(ctx, policy(), { callId: 'C-1' });
-    expect(input).toMatchObject({ callId: 'C-1', handoverTo: 'Vasanth Raj', langs: ['en', 'ta'], attempt: 1, reason: 'first', checks: { dnc: true, window: true } });
+    expect(input).toMatchObject({ callId: 'C-1', handoverTo: 'Vasanth Raj', langs: defaultRules().languages.enabled.filter(hasPack), attempt: 1, reason: 'first', checks: { dnc: true, window: true } });
     expect(input.slots.length).toBeGreaterThan(0);
   });
 

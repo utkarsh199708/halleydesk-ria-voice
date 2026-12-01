@@ -174,7 +174,9 @@ export function defaultRules(): Rules {
     handoverWaitSecs: 60,
     holdoutPct: 0,
     money: {},
-    languages: { enabled: ['en', 'ta'], default: 'en', requireApproval: false },
+    /* Hindi and Hinglish (Hindi and English mixed, in Roman letters) as well as English and Tamil: Ria follows a
+       customer who answers in one of them. A language is used only while it has a pack (core/langs). */
+    languages: { enabled: ['en', 'hi', 'hg', 'ta'], default: 'en', requireApproval: false },
     callingPaused: false,
     callingPausedReason: '',
     callingPausedBy: '',

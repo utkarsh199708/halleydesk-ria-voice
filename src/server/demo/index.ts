@@ -1,5 +1,6 @@
-/* Demo mode: when DEMO=true and there are no policies yet, the twelve sample policies (made-up
-   names, vehicles and numbers), the default rules, accounts for the sample team with one
+/* Demo mode: when DEMO=true and there are no policies yet, the sample policies (the twelve, and three customers
+   who prefer Hindi or Hinglish; made-up names, vehicles and numbers), the default rules (call languages English,
+   Hindi, Hinglish and Tamil), accounts for the sample team with one
    password printed in the start-up log, and a team member record for each of them and for the
    first administrator, so every screen has something on it. No call history comes with them.
 
@@ -7,7 +8,7 @@
    messages to the log whatever else is configured. */
 import type { Actor, Role } from '../../core/kernel.js';
 import { SYSTEM } from '../../core/kernel.js';
-import { samplePolicies } from '../../core/sample/index.js';
+import { demoPolicies } from '../../core/sample/index.js';
 import { defaultRules } from '../../core/types.js';
 import { createAuth } from '../auth/index.js';
 import { generatePassword, type ScryptParams } from '../auth/passwords.js';
@@ -38,12 +39,13 @@ export async function seedDemo(deps: ServerDeps & { ops: PlatformRunner }, o: { 
   const any = await deps.runner.read((s) => s.list('policy', { limit: 1 }));
   if (any.length) return { seeded: false, accounts: [] };
   const now = deps.now();
+  const policies = demoPolicies(now);
 
   await db.tx(async () => {
     const store = new PgStore(db, { defaultRules });
     const { rows } = await db.query<{ n: number }>('SELECT count(*)::int AS n FROM rules');
     if (!Number(rows[0]?.n ?? 0)) await store.saveRules(defaultRules());
-    for (const p of samplePolicies(now)) await store.put('policy', p.no, { ...p, addedAt: istIso(now) });
+    for (const p of policies) await store.put('policy', p.no, { ...p, addedAt: istIso(now) });
   });
 
   const auth = createAuth({ db, now: deps.now, record: deps.ops.record, ...(o.scrypt ? { scrypt: o.scrypt } : {}) });
@@ -67,7 +69,7 @@ export async function seedDemo(deps: ServerDeps & { ops: PlatformRunner }, o: { 
     const t = DEMO_TEAM.find((x) => x.email === u.email);
     await deps.runner.run('team.add', { id: u.id, name: u.name, role: u.role, ...(t ? { title: t.title } : {}) }, SYSTEM);
   }
-  await deps.ops.record(SYSTEM, 'import', 'Demo data loaded: 12 sample policies with made-up names, vehicles and numbers, and accounts for the sample team. Calls are simulated and messages are only written to the server log.');
+  await deps.ops.record(SYSTEM, 'import', 'Demo data loaded: ' + policies.length + ' sample policies with made-up names, vehicles and numbers, and accounts for the sample team. Calls are simulated and messages are only written to the server log.');
   // a password that came from the settings is not handed back: it is never printed
   return { seeded: true, ...(made.length && !given ? { password } : {}), accounts: made };
 }

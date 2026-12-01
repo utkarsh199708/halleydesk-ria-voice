@@ -139,6 +139,9 @@ export const agentConfigSchema = z.object({
     /** prompted: a short line while a tool runs longer than a second */
     fillerWhileTool: z.boolean().default(true),
     fillerLine: shortText(200).default('One moment, let me check that.'),
+    /** when the customer speaks another of the agent's languages (Hindi, Hinglish ...), Ria switches with them after
+        one answer in it, after two in a row, or never by herself (she still switches when they ask for a language) */
+    followLanguage: z.enum(['after1', 'after2', 'never']).default('after1'),
   }),
   tools: z.object({
     /** prompted: API connections the model may call */

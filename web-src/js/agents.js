@@ -521,14 +521,16 @@ const AB_FIELD_LABELS = {
   inputs: { fields: 'Inputs', 'callStartApi.connectionId': 'Call-start API', 'callStartApi.timeoutMs': 'Call-start API: wait (ms)', 'callStartApi.onFail': 'If the call-start API fails' },
   script: { pack: 'Script', opening: 'Opening line', prompt: 'Prompt', closing: 'Closing line', feedbackQuestion: 'Feedback question' },
   conversation: { endPauseMs: 'Wait after the customer stops (ms)', allowInterrupt: 'Customer can interrupt', interruptMs: 'Speech needed to interrupt (ms)', silencePromptSec: 'Check after silence (s)',
-    silenceEndAfter: 'End after checks', maxCallMin: 'Longest call (min)', fillerWhileTool: 'Say something while a tool runs', fillerLine: 'Line while a tool runs' },
+    silenceEndAfter: 'End after checks', maxCallMin: 'Longest call (min)', fillerWhileTool: 'Say something while a tool runs', fillerLine: 'Line while a tool runs',
+    followLanguage: 'Follow the customer\'s language' },
   tools: { connectionIds: 'Tools (API connections)', allowTransfer: 'May hand over to a person' },
   transfer: { enabled: 'Transfer to a person', kind: 'Warm or cold', to: 'Who takes the call', number: 'Team number', rowField: 'Column with the number', beforeLine: 'Line before the transfer',
     noAnswerLine: 'Line if nobody answers', fallback: 'If nobody answers' },
   afterCall: { fields: 'Fields filled after the call', sendToConnectionId: 'Send results to' },
 };
 const AB_VALUE_WORDS = { scripted: 'Scripted (approved lines)', prompted: 'Prompted (language model)', warm: 'Warm', cold: 'Cold', team: 'The team number', row: 'A number from the customer\'s row',
-  callback: 'Book a callback', end: 'End the call', skip: 'Skip the call', fallback: 'Call with the list\'s values', transcribe: 'Their own words', translate: 'English', codemix: 'Mixed, as spoken' };
+  callback: 'Book a callback', end: 'End the call', skip: 'Skip the call', fallback: 'Call with the list\'s values', transcribe: 'Their own words', translate: 'English', codemix: 'Mixed, as spoken',
+  after1: 'After 1 answer', after2: 'After 2 answers', never: 'Never' };
 function abFlat(obj, pre, out) {
   out = out || {};
   Object.keys(obj || {}).forEach(k => { const v = obj[k], p = pre ? pre + '.' + k : k; if (v && typeof v === 'object' && !Array.isArray(v)) abFlat(v, p, out); else out[p] = v; });
@@ -952,6 +954,9 @@ function abConversationRender(a, d, ro) {
         ? abToggle('conversation.fillerWhileTool', 'Say something while a tool runs', c.fillerWhileTool, 'Only when a tool takes longer than a second.') + (c.fillerWhileTool ? abText('conversation.fillerLine', c.fillerLine, { label: 'Line while a tool runs', max: 200 }) : '')
         : '<p class="ab-hint ab-muted-row"><b>Say something while a tool runs:</b> prompted agents only. A scripted agent calls no tools while it talks.</p>')) +
     '<div class="ab-col">' +
+      abCard('Language',
+        abRadios('conversation.followLanguage', [['after1', 'After 1 answer (recommended)'], ['after2', 'After 2 answers'], ['never', 'Never']], c.followLanguage || 'after1',
+          { label: 'Follow the customer\'s language', hint: 'If the customer starts speaking Hindi, Hinglish or another call language, Ria switches with them.' })) +
       abCard('When the customer goes quiet', '<div class="ab-grid2 ab-tight">' +
         abSelect('conversation.silencePromptSec', secs, c.silencePromptSec, { label: 'Check they are there after', type: 'int' }) +
         abSelect('conversation.silenceEndAfter', [1, 2, 3, 4, 5].map(n => [n, n + (n === 1 ? ' check' : ' checks')]), c.silenceEndAfter, { label: 'End the call after', type: 'int' }) + '</div>' +

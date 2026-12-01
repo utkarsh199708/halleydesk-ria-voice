@@ -89,7 +89,7 @@ describe('BrowserHeardStt', () => {
     expect((await bus.next('C1', 0))?.text).toBe('yes');
   });
 
-  it('reports the base language the browser recognised, and the call language when it gave none', async () => {
+  it('reports the language of the words, and the call language when the words do not say', async () => {
     const bus = new TinyBus();
     const stt = new BrowserHeardStt(bus, { waitMs: 50 });
     bus.publish('C1', { text: 'ஆமாம்', source: 'speech', lang: 'ta-IN' });
@@ -97,6 +97,29 @@ describe('BrowserHeardStt', () => {
     expect(h).toMatchObject({ text: 'ஆமாம்', english: 'ஆமாம்', lang: 'ta' });
     bus.publish('C1', { text: 'yes', source: 'typed' });
     expect((await stt.transcribe(utterance, LIVEKIT, { langHint: 'en', callId: 'C1' })).lang).toBe('en');
+  });
+
+  it('tells Hinglish, Hindi and English apart by the words, whatever locale the browser listened in', async () => {
+    const bus = new TinyBus();
+    const stt = new BrowserHeardStt(bus, { waitMs: 50 });
+    const langs = ['en', 'hi', 'hg', 'ta'];
+    const heard = async (text: string, o: { lang?: string; source?: 'speech' | 'typed'; hint?: string; langs?: string[] } = {}) => {
+      bus.publish('C1', { text, source: o.source ?? 'speech', ...(o.lang ? { lang: o.lang } : {}) });
+      return (await stt.transcribe(utterance, LIVEKIT, { langHint: o.hint ?? 'en', callId: 'C1', langs: o.langs ?? langs })).lang;
+    };
+    // Chrome en-IN writes Hinglish in Roman letters and says en
+    expect(await heard('haan main bol raha hoon', { lang: 'en' })).toBe('hg');
+    expect(await heard('renew kar do', { source: 'typed' })).toBe('hg');
+    expect(await heard('WhatsApp pe bhej do', { lang: 'en' })).toBe('hg');
+    // hi-IN gives Devanagari
+    expect(await heard('मुझे बाद में कॉल करो', { lang: 'hi' })).toBe('hi');
+    expect(await heard('yes speaking', { lang: 'hi', hint: 'hg' })).toBe('en');
+    // too little to say: the call's language
+    expect(await heard('ok', { lang: 'en', hint: 'hg' })).toBe('hg');
+    expect(await heard('WhatsApp', { source: 'typed', hint: 'hi' })).toBe('hi');
+    // only the call's languages: Roman Hindi on a call with Hindi but no Hinglish is Hindi
+    expect(await heard('renew kar do', { langs: ['en', 'hi'] })).toBe('hi');
+    expect(await heard('ஆமாம்', { lang: 'ta', langs: ['en', 'hi'] })).toBe('en');
   });
 
   it('drops spoken words from before the utterance and old typed words, so they are not joined into the answer', async () => {

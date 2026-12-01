@@ -84,9 +84,12 @@ describe('RecordedPackVoice with the repository pack', () => {
     const v = voice();
     expect(v.supports('en')).toBe(true);
     expect(v.supports('ta')).toBe(true);
-    expect(v.supports('hi')).toBe(false);
+    // a language without recordings is still spoken: as silence, and the browser says the words
+    expect(v.supports('hi')).toBe(true);
+    expect(v.supports('hg')).toBe(true);
     expect(v.voiceId('en')).toMatch(/^offline-pack:en:ishita:[0-9a-f]{10}$/);
-    expect(() => v.voiceId('hi')).toThrow(RangeError);
+    expect(v.voiceId('hg')).toMatch(/^offline-pack:hg:none:[0-9a-f]{10}$/);
+    expect(() => v.voiceId('not a language')).toThrow(RangeError);
   });
 
   it('plays a short silence for a line the pack does not have, and says so', async () => {

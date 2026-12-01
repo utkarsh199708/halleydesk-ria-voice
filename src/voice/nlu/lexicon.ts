@@ -15,10 +15,27 @@ export const CONTRACTIONS: Array<[RegExp, string]> = [
 
 /** phrases replaced before splitting into words (longest first is not needed: each is distinct) */
 export const PHRASES: Array<[string, string]> = [
+  // Hinglish first: longer phrases that would otherwise be read word by word
+  ['main hi hoon', '#yes #speak'], ['haan main hoon', '#yes #speak'], ['ji main hoon', '#yes #speak'], ['ji bol raha', '#yes #speak'], ['ji bol rahi', '#yes #speak'],
+  ['rehne do', '#no'], ['rehne dijiye', '#no'], ['rahne do', '#no'], ['sahi nahi', '#no'], ['galat hai', '#no'], ['theek nahi', '#no'],
+  ['renew kar liya', '#already #renew'], ['renew karwa liya', '#already #renew'], ['renew ho gaya', '#already #renew'], ['renew ho chuka', '#already #renew'],
+  ['ho chuka', '#already'], ['kar chuka', '#already'], ['kar chuki', '#already'], ['karwa liya', '#already'],
+  ['renew kar dijiye', '#renew'], ['renew kijiye', '#renew'], ['renew karna hai', '#renew'], ['renew karwa do', '#renew'], ['link bhej do', '#renew'], ['link bhejiye', '#renew'],
+  ['kam karo', '#price #discount'], ['kam kar do', '#price #discount'], ['kam kijiye', '#price #discount'], ['kam kar dijiye', '#price #discount'], ['thoda kam', '#price #discount'],
+  ['kuch kam', '#price #discount'], ['kam ho sakta', '#price #discount'], ['discount do', '#discount'], ['discount milega', '#discount'],
+  ['nahi chahiye', '#no #not #interest'], ['zarurat nahi', '#no #not #interest'], ['zaroorat nahi', '#no #not #interest'], ['renew nahi karna', '#not #interest'],
+  ['nahi karna', '#not #interest'], ['mann nahi', '#not #interest'],
+  ['time nahi', '#later'], ['abhi busy', '#later'], ['baad mein call', '#later #call'], ['baad me call', '#later #call'], ['call karna', '#later #call'], ['call kar lena', '#later #call'],
+  ['call kijiye', '#later #call'], ['call karo', '#later #call'], ['phone karna', '#later #call'],
+  ['bahar gaye', '#absent'], ['bahar gayi', '#absent'], ['bahar hain', '#absent'], ['ghar pe nahi', '#absent'], ['ghar par nahi', '#absent'], ['nahi hain abhi', '#absent'],
+  ['is naam ka koi nahi', '#wrong'], ['is naam se koi nahi', '#wrong'], ['koi nahi rehta', '#wrong'],
+  ['bik gayi', '#sold'], ['bik gaya', '#sold'], ['bech chuka', '#sold'], ['bech chuki', '#sold'], ['bech dali', '#sold'], ['bech dala', '#sold'],
+  ['soch ke', '#details'], ['sochta hoon', '#details'], ['sochti hoon', '#details'], ['soch kar', '#details'], ['details bhej', '#details'],
+  ['pata nahi', 'not know'], ['maloom nahi', 'not know'], ['malum nahi', 'not know'], ['yaad nahi', 'not know'], ['agle saal', 'next year'], ['agle sal', 'next year'],
   // yes in many forms
   ['no problem', '#yes'], ['no issues', '#yes'], ['no issue', '#yes'], ['not a problem', '#yes'], ['why not', '#yes'], ['no worries', '#yes'],
   ['of course', '#yes'], ['go ahead', '#yes'], ['all right', '#yes'], ['that is right', '#yes'], ['that is correct', '#yes'], ['yes yes', '#yes'],
-  ['theek hai', '#yes'], ['thik hai', '#yes'], ['haan ji', '#yes'], ['ji haan', '#yes'], ['ha ji', '#yes'], ['sari sari', '#yes'], ['seri seri', '#yes'],
+  ['theek hai', '#yes'], ['thik hai', '#yes'], ['sahi hai', '#yes'], ['haan bolo', '#yes'], ['ji bolo', '#yes'], ['ji boliye', '#yes'], ['haan haan', '#yes'], ['haan ji', '#yes'], ['ji haan', '#yes'], ['ha ji', '#yes'], ['sari sari', '#yes'], ['seri seri', '#yes'],
   ['sure thing', '#yes'], ['tell me', '#yes'], ['carry on', '#yes'], ['please continue', '#yes'], ['bolo', '#yes'], ['boliye', '#yes'],
   ['sollunga', '#yes'], ['sollu', '#yes'], ['it is me', '#yes #speak'], ['this is he', '#yes #speak'], ['this is she', '#yes #speak'],
   ['bol raha', '#speak'], ['bol rahi', '#speak'], ['bol rahe', '#speak'], ['pesuren', '#speak'], ['naan than', '#yes #speak'], ['nan than', '#yes #speak'], ['main hi', '#yes #speak'], ['main bol raha', '#yes #speak'], ['main bol rahi', '#yes #speak'],
@@ -63,38 +80,40 @@ export const WORDS: Record<string, string> = {
   yes: '#yes', yeah: '#yes', yep: '#yes', yup: '#yes', ya: '#yes', yah: '#yes', yea: '#yes', sure: '#yes', ok: '#yes', okay: '#yes', okk: '#yes', okey: '#yes',
   k: '#yes', fine: '#yes', alright: '#yes', right: '#yes', correct: '#yes', exactly: '#yes', definitely: '#yes', absolutely: '#yes', certainly: '#yes',
   haan: '#yes', haa: '#yes', han: '#yes', haanji: '#yes', hanji: '#yes', ha: '#yes', theek: '#yes', thik: '#yes', accha: '#yes', acha: '#yes', achha: '#yes',
+  sahi: '#yes', bilkul: '#yes', zaroor: '#yes', zarur: '#yes', jarur: '#yes', jaroor: '#yes', batao: '#yes', bataiye: '#yes', chalega: '#yes',
   sari: '#yes', seri: '#yes', sariya: '#yes', aama: '#yes', aamaa: '#yes', aam: '#yes', ama: '#yes', amam: '#yes', aamam: '#yes', aamanga: '#yes', confirmed: '#yes',
   no: '#no', nope: '#no', nah: '#no', nahi: '#no', nahin: '#no', nai: '#no', illa: '#no', illai: '#no', venda: '#no', vendam: '#no', vendaam: '#no', venaam: '#no',
   not: '#not', never: '#not', nothing: '#not',
   price: '#price', premium: '#price', cost: '#price', costly: '#price', expensive: '#price', high: '#price', higher: '#price', cheap: '#price', cheaper: '#price',
   cheapest: '#price', lower: '#price', lowest: '#price', less: '#price', reduce: '#price', rate: '#price', amount: '#price', mehenga: '#price', mahenga: '#price',
   mehnga: '#price', zyada: '#price', jyada: '#price', jaada: '#price', adhigam: '#price', athigam: '#price', adhikam: '#price', adhigama: '#price', kammi: '#price',
-  afford: '#price', budget: '#price', sasta: '#price',
-  discount: '#discount', concession: '#discount',
+  afford: '#price', budget: '#price', sasta: '#price', mehengi: '#price', mahengi: '#price', mehnge: '#price',
+  discount: '#discount', concession: '#discount', chhoot: '#discount', chhut: '#discount',
   later: '#later', busy: '#later', driving: '#later', drive: '#later', meeting: '#later', baad: '#later', baadmein: '#later', appuram: '#later', apram: '#later',
-  aprom: '#later', sometime: '#later', office: '#later', callback: '#later',
+  aprom: '#later', sometime: '#later', office: '#later', callback: '#later', vyast: '#later',
   call: '#call', calling: '#call', called: '#call', phone: '#call', ring: '#call', koopidunga: '#call', kooppidunga: '#call', koopidu: '#call', kupidunga: '#call',
   person: '#human', human: '#human', agent: '#human', someone: '#human', somebody: '#human', executive: '#human', representative: '#human', manager: '#human',
   staff: '#human', officer: '#human', advisor: '#human', adviser: '#human', insaan: '#human', aadmi: '#human', aal: '#human', operator: '#human',
   speak: '#speak', speaking: '#speak', talk: '#speak', talking: '#speak', pesanum: '#speak', pesunga: '#speak', pesuren: '#speak', baat: '#speak',
   renew: '#renew', renewal: '#renew', renewed: '#renew', renewing: '#renew', pay: '#renew', payment: '#renew', link: '#renew', proceed: '#renew', pannidalam: '#renew',
   already: '#already', elsewhere: '#already', eppove: '#already', yerkanave: '#already', ergenave: '#already',
-  sold: '#sold', sell: '#sold', selling: '#sold',
+  sold: '#sold', sell: '#sold', selling: '#sold', bech: '#sold', becha: '#sold', bechi: '#sold', bechdi: '#sold',
   wrong: '#wrong', galat: '#wrong', thappu: '#wrong', thappana: '#wrong',
   family: '#family', husband: '#family', wife: '#family', son: '#family', daughter: '#family', father: '#family', mother: '#family', brother: '#family',
   sister: '#family', relative: '#family', dad: '#family', mom: '#family', papa: '#family', mummy: '#family', amma: '#family', appa: '#family',
-  whatsapp: '#whatsapp', watsapp: '#whatsapp', whatsup: '#whatsapp', sms: '#sms',
+  whatsapp: '#whatsapp', watsapp: '#whatsapp', whatsup: '#whatsapp', whatsap: '#whatsapp', watsap: '#whatsapp', sms: '#sms', sandesh: '#sms',
   card: '#card', otp: '#card', cvv: '#card', pin: '#card', password: '#card', upi: '#card',
-  details: '#details', detail: '#details', information: '#details', info: '#details', think: '#details', brochure: '#details',
-  interested: '#interest', interest: '#interest',
+  details: '#details', detail: '#details', information: '#details', info: '#details', think: '#details', brochure: '#details', jaankari: '#details', jankari: '#details',
+  interested: '#interest', interest: '#interest', ruchi: '#interest', dilchaspi: '#interest',
   thanks: '#thanks', thank: '#thanks', nandri: '#thanks', shukriya: '#thanks', dhanyavad: '#thanks', dhanyavaad: '#thanks',
   vehicle: '#vehicle', car: '#vehicle', bike: '#vehicle', scooter: '#vehicle', vandi: '#vehicle', gaadi: '#vehicle', gadi: '#vehicle',
   number: '#number', again: '#again',
   // time words keep their own identity (morning and evening must stay apart)
+  parso: 'day_after', parson: 'day_after',
   tomorrow: 'tomorrow', naalaikku: 'tomorrow', nalaikku: 'tomorrow', naalai: 'tomorrow', kal: 'tomorrow', today: 'today', aaj: 'today', indru: 'today', inniki: 'today',
   innaikku: 'today', tonight: 'tonight', morning: 'morning', subah: 'morning', kaalai: 'morning', kalai: 'morning', evening: 'evening', shaam: 'evening',
   saayangalam: 'evening', sayankalam: 'evening', saayankaalam: 'evening', maalai: 'evening', afternoon: 'afternoon', dopahar: 'afternoon', madhiyam: 'afternoon',
-  night: 'night', raat: 'night', iravu: 'night',
+  night: 'night', raat: 'night', iravu: 'night', sham: 'evening',
 };
 
 /** native-script words for the same concepts (the customer's own text) */
@@ -116,6 +135,11 @@ export const STOPWORDS = new Set([
   'nga', 'unga', 'enna', 'ennoda', 'en', 'naan', 'nan', 'neenga', 'ithu', 'adhu', 'antha', 'indha', 'la', 'le', 'ah', 'pa', 'ma', 'da', 'konjam',
   'get', 'got', 'give', 'go', 'going', 'come', 'make', 'it', 'if', 'but', 'as', 'by', 'up', 'out', 'into', 'than', 'too', 'still', 'more', 'much', 'raha', 'rahi', 'rahe', 'itself',
   'hello', 'hi', 'hey', 'send', 'sending', 'tell', 'say', 'said', 'know', 'see', 'thing', 'things', 'ok so',
+  // Hinglish words that carry no meaning for choosing an intent ("bhej do" is "send", which is a stopword too)
+  'bhej', 'bhejo', 'bhejiye', 'bhejna', 'bhejdo', 'bhejdijiye', 'dijiye', 'kijiye', 'karein', 'kariye', 'kare', 'karen', 'karenge', 'karunga', 'karungi',
+  'liya', 'liye', 'lijiye', 'diya', 'di', 'dena', 'dedo', 'gaya', 'gayi', 'gaye', 'tha', 'thi', 'the', 'pe', 'par', 'yeh', 'ye', 'woh', 'wo', 'aap', 'aapko',
+  'aapka', 'aapki', 'mujhe', 'mujhko', 'mera', 'meri', 'mere', 'humko', 'hum', 'abhi', 'toh', 'aur', 'kuch', 'yaar', 'bhai', 'hoga', 'hogi', 'wala', 'wali',
+  'wale', 'naa', 'unki', 'unka', 'unke', 'iska', 'uska', 'isko', 'usko', 'ab', 'bas', 'zara', 'jara', 'jaldi',
 ]);
 
 /** fillers that make an utterance "nothing said" when they are all there is */
@@ -134,7 +158,8 @@ export const ORDINALS: Record<string, number> = {
 
 /** language names, English, transliterated and native, to ISO 639 codes */
 export const LANGUAGE_NAMES: Array<[RegExp, string]> = [
-  [/\b(english|angrezi|angreji|inglish|ingilish)\b/, 'en'],
+  [/\b(hinglish|hindi english|hindi-english|hing)\b/, 'hg'],
+  [/\b(english|angrezi|angreji|inglish|ingilish)\b/, 'en'], [/(इंग्लिश|अंग्रेज़ी|अंग्रेजी)/u, 'en'],
   [/\b(hindi|hindhi)\b/, 'hi'], [/(हिंदी|हिन्दी)/u, 'hi'],
   [/\b(tamil|tamizh|thamizh|thamil|tamizhla|tamil-la)\b/, 'ta'], [/தமிழ/u, 'ta'],
   [/\b(telugu|telegu)\b/, 'te'], [/తెలుగు/u, 'te'],
@@ -150,3 +175,42 @@ export const LANGUAGE_NAMES: Array<[RegExp, string]> = [
 
 export const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
 export const WEEKDAY_SHORT: Record<string, string> = { sun: 'sunday', mon: 'monday', tue: 'tuesday', tues: 'tuesday', wed: 'wednesday', thu: 'thursday', thur: 'thursday', thurs: 'thursday', fri: 'friday', sat: 'saturday' };
+
+/* Hindi in Devanagari, word by word, to the Roman spelling the words above use: a Hindi reply then goes through
+   the same phrases and words as Hinglish ("कल शाम चार बजे" -> "kal shaam char baje"). Only words a renewal call
+   needs; anything else stays as it was and is read by NATIVE_WORDS or not at all. Keys are compared without the
+   nukta and with chandrabindu read as anusvara, so "ज़्यादा" and "ज्यादा", "हाँ" and "हां" are the same. */
+export const DEVANAGARI_WORDS: Record<string, string> = {
+  'हाँ': 'haan', 'हा': 'haan', 'हाँजी': 'haanji', 'जी': 'ji', 'जीहाँ': 'ji haan', 'ठीक': 'theek', 'है': 'hai', 'हैं': 'hain', 'था': 'tha', 'थी': 'thi',
+  'नहीं': 'nahi', 'नही': 'nahi', 'ना': 'na', 'न': 'na', 'मैं': 'main', 'में': 'mein', 'मे': 'mein', 'ही': 'hi', 'हूँ': 'hoon', 'हू': 'hoon', 'हु': 'hoon',
+  'बोल': 'bol', 'रहा': 'raha', 'रही': 'rahi', 'रहे': 'rahe', 'बोलिए': 'boliye', 'बोलिये': 'boliye', 'बोलो': 'bolo', 'बताइए': 'bataiye', 'बताइये': 'bataiye',
+  'बताओ': 'batao', 'अच्छा': 'acha', 'ओके': 'ok', 'ओक': 'ok', 'सही': 'sahi', 'बिल्कुल': 'bilkul', 'बिलकुल': 'bilkul', 'जरूर': 'zaroor', 'चलेगा': 'chalega',
+  'रिन्यू': 'renew', 'रीन्यू': 'renew', 'रिन्युअल': 'renewal', 'रिन्यूअल': 'renewal', 'नवीनीकरण': 'renewal', 'पॉलिसी': 'policy', 'पालिसी': 'policy',
+  'कर': 'kar', 'करो': 'karo', 'करें': 'karein', 'करे': 'kare', 'करना': 'karna', 'करनी': 'karni', 'कीजिए': 'kijiye', 'कीजिये': 'kijiye', 'करिए': 'kariye',
+  'दो': 'do', 'दीजिए': 'dijiye', 'दीजिये': 'dijiye', 'दे': 'de', 'दें': 'de', 'दी': 'di', 'दिया': 'diya', 'लिया': 'liya', 'ली': 'li', 'लिए': 'liye',
+  'व्हाट्सएप': 'whatsapp', 'व्हाट्सऐप': 'whatsapp', 'वॉट्सऐप': 'whatsapp', 'वाट्सएप': 'whatsapp', 'व्हाट्सअप': 'whatsapp', 'वॉट्सएप': 'whatsapp', 'वाट्सअप': 'whatsapp',
+  'पर': 'par', 'पे': 'pe', 'भेज': 'bhej', 'भेजो': 'bhejo', 'भेजिए': 'bhejiye', 'भेजिये': 'bhejiye', 'भेजना': 'bhejna',
+  'एसएमएस': 'sms', 'मैसेज': 'message', 'संदेश': 'sandesh', 'लिंक': 'link', 'टेक्स्ट': 'text',
+  'महंगा': 'mehenga', 'मंहगा': 'mehenga', 'महंगी': 'mehengi', 'ज्यादा': 'zyada', 'बहुत': 'bahut', 'कम': 'kam', 'सस्ता': 'sasta', 'सस्ती': 'sasta',
+  'डिस्काउंट': 'discount', 'छूट': 'chhoot', 'प्रीमियम': 'premium', 'कीमत': 'price', 'दाम': 'price', 'थोड़ा': 'thoda', 'थोड़ी': 'thodi', 'कुछ': 'kuch',
+  'बाद': 'baad', 'अभी': 'abhi', 'कल': 'kal', 'आज': 'aaj', 'परसों': 'parso', 'सुबह': 'subah', 'शाम': 'shaam', 'दोपहर': 'dopahar', 'रात': 'raat', 'बजे': 'baje',
+  'साढ़े': 'saadhe', 'सवा': 'sawa', 'बिज़ी': 'busy', 'बिजी': 'busy', 'व्यस्त': 'vyast', 'मीटिंग': 'meeting', 'गाड़ी': 'gaadi', 'चला': 'chala',
+  'कॉल': 'call', 'काल': 'call', 'फोन': 'phone', 'मत': 'mat', 'दोबारा': 'dobara', 'फिर': 'phir', 'से': 'se', 'को': 'ko', 'का': 'ka', 'की': 'ki', 'के': 'ke',
+  'किसी': 'kisi', 'इंसान': 'insaan', 'आदमी': 'aadmi', 'व्यक्ति': 'person', 'एजेंट': 'agent', 'मैनेजर': 'manager', 'बात': 'baat', 'कराओ': 'karao', 'कराइए': 'karaiye',
+  'करवाओ': 'karwao', 'करवाइए': 'karwaiye', 'करवा': 'karwa', 'करा': 'kara',
+  'मुझे': 'mujhe', 'मुझको': 'mujhko', 'मेरा': 'mera', 'मेरी': 'meri', 'मेरे': 'mere', 'आप': 'aap', 'आपको': 'aapko', 'मैंने': 'maine', 'हमने': 'humne',
+  'पहले': 'pehle', 'चुका': 'chuka', 'चुकी': 'chuki', 'गया': 'gaya', 'गई': 'gayi', 'गयी': 'gayi', 'हो': 'ho',
+  'बेच': 'bech', 'बेचा': 'becha', 'बेची': 'bechi', 'बिक': 'bik', 'वाहन': 'vehicle', 'कार': 'car', 'बाइक': 'bike', 'स्कूटर': 'scooter',
+  'इंटरेस्ट': 'interest', 'इंट्रेस्ट': 'interest', 'रुचि': 'ruchi', 'दिलचस्पी': 'dilchaspi', 'चाहिए': 'chahiye', 'चाहिये': 'chahiye', 'जरूरत': 'zarurat',
+  'नंबर': 'number', 'गलत': 'galat', 'घर': 'ghar', 'वो': 'woh', 'वह': 'woh', 'बाहर': 'bahar', 'पत्नी': 'wife', 'पति': 'husband', 'बेटा': 'son', 'बेटी': 'daughter',
+  'पहला': 'pehla', 'पहली': 'pehli', 'दूसरा': 'doosra', 'दूसरी': 'doosri', 'दुसरा': 'doosra', 'वाला': 'wala', 'वाली': 'wali', 'कंपनी': 'company',
+  'डिटेल्स': 'details', 'डिटेल': 'details', 'जानकारी': 'jaankari', 'सोच': 'soch', 'सोचता': 'sochta', 'सोचती': 'sochti', 'पता': 'pata', 'मालूम': 'maloom',
+  'अगले': 'agle', 'साल': 'saal', 'धन्यवाद': 'dhanyavad', 'शुक्रिया': 'shukriya', 'हिंदी': 'hindi', 'हिन्दी': 'hindi', 'अंग्रेजी': 'english', 'इंग्लिश': 'english',
+  'एक': 'ek', 'तीन': 'teen', 'चार': 'char', 'पांच': 'paanch', 'छह': 'chhe', 'छः': 'chhe', 'सात': 'saat', 'आठ': 'aath', 'नौ': 'nau', 'दस': 'das',
+  'ग्यारह': 'gyarah', 'बारह': 'barah', 'लेकिन': 'lekin', 'मगर': 'magar', 'पर्सन': 'person', 'रोबोट': 'robot', 'मशीन': 'machine', 'कौन': 'kaun', 'ओटीपी': 'otp', 'कार्ड': 'card',
+};
+
+/** Hindi hour words before "baje" ("char baje" is 4 o'clock); kept apart from NUMBER_WORDS because "do" is also English */
+export const HINDI_HOURS: Record<string, number> = {
+  ek: 1, do: 2, teen: 3, char: 4, chaar: 4, paanch: 5, panch: 5, chhe: 6, chah: 6, che: 6, saat: 7, aath: 8, nau: 9, das: 10, gyarah: 11, barah: 12,
+};

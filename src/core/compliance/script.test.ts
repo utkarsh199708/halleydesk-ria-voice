@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { getPack } from '../langs/index.js';
+import { getPack, listPacks } from '../langs/index.js';
+import { defaultRules } from '../types.js';
 import { approveScript, checkScriptVersions, scriptFor, scriptStates, scriptVersion } from './script.js';
 import { ADMIN, DEEPA, NOW, SYSTEM_ACTOR, code, exec, world } from '../people/fixtures.js';
 
@@ -30,7 +31,9 @@ describe('script approval', () => {
   it('starts as a draft; only the administrator approves, per language and version', async () => {
     const w = world();
     const st0 = await scriptStates({ store: w.store, rules: w.rules });
-    expect(st0.map(s => [s.lang, s.approved])).toEqual([['en', false], ['ta', false]]);
+    // the call languages that have a pack, in the packs' order
+    const on = defaultRules().languages.enabled;
+    expect(st0.map(s => [s.lang, s.approved])).toEqual(listPacks().map(p => p.meta.code).filter(c => on.includes(c)).map(c => [c, false]));
     expect(st0[0].words).toBe('Draft, not yet approved by your compliance lead');
     const v = st0[0].version;
     expect(await code(exec(approveScript, w.ctx(DEEPA), { lang: 'en', version: v }))).toBe('forbidden');

@@ -19,7 +19,8 @@ export interface SessionTuning extends ListenerTuning {
   maxTurns: number;
   /** an intent below this confidence is treated as unclear */
   minConfidence: number;
-  /** utterances in a row in another language before Ria follows the customer */
+  /** utterances in a row in another of the call's languages before Ria follows the customer (the agent's "Follow
+      the customer's language": 1 or 2); 0: she never follows by herself, only when the customer asks for a language */
   langSwitchAfter: number;
   /** longest wait for each provider */
   sttTimeoutMs: number;
@@ -60,7 +61,7 @@ export const SESSION_DEFAULTS: SessionTuning = {
   maxUnclearTurns: 4,
   maxTurns: 60,
   minConfidence: 0.5,
-  langSwitchAfter: 2,
+  langSwitchAfter: 1,
   sttTimeoutMs: 15_000,
   voiceTimeoutMs: 15_000,
   nluTimeoutMs: 10_000,
@@ -99,6 +100,9 @@ export interface CallSessionOptions {
   machineAtAnswer?: boolean;
   onEvent?: (type: SessionEventType, data: Record<string, unknown>) => void;
   tuning?: Partial<SessionTuning>;
+  /** the languages Ria may speak on this call (DialogueInput.langs): she switches only among these. Absent: any
+      language the script engine accepts */
+  langs?: LangCode[];
   /** set to record the call */
   record?: SaveRecording;
   /** the script's closing line in a language, said when the call must end early (from the language pack) */

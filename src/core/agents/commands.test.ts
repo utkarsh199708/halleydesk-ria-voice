@@ -7,6 +7,11 @@ import {
 } from './commands.js';
 import { sampleAgents } from './sample.js';
 import type { ConnectionFields } from './types.js';
+import { hasPack } from '../langs/index.js';
+import { defaultRules } from '../types.js';
+
+/** the demo's call languages that have a pack (Hinglish once its pack is there) */
+const CALL_LANGS = defaultRules().languages.enabled.filter(hasPack);
 
 /** stands in for the server's AES-GCM sealing (src/server/secrets.ts has its own tests) */
 const fakeSecrets: NonNullable<Ctx['secrets']> = { seal: (p) => 'sealed:' + [...p].reverse().join(''), open: (s) => [...s.slice(7)].reverse().join('') };
@@ -128,7 +133,7 @@ describe('agents commands', () => {
     await sampleAgents(s.store, await s.store.rules(), NOW, { demo: false });
     const { id } = await exec(createAgent, t, { name: 'Renewals 2', purpose: 'renewals', mode: 'scripted', fromAgentId: 'ag-1' });
     expect((await s.store.get('agent', id))!.draft.overview.isDefault).toBe(false);
-    expect((await s.store.get('agent', id))!.draft.voice.langs).toEqual(['en', 'ta']);
+    expect((await s.store.get('agent', id))!.draft.voice.langs).toEqual(CALL_LANGS);
   });
 });
 

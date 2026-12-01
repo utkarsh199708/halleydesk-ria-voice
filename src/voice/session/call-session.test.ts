@@ -120,7 +120,7 @@ describe('a whole call over the loopback carrier', () => {
     expect(r.transcript.find((t) => t.who === 'cust')?.intent).toBe('me');
   });
 
-  it('follows the customer into another language after two utterances in it', async () => {
+  it('follows the customer into another language after one utterance in it', async () => {
     const rig = loopbackRig({
       script: { steps: [{ say: 800 }, { say: 900 }, { say: 700 }] },
       heard: [
@@ -131,19 +131,22 @@ describe('a whole call over the loopback carrier', () => {
     });
     const r = await rig.call();
     const d = rig.dialogues[0] as unknown as { calls: string[] };
-    // one utterance is not enough; the second switches before it is handled
-    expect(d.calls.indexOf('setLang:ta')).toBeGreaterThan(d.calls.indexOf('handle:me'));
-    expect(d.calls.indexOf('setLang:ta')).toBeLessThan(d.calls.indexOf('handle:renew'));
+    // the first Tamil answer switches before it is handled, so Ria's reply to it is in Tamil
+    expect(d.calls.indexOf('setLang:ta')).toBeLessThan(d.calls.indexOf('handle:me'));
+    expect(d.calls.filter((c) => c.startsWith('setLang'))).toEqual(['setLang:ta']);
     expect(r.langsUsed).toEqual(['en', 'ta']);
     expect(r.transcript.find((t) => t.key === 'renew1')?.lang).toBe('ta');
-    expect(rig.stt.received.map((x) => x.langHint)).toEqual(['en', 'en', 'ta']);
+    expect(rig.stt.received.map((x) => x.langHint)).toEqual(['en', 'ta', 'ta']);
+    expect(rig.events.filter((e) => e.type === 'state' && (e.data as { state: string }).state === 'language').map((e) => e.data))
+      .toEqual([{ state: 'language', lang: 'ta', why: 'spoke' }]);
   });
 
-  it('switches when the customer asks for a language that has a pack, and stays when none exists', async () => {
+  it('switches when the customer asks for a language of the call, and not to one the call does not have', async () => {
     const rig = loopbackRig({ script: { steps: [{ say: 800 }, { say: 800 }, { say: 800 }] }, heard: [{ text: 'switch to fr' }, { text: 'switch to hi' }, { text: 'yes' }], dialogue: { langs: ['en', 'hi'] } });
     const r = await rig.call();
     const d = rig.dialogues[0] as unknown as { calls: string[] };
-    expect(d.calls).toContain('setLang:fr');
+    // French is not one of the call's languages (DialogueInput.langs): the script engine is not even asked
+    expect(d.calls).not.toContain('setLang:fr');
     expect(d.calls).toContain('setLang:hi');
     expect(r.langsUsed).toEqual(['en', 'hi']);
   });

@@ -41,7 +41,14 @@ export interface Heard {
 export interface SpeechToText {
   readonly name: string;
   /** one complete utterance in, words out. The session cuts utterances with its own voice-activity detection. */
-  transcribe(audio: Buffer, format: AudioFormat, opts: { langHint?: LangCode; /** the call the utterance belongs to */ callId?: string }): Promise<Heard>;
+  transcribe(audio: Buffer, format: AudioFormat, opts: {
+    /** the language the call is in now */
+    langHint?: LangCode;
+    /** the call the utterance belongs to */
+    callId?: string;
+    /** the languages enabled for the call, to tell which one the customer spoke (Hindi or Hinglish) */
+    langs?: LangCode[];
+  }): Promise<Heard>;
 }
 
 /* ---------- Voice (text to speech) ---------- */

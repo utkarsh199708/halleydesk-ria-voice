@@ -1,5 +1,5 @@
 /* Turning what the customer said into comparable tokens. */
-import { CONTRACTIONS, FILLERS, LANGUAGE_NAMES, NATIVE_WORDS, NUMBER_WORDS, PATTERNS, PHRASES, STOPWORDS, WORDS } from './lexicon.js';
+import { CONTRACTIONS, DEVANAGARI_WORDS, FILLERS, LANGUAGE_NAMES, NATIVE_WORDS, NUMBER_WORDS, PATTERNS, PHRASES, STOPWORDS, WORDS } from './lexicon.js';
 
 export interface Tokens {
   /** lower-cased English with contractions expanded and punctuation removed */
@@ -13,6 +13,27 @@ export interface Tokens {
 const PHRASE_RES: Array<[RegExp, string]> = PHRASES.map(([p, r]) => [new RegExp('(?<![a-z#])' + p.replace(/ /g, '\\s+') + '(?![a-z])', 'g'), ' ' + r + ' ']);
 /** a bare "one" is a number only after these words (otherwise "the cheaper one" would read as option 1) */
 const ONE_AFTER = new Set(['option', 'number', 'plan', 'quote', 'choice', 'slot', 'no', 'insurer']);
+
+/** a Devanagari word as the table is keyed: no nukta, chandrabindu read as anusvara */
+function devaKey(w: string): string {
+  return w.normalize('NFD').replace(/\u093C/g, '').replace(/\u0901/g, '\u0902').normalize('NFC');
+}
+const DEVA = new Map<string, string>(Object.entries(DEVANAGARI_WORDS).map(([k, v]) => [devaKey(k), v]));
+const DEVA_DIGITS = '०१२३४५६७८९';
+export const HAS_DEVANAGARI = /[\u0900-\u097F]/u;
+
+/** Hindi in Devanagari with the words of a renewal call in Roman letters, so the Hinglish phrases and words read it;
+    other words, Roman words and punctuation stay as they were */
+export function romanizeHindi(text: string): string {
+  if (!HAS_DEVANAGARI.test(text)) return text;
+  return text.normalize('NFC')
+    .replace(/[०-९]/gu, (d) => String(DEVA_DIGITS.indexOf(d)))
+    .replace(/[\u0900-\u097F]+/gu, (w) => {
+      const k = devaKey(w.replace(/[।॥]/gu, ''));
+      const r = DEVA.get(k);
+      return r === undefined ? w : w.replace(/[^।॥]+/u, r);
+    });
+}
 
 export function stem(w: string): string {
   if (w.length > 5 && w.endsWith('ing')) return w.slice(0, -3);

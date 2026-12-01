@@ -116,7 +116,7 @@ export class ManualCall {
   /** the customer switches language; false when no language pack exists */
   setLang(lang: LangCode): { ok: boolean; view: ManualView } {
     this.live();
-    const ok = this.o.dialogue.setLang(lang);
+    const ok = (this.o.dialogue as Dialogue & { setLang(lang: LangCode, why?: 'spoke' | 'asked'): boolean }).setLang(lang, 'asked');
     if (ok) { this.langs.add(lang); this.emit('state', { state: 'language', lang, why: 'asked' }); }
     return { ok, view: this.view() };
   }
