@@ -81,8 +81,33 @@ Wait for `Server listening at http://0.0.0.0:8080` (or similar).
 Notes:
 - With speakers, Chrome may hear Ria's own voice; the page ignores words that sound like Ria's last line, but a
   headset works best.
-- Lines that are not in the recorded voice pack are shown as text only (sample customers are fully recorded).
+- English and Tamil lines play from the recorded voice pack. Lines that are not in it, and every Hindi and Hinglish
+  line, are spoken by your browser's own voice (see the next section).
 - Chrome's speech recognition sends your voice to Google to turn it into text; the page says so. Typing avoids it.
+
+## Making Ria sound natural
+
+With `SPEECH=offline`, lines without a recording (all Hindi and Hinglish lines, and any English or Tamil line outside
+the recorded pack) are spoken by a voice built into your browser. The page picks the most natural woman's voice
+the browser has, speaks a sentence at a time with short pauses, says amounts the way people do ("16,600 rupees",
+"16,600 rupaye"), reads registration numbers digit by digit and says "AI" as the letters. Under the call controls a
+line says which voice is speaking, with a list to choose another one (kept in this browser).
+
+How good that voice sounds depends on the browser:
+
+1. **Microsoft Edge (best, already on Windows 11).** Edge has natural Indian voices: Neerja (English, India), Swara
+   (Hindi) and Pallavi (Tamil). Open **http://localhost:8080** in Edge instead of Chrome, sign in, and take the call
+   as before. Edge recognises speech with Microsoft's online service; if it does not hear you, type your answers.
+   Hinglish lines use Neerja, so Ria keeps the same voice when
+   the customer moves between English and Hinglish; to try Swara for Hinglish instead, choose it in the voice list
+   under the call controls.
+2. **Chrome.** Chrome uses Google's voices (Google UK English Female for English, Google हिन्दी for Hindi and
+   Hinglish). They need the internet and sound more synthetic than Edge's. Chrome has no Tamil voice of its own, so
+   a Tamil line outside the recorded pack may be silent there; the line under the call controls says so.
+3. **Use a headset.** With laptop speakers the microphone hears Ria, and the page has to ignore what it hears while
+   she speaks. A headset lets you answer the moment she stops, which makes the call feel like a conversation.
+4. **For her real voice, connect Sarvam** (next section). Every line, in every language, is then spoken by Sarvam's
+   Ishita, the same voice as the recorded English and Tamil lines.
 
 ## Real voice instead of recordings (optional, needs a key)
 

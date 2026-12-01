@@ -3,7 +3,8 @@
      index.html   the page shell, with one stylesheet and one script linked (nothing inline:
                   the server's Content-Security-Policy allows no inline script and no <style>)
      app.css      every stylesheet in order, with the fonts as separate files
-     app.js       every script in order (one shared scope, as in the demo); the live layer last
+     app.js       every script in order (one shared scope, as in the demo); the live layer last (live/voice-human.js,
+                  Ria's browser voice for lines with no recording, just before live/livekit.js, which uses it)
      fonts/*      the three font files
      vendor/livekit-client.js  the LiveKit browser client (node_modules/livekit-client, its UMD build, which sets the
                   global LivekitClient), loaded before app.js: the call stage uses it to take an AI call in the browser
@@ -30,7 +31,7 @@ const CSS = ['base.css', 'renewals.css', 'schedule.css', 'call.css', 'leads.css'
   'compliance.css', 'score.css', 'agents.css', 'agents2.css', 'live.css', 'livekit.css', 'responsive.css'];
 const JS = ['core.js', 'outcomes.js', 'shared.js', 'renewals.js', 'schedule.js', 'call.js', 'leads.js', 'dashboard.js', 'features.js',
   'tasks.js', 'team.js', 'compliance.js', 'score-model.js', 'score.js', 'agents.js', 'agents-script.js', 'agents-tools.js', 'shell.js',
-  'live/api.js', 'live/state.js', 'live/signin.js', 'live/screens.js', 'live/rules.js', 'live/team.js', 'live/voice.js', 'live/livekit.js', 'live/boot.js'];
+  'live/api.js', 'live/state.js', 'live/signin.js', 'live/screens.js', 'live/rules.js', 'live/team.js', 'live/voice.js', 'live/voice-human.js', 'live/livekit.js', 'live/boot.js'];
 const FONTS = [
   ['Bricolage Grotesque', 'bricolage-grotesque-latin-wght-normal.woff2', '200 800', 'latin'],
   ['Hanken Grotesk', 'hanken-grotesk-latin-wght-normal.woff2', '100 900', 'latin'],

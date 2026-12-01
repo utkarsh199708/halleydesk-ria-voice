@@ -15,9 +15,9 @@
    the data topic the server reads, and the person can type them instead.
 
    A line the server has no recording of (SPEECH=offline: its caption says voiced: false) plays as silence on the
-   call; this browser speaks it with its own speech synthesis, and stops when the next line comes or the call
-   ends. A test call from the agent builder (S.ui.lkAgent: { agentId, useDraft, label }) starts with that agent
-   and shows which one on the call stage.
+   call; this browser speaks it with its own speech synthesis (voice-human.js: the most natural voice it has, a
+   sentence at a time), and stops when the next line comes or the call ends. A test call from the agent builder
+   (S.ui.lkAgent: { agentId, useDraft, label }) starts with that agent and shows which one on the call stage.
 
    The names below are the same as in src/voice/livekit/contracts.ts.
    ===================================================================== */
@@ -360,25 +360,52 @@ function lkEnd(s, how) {
 }
 
 /* ---------- Ria's lines the server has no recording of, spoken by this browser ---------- */
+/* voice-human.js picks the most natural voice this browser has and speaks the line a sentence at a time. While
+   any of it is still to be said (the pauses between sentences included) s.tts holds the handle, so lkTick counts
+   her as speaking and the echo guard holds. */
 function lkSpeakStop(s) {
+  const h = s ? s.tts : null;
   if (s) s.tts = null;
-  const tts = lkTtsApi(); if (!tts) return;
-  try { if (tts.speaking || tts.pending) tts.cancel(); } catch (e) { /* nothing to stop */ }
+  if (h && h.cancel) h.cancel();
+  if (!lkTtsApi()) return;
+  vhStop();
 }
 function lkSpeak(s, text, lang) {
-  const tts = lkTtsApi(); if (!tts || s.ended) return;
+  if (!lkTtsApi() || s.ended) return;
   const words = displayText(String(text || '')).trim(); if (!words) return;
-  const u = new window.SpeechSynthesisUtterance(words);
-  u.lang = LK_SR_LANG[lang] || (lang ? lang + '-IN' : 'en-IN');
-  try {
-    const voices = tts.getVoices() || [];
-    const v = voices.find(x => x.lang === u.lang) || voices.find(x => String(x.lang || '').toLowerCase().indexOf(String(lang || 'en').toLowerCase()) === 0);
-    if (v) u.voice = v;
-  } catch (e) { /* the browser's default voice */ }
-  const done = () => { if (s.tts === u) { s.tts = null; s.lastRia = Date.now(); } };
-  u.onend = done; u.onerror = done;
-  s.tts = u;
-  try { tts.speak(u); } catch (e) { s.tts = null; }
+  const code = lang || 'en';
+  const h = vhSpeak(words, code, {
+    onvoice: (x) => { if (!s.ended) lkVoiceUsed(s, code, x.voice); },
+    onend: (x) => { if (s.tts === x) { s.tts = null; s.lastRia = Date.now(); } },
+  });
+  if (h && !h.done) s.tts = h;
+}
+/* which browser voice says her lines without a recording, and how to get a more natural one (offline only) */
+function lkVoiceUsed(s, lang, voice) {
+  if (!lkOffline() || !s.bar) return;
+  s.vh = s.vh || {};
+  s.vh[lang] = { lang, name: voice ? voice.name : '', quality: voice ? vhQuality(voice) : 0 };
+  s.vhLast = lang;
+  lkVoiceNote(s);
+}
+function lkVoiceNote(s) {
+  if (!s.vh || !s.bar) return;
+  let el = s.bar.querySelector('#lkVoice');
+  if (!el) {
+    el = lkEl('p', { class: 'lk-vh', id: 'lkVoice' });
+    const note = s.bar.querySelector('#lkNote');
+    s.bar.insertBefore(el, note || null);
+  }
+  const lang = s.vhLast, ranked = vhRank(vhVoices(), lang).slice(0, 8), own = vhChoice(lang);
+  const pick = ranked.length > 1
+    ? ' <label class="lk-vh-pick"><span>Voice for ' + esc(vhLangName(lang)) + '</span><select id="lkVoiceSel" data-lang="' + esc(lang) + '">' +
+      '<option value="">Most natural available</option>' +
+      ranked.map(r => '<option value="' + esc(r.voice.name) + '"' + (r.voice.name === own ? ' selected' : '') + '>' + esc(r.voice.name) + '</option>').join('') +
+      '</select></label>'
+    : '';
+  const html = '<span>' + esc(vhNoteText(Object.keys(s.vh).map(k => s.vh[k]), vhIsEdge(), lkName())) + '</span>' + pick;
+  /* drawn again only when it changes, so a list the person has open is not closed by her next line */
+  if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; }
 }
 
 /* ---------- the words, with SPEECH=offline ---------- */
@@ -544,6 +571,12 @@ document.addEventListener('click', e => {
   if (t.id === 'lkPlay') { if (s.room) s.room.startAudio().then(() => lkPlayable(s), () => lkPlayable(s)); return; }
   if (t.id === 'lkSend') { lkSendTyped(s); return; }
   if (t.dataset.lkq) { lkSend(s, { text: t.dataset.lkq, source: 'typed' }); return; }
+});
+/* the person's own choice of browser voice: kept in this browser, used from Ria's next line */
+document.addEventListener('change', e => {
+  const t = e.target; if (!t || t.id !== 'lkVoiceSel') return;
+  const lang = t.dataset.lang; vhSetChoice(lang, t.value);
+  const s = LK.s; if (s && s.vh && s.vh[lang]) { const v = vhPickVoice(lang); s.vh[lang] = { lang, name: v ? v.name : '', quality: v ? vhQuality(v) : 0 }; lkVoiceNote(s); }
 });
 document.addEventListener('keydown', e => {
   if (e.key === 'Enter' && e.target && e.target.id === 'lkText' && LK.s) { e.preventDefault(); lkSendTyped(LK.s); }
