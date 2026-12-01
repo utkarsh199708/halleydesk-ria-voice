@@ -79,6 +79,9 @@ describe('wiring calls over LiveKit', () => {
     const runtime = b.runtime as unknown as { eventCbs: ((e: unknown) => void)[] };
     for (const cb of runtime.eventCbs) cb({ callId: 'C1', type: 'line', data: { key: 'k', lang: 'en', text: 'Your car ending [[d:2291]].' } });
     expect(sent).toEqual([{ callId: 'C1', line: { text: 'Your car ending 2291.', lang: 'en' } }]);
+    // a line the voice pack has no recording of is marked, so the browser speaks it
+    for (const cb of runtime.eventCbs) cb({ callId: 'C1', type: 'line', data: { key: 'llm', lang: 'en', text: 'How can I help?', voiced: false } });
+    expect(sent[1]).toEqual({ callId: 'C1', line: { text: 'How can I help?', lang: 'en', voiced: false } });
   });
 
   it('SIP calls with Sarvam speech: the carrier can transfer, and the checks name the trunk and the caller id', () => {
@@ -152,7 +155,7 @@ describe('wiring calls over LiveKit', () => {
     built.push(b);
     const pack = b.checks.find((c) => c.part === 'Voice pack');
     expect(pack).toMatchObject({ ok: true });
-    expect(pack!.detail).toMatch(/^Recorded lines: English \d+, Tamil \d+\. Lines not in the pack are shown as text only\.$/);
-    expect(packCheck('/nonexistent-pack')).toMatchObject({ ok: false, detail: expect.stringMatching(/has no recorded lines .*every line is shown as text only/) });
+    expect(pack!.detail).toMatch(/^Recorded lines: English \d+, Tamil \d+\. Lines not in the pack are shown as text and read out by the browser's own voice\.$/);
+    expect(packCheck('/nonexistent-pack')).toMatchObject({ ok: false, detail: expect.stringMatching(/has no recorded lines .*every line is shown as text and read out by the browser's own voice/) });
   });
 });

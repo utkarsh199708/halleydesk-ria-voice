@@ -5,7 +5,7 @@ import { bytesForMs, rmsDb, samplesToPcm16 } from '../audio/index.js';
 import { VirtualClock } from '../runtime/clock.js';
 import type { VoiceLog } from '../runtime/log.js';
 import { LIVEKIT_AUDIO, LiveKitCarrier, parseHeard, sipFailureProgress, type LiveKitCarrierOptions } from './carrier.js';
-import { CUSTOMER_IDENTITY, HEARD_TOPIC, LINE_TOPIC, RIA_IDENTITY, roomName, type LiveKitMode } from './contracts.js';
+import { CUSTOMER_IDENTITY, HEARD_TOPIC, LINE_TOPIC, RIA_IDENTITY, roomName, type LineMessage, type LiveKitMode } from './contracts.js';
 import { FakeLiveKitSdk } from './fake-sdk.js';
 
 const NUMBER = '+919876543210';
@@ -362,6 +362,19 @@ describe('LiveKit carrier, words from the browser', () => {
     r.carrier.sendLine('C1', { text: 'Hello, this is Ria.', lang: 'en' });
     await r.clock.advance(0);
     expect(r.sdk.room(ROOM).sent).toEqual([{ topic: LINE_TOPIC, text: JSON.stringify({ text: 'Hello, this is Ria.', lang: 'en' }), to: [CUSTOMER_IDENTITY] }]);
+  });
+
+  it('marks a line Ria\'s side has no recording of, so the browser speaks it itself', async () => {
+    const r = rig();
+    await r.place();
+    await r.clock.advance(0);
+    r.sdk.customerJoins(ROOM);
+    r.sdk.customerPublishes(ROOM);
+    r.carrier.sendLine('C1', { text: 'How can I help?', lang: 'en', voiced: false });
+    r.carrier.sendLine('C1', { text: 'Recorded line.', lang: 'ta', voiced: true });
+    await r.clock.advance(0);
+    const sent = r.sdk.room(ROOM).sent.map((m) => JSON.parse(m.text) as LineMessage);
+    expect(sent).toEqual([{ text: 'How can I help?', lang: 'en', voiced: false }, { text: 'Recorded line.', lang: 'ta', voiced: true }]);
   });
 
   it('parseHeard accepts only the agreed shape', () => {

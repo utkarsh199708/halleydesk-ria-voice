@@ -35,6 +35,15 @@ export interface SessionTuning extends ListenerTuning {
   /** the second answer's personal lines are prepared only when they come to no more than this many
       characters (each is paid for even if never said); its fixed lines are always prepared */
   prepareSecondMaxChars: number;
+  /** false: the customer never interrupts Ria (an agent with "allow interruptions" off); the turn's own
+      bargeIn still applies when true */
+  allowBargeIn: boolean;
+  /** prompted agents: longest wait for the dialogue's answer (language model and tools) before Ria says
+      the dialogue's fixed "say it again" line and listens again */
+  respondTimeoutMs: number;
+  /** the agent's silence before Ria checks the customer is there, ms; replaces the script's usual wait (a
+      turn that waits longer, such as asking for a time, keeps its own). Unset: the script decides. */
+  silenceMs?: number;
 }
 
 export const SESSION_DEFAULTS: SessionTuning = {
@@ -59,6 +68,8 @@ export const SESSION_DEFAULTS: SessionTuning = {
   prepareAhead: true,
   prepareAnswers: 2,
   prepareSecondMaxChars: 80,
+  allowBargeIn: true,
+  respondTimeoutMs: 12_000,
 };
 
 export type SessionEventType = 'line' | 'heard' | 'state';
@@ -82,6 +93,8 @@ export interface CallSessionOptions {
   transfer?: (to: string) => Promise<void>;
   /** the number a transfer goes to (the broker's team) */
   transferTo?: string;
+  /** the agent has transfers switched off: a handover ends the call and the team gets it, with no transfer tried */
+  transferOff?: boolean;
   /** the carrier already said a machine answered */
   machineAtAnswer?: boolean;
   onEvent?: (type: SessionEventType, data: Record<string, unknown>) => void;

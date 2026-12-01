@@ -13,7 +13,8 @@
      not part of it (most often Ria's own voice picked up by the microphone while she spoke, or words the
      session did not hear);
    - typed words make their own short stretch of audio when they arrive (see the LiveKit carrier), but may wait
-     while Ria finishes a line that cannot be interrupted, so they are kept for TYPED_GRACE_MS before it.
+     while Ria finishes a line that cannot be interrupted, so they are kept for TYPED_GRACE_MS before it. That
+     line may be one the browser speaks itself (not in the voice pack), which lasts up to 20 seconds.
    The utterance began about its own length ago: the session asks for its words as soon as it ends. */
 import type { LangCode } from '../../core/kernel.js';
 import type { AudioFormat, Heard, SpeechToText } from '../contracts.js';
@@ -31,8 +32,9 @@ export interface BrowserHeardSttOptions {
 
 /** how long before the utterance began a spoken result may have arrived and still belong to it */
 export const SPEECH_LEAD_MS = 1_000;
-/** how long before the utterance began a typed reply may have arrived and still belong to it */
-export const TYPED_GRACE_MS = 3_000;
+/** how long before the utterance began a typed reply may have arrived and still belong to it: the longest line
+    that cannot be interrupted (a line the browser speaks lasts up to 20 s, see browserSpeechMs) and a little more */
+export const TYPED_GRACE_MS = 25_000;
 
 /** the most messages joined into one reply, and the longest reply kept: a page cannot flood understanding */
 const MAX_JOIN = 20;

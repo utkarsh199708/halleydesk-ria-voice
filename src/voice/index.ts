@@ -1,7 +1,7 @@
 /* The voice runtime as the rest of the product sees it. */
 export { createNativeVoice, voiceSelfCheck, looksLike1600 } from './runtime/create.js';
-export type { NativeVoiceConfig, NativeVoiceDeps, CheckItem } from './runtime/create.js';
-export { NativeVoiceRuntime } from './runtime/native.js';
+export type { NativeVoiceConfig, NativeVoiceDeps, CheckItem, AgentDeps } from './runtime/create.js';
+export { NativeVoiceRuntime, agentTransfer, agentSessionTuning } from './runtime/native.js';
 export type { RuntimeOptions, VoiceEvent } from './runtime/native.js';
 export { fileRecordings } from './runtime/recordings.js';
 export { realClock, VirtualClock } from './runtime/clock.js';
