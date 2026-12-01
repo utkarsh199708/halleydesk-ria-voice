@@ -312,6 +312,7 @@ export async function applyReport(ctx: Ctx, report: CallReport): Promise<ApplyRe
     flags: (report.flags as CallFlags | undefined) ?? null, messages: [], log: maskTranscript(report.transcript as TranscriptItem[]),
     ...(r ? { result: r } : {}), usage: report.usage, ...(report.recordingRef ? { recordingRef: report.recordingRef } : {}),
     handoverTo: null, handler: null, reason: start?.reason ?? 'manual', startedBy: start?.by ?? '', status: report.status,
+    ...(start?.agentId ? { agentId: start.agentId, ...(start.agentVersion !== undefined ? { agentVersion: start.agentVersion } : {}) } : {}),
     ...(report.failure ? { failure: maskNumbersIn(report.failure).slice(0, 500) } : {}),
   };
 

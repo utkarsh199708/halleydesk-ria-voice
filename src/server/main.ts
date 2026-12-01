@@ -16,6 +16,9 @@ import { createLogger } from './http/logger.js';
 import { createRunner } from './runner.js';
 import { checkVaultKey, createVault } from './vault.js';
 import { ensureRules } from './wiring/rules.js';
+import { createSecrets } from './secrets.js';
+import { seedAgents } from './demo/agents.js';
+import { agentEnvOf, stateWithAgentEnv } from './state/index.js';
 
 const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 const firstExisting = (paths: string[]) => paths.find((p) => existsSync(p));
@@ -61,7 +64,9 @@ async function main(): Promise<void> {
   if (first.state === 'created') log.info('First start: the rules were saved with script approval required. Ria dials nobody until an administrator approves a script on the Script and consent screen.');
   const v = config.voice;
   const browserDemo = config.demo && v.mode === 'native' && v.carrier === 'livekit' && (v.livekit?.mode ?? 'browser') === 'browser';
-  const runner = createRunner({ db, commands: compose.commands, bus, now, defaultRules, ...(browserDemo ? { browserDemo } : {}) });
+  const runner = createRunner({ db, commands: compose.commands, bus, now, defaultRules, secrets: createSecrets(config.dataKey!), ...(browserDemo ? { browserDemo } : {}) });
+  /* the sample agents (and in demo mode the sample API connection), when there is no agent yet */
+  if (await seedAgents(db, { demo: config.demo, now: now(), defaultRules })) log.info('Added the sample agents "Motor renewals" (published, the default for renewal calls) and "Customer support" (a draft).');
   const auth = createAuth({ db, now, record: runner.record });
 
   const admin = await auth.ensureAdmin(config.bootstrapAdmin);
@@ -92,7 +97,7 @@ async function main(): Promise<void> {
   let closing = false;
   const app = await createApp({
     config, db, runner, vault, bus, auth,
-    composition: { commands: compose.commands, exportsByName: compose.exportsByName, buildClientState: compose.buildClientState, buildClientDelta: compose.buildClientDelta, mayAct: compose.mayAct },
+    composition: { commands: compose.commands, exportsByName: compose.exportsByName, buildClientState: stateWithAgentEnv(agentEnvOf(config)), buildClientDelta: compose.buildClientDelta, mayAct: compose.mayAct },
     routes: ops?.routes, voiceHttp: ops?.voiceHttp, status, now, logger: log,
     trustProxy: loaded.trustProxy,
     webRoot: firstExisting([here('../web/dist'), here('../../src/web/dist')]),

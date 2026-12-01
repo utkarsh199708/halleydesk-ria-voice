@@ -5,12 +5,14 @@ import { commands as callCommands } from './calls/index.js';
 import { commands as peopleCommands } from './people/index.js';
 import { commands as complianceCommands } from './compliance/index.js';
 import { commands as dataCommands } from './data/index.js';
+import { commands as agentCommands } from './agents/index.js';
 
 export const commands: CommandDef<any, any>[] = [
   ...callCommands,
   ...peopleCommands,
   ...complianceCommands,
   ...dataCommands,
+  ...agentCommands,
 ] as CommandDef<any, any>[];
 
 const byName = new Map<string, CommandDef<any, any>>();

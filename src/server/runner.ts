@@ -22,6 +22,8 @@ export interface RunnerDeps {
   defaultRules?: () => Rules;
   /** demo mode with browser calls over LiveKit (see Ctx.browserDemo) */
   browserDemo?: boolean;
+  /** seals the secrets of API connections (secrets.ts); commands that store one refuse without it */
+  secrets?: Ctx['secrets'];
 }
 
 /** what code running inside a command's transaction may use */
@@ -100,6 +102,7 @@ export function createRunner(deps: RunnerDeps): PlatformRunner {
       const ctx: Ctx = {
         now, actor, store, rules,
         ...(deps.browserDemo ? { browserDemo: true } : {}),
+        ...(deps.secrets ? { secrets: deps.secrets } : {}),
         audit: (action, text, policyNo) => { audits.push({ action, text, ...(policyNo ? { policyNo } : {}) }); },
         effect: (e) => { effects.push(e); },
       };
