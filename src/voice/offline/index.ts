@@ -1,9 +1,13 @@
 /* Offline speech for a demo without a speech-provider key (SPEECH=offline, browser calls over LiveKit only).
    Ria speaks the recordings of the voice pack; the customer's words come from their browser through the
-   HeardTextBus. Lines the pack does not have play as a short silence (see tts.ts). */
+   HeardTextBus. Lines the pack does not have play as silence (see tts.ts); the line event and the LiveKit
+   caption then carry `voiced: false`, and the customer's browser speaks the line with its own speech synthesis.
+
+   Offline speech ignores an agent's voice and speech-to-text settings: there is only the recorded pack and the
+   browser's words (a prompted agent's lines are all new, so the browser speaks every one of them). */
 import type { LangCode } from '../../core/kernel.js';
 import { displayText } from '../../core/format.js';
-import type { SpeechToText, TextToSpeech } from '../contracts.js';
+import type { LineAudio, SpeechToText, TextToSpeech, Voice } from '../contracts.js';
 import type { HeardTextBus } from '../livekit/contracts.js';
 import type { Clock } from '../runtime/clock.js';
 import { stripMarkup } from '../text/index.js';
@@ -28,12 +32,14 @@ export interface OfflineSpeechOptions {
   clock?: Clock;
   /** told about each line that had no recording and played as silence */
   onMissing?: (m: MissingLine) => void;
+  /** how long a line with no recording lasts (see browserSpeechMs); a short fixed silence by default */
+  silenceFor?: (text: string, lang: LangCode) => number;
 }
 
-export interface OfflineSpeech { stt: SpeechToText; tts: TextToSpeech }
+export interface OfflineSpeech { stt: SpeechToText; tts: RecordedPackVoice }
 
 export function createOfflineSpeech(o: OfflineSpeechOptions): OfflineSpeech {
-  const tts = new RecordedPackVoice({ packDir: o.packDir, ...(o.onMissing ? { onMissing: o.onMissing } : {}) });
+  const tts = new RecordedPackVoice({ packDir: o.packDir, ...(o.onMissing ? { onMissing: o.onMissing } : {}), ...(o.silenceFor ? { silenceFor: o.silenceFor } : {}) });
   const stt = new BrowserHeardStt(o.heard, { ...(o.waitMs === undefined ? {} : { waitMs: o.waitMs }), ...(o.clock ? { clock: o.clock } : {}) });
   return { stt, tts };
 }
@@ -52,4 +58,33 @@ export function packCoverage(packDir: string, lang: LangCode): number {
  */
 export function offlineLineText(speak: string, _lang?: LangCode): string {
   return displayText(stripMarkup(speak));
+}
+
+/** about how long a browser's speech synthesis takes to say a line at its normal rate, ms */
+export function browserSpeechMs(text: string, _lang?: LangCode): number {
+  const chars = [...displayText(stripMarkup(String(text ?? '')))].length;
+  return Math.max(600, Math.min(20_000, 500 + chars * 75));
+}
+
+/** LineAudio, plus whether it is a recording (false: silence stood in, and the browser should speak the line) */
+export type VoicedLineAudio = LineAudio & { voiced: boolean };
+
+/**
+ * The voice facade over the recorded pack, with each line's audio marked `voiced` when the pack had a recording
+ * of it. The call session puts the flag on its line events. `prepare` must be the facade's own (offlineLineText).
+ */
+export function withVoicedFlag<V extends Voice>(voice: V, tts: RecordedPackVoice, prepare: (speak: string, lang: LangCode) => string = offlineLineText): V {
+  const voiced = (lang: LangCode, speak: string): boolean => {
+    try {
+      const text = prepare(speak, lang).trim();
+      return !!text && tts.supports(lang) && !!tts.find(lang, text);
+    } catch { return false; }
+  };
+  return {
+    ...voice,
+    lineAudio: async (line, scope): Promise<VoicedLineAudio> => {
+      const la = await voice.lineAudio(line, scope);
+      return { ...la, voiced: voiced(line.lang, line.speak) };
+    },
+  };
 }

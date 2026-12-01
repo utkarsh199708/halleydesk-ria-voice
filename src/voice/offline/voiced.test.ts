@@ -1,0 +1,52 @@
+/* Offline speech marks the lines it has no recording of, and their silence lasts about as long as the browser
+   takes to say them. Uses the repository's recorded pack; no network. */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, describe, expect, it } from 'vitest';
+import type { SpokenLine } from '../../core/kernel.js';
+import { durationMs } from '../audio/index.js';
+import { MemoryAudioCache } from '../cache/memory-cache.js';
+import { createVoice } from '../voice.js';
+import { browserSpeechMs, offlineLineText, RecordedPackVoice, withVoicedFlag, type VoicedLineAudio } from './index.js';
+
+const REAL_PACK = fileURLToPath(new URL('../../../web-src/voice', import.meta.url));
+const recorded = (): string => {
+  const index = JSON.parse(readFileSync(join(REAL_PACK, 'index.json'), 'utf8')) as { langs: Record<string, { clips: Record<string, [string, number]> }> };
+  return Object.keys(index.langs.en!.clips)[0]!;
+};
+const line = (text: string, key = 'llm'): SpokenLine => ({ key, lang: 'en', text, speak: text, personal: false });
+
+const opened: RecordedPackVoice[] = [];
+afterAll(() => { for (const v of opened) v.close(); });
+
+describe('offline voice with the voiced mark', () => {
+  it('says voiced for a recorded line and not voiced for a new one, whose silence lasts as long as the browser speaks it', async () => {
+    const tts = new RecordedPackVoice({ packDir: REAL_PACK, silenceFor: browserSpeechMs });
+    opened.push(tts);
+    const voice = withVoicedFlag(createVoice({ tts, cache: new MemoryAudioCache(), prepare: offlineLineText }), tts);
+    const have = await voice.lineAudio(line(recorded(), 'open1'), 'shared') as VoicedLineAudio;
+    expect(have.voiced).toBe(true);
+    const fresh = 'Your policy is active and ends on the thirtieth of November, so nothing is due today.';
+    const missing = await voice.lineAudio(line(fresh), 'shared') as VoicedLineAudio;
+    expect(missing.voiced).toBe(false);
+    const ms = durationMs(missing.audio.length, missing.format);
+    expect(Math.abs(ms - browserSpeechMs(fresh))).toBeLessThan(30);
+    // the facade's own parts are still there
+    expect(typeof voice.stats).toBe('function');
+  });
+
+  it('keeps the short silence when no length is asked for', async () => {
+    const tts = new RecordedPackVoice({ packDir: REAL_PACK });
+    opened.push(tts);
+    const out = await tts.synthesize({ text: 'A line nobody recorded, said in a long sentence.', lang: 'en', format: { encoding: 'pcm16', sampleRate: 16000 } });
+    expect(out.recorded).toBe(false);
+    expect(durationMs(out.audio.length, out.format)).toBe(400);
+  });
+
+  it('estimates the browser\'s speaking time within bounds', () => {
+    expect(browserSpeechMs('Hi.')).toBe(725);
+    expect(browserSpeechMs('x'.repeat(1000))).toBe(20_000);
+    expect(browserSpeechMs('')).toBe(600);
+  });
+});

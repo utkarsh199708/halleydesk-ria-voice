@@ -33,6 +33,9 @@ export interface RecordedPackVoiceOptions {
   memoryBytes?: number;
   /** length of the silence that stands in for a line the pack does not have, ms (default 400) */
   silenceMs?: number;
+  /** the length of that silence for this line instead, ms: with browser calls the browser speaks such a line
+      itself, and the silence keeps the call's turn taking in step with it */
+  silenceFor?: (text: string, lang: LangCode) => number;
 }
 
 const KEEP_MISSING = 50;
@@ -108,7 +111,8 @@ export class RecordedPackVoice implements TextToSpeech {
     this.missing.push(m);
     if (this.missing.length > KEEP_MISSING) this.missing.shift();
     try { this.o.onMissing?.({ ...m }); } catch { /* a listener's failure must not stop the call */ }
-    return silence(this.o.silenceMs ?? 400, req.format);
+    const ms = this.o.silenceFor ? this.o.silenceFor(req.text, req.lang) : this.o.silenceMs ?? 400;
+    return silence(Number.isFinite(ms) ? Math.max(100, Math.min(30_000, Math.round(ms))) : 400, req.format);
   }
 
   private clipAudio(clip: PackClip, format: AudioFormat): Promise<Buffer> {

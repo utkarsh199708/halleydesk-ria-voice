@@ -96,7 +96,10 @@ export async function createOperationsWith(deps: ServerDeps, o: OpsOverrides = {
     simulator = buildSimulator(config, log, calls, o.simulator);
     runtime = simulator;
   } else {
-    const built = buildNative(config, log);
+    const built = buildNative(config, log, {
+      // prompted agents read their API connections when a call starts
+      loadConnections: (ids) => deps.runner.read(async (s) => (await Promise.all(ids.map((id) => s.get('connection', id)))).filter((c) => !!c)),
+    });
     runtime = built.runtime; voiceHttp = built.http; voiceChecks = built.checks; native = true;
     closeVoice = () => built.native!.close();
     const settings = voiceCallSettings(config.voice);

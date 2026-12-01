@@ -371,7 +371,8 @@ export class LiveKitCarrier implements TelephonyProvider, InProcessCarrier, Carr
   sendLine(callId: string, line: LineMessage): void {
     const call = this.calls.get(callId);
     if (!call || call.state !== 'live' || !call.joined) return;
-    const payload = new TextEncoder().encode(JSON.stringify({ text: line.text, lang: line.lang } satisfies LineMessage));
+    const msg: LineMessage = { text: line.text, lang: line.lang, ...(typeof line.voiced === 'boolean' ? { voiced: line.voiced } : {}) };
+    const payload = new TextEncoder().encode(JSON.stringify(msg));
     call.joined.sendData(LINE_TOPIC, payload, [CUSTOMER_IDENTITY]).catch((e) => {
       this.log.warn({ callId, room: call.room, err: safeText(errorText(e)) }, 'line caption could not be sent');
     });

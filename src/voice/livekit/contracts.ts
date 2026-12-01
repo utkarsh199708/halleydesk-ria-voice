@@ -43,8 +43,9 @@ export interface HeardMessage {
   at?: number;
 }
 
-/** what Ria's side sends on LINE_TOPIC, JSON-encoded */
-export interface LineMessage { text: string; lang: LangCode }
+/** what Ria's side sends on LINE_TOPIC, JSON-encoded. `voiced: false` (offline speech only): Ria's side had no
+    recording of the line and sends silence, so the browser speaks the words itself; absent means voiced. */
+export interface LineMessage { text: string; lang: LangCode; voiced?: boolean }
 
 /** what the browser needs to join a call */
 export interface LiveKitJoin {

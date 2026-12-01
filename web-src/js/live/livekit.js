@@ -14,6 +14,11 @@
    recognises the person's words (Web Speech API) and sends them as text on
    the data topic the server reads, and the person can type them instead.
 
+   A line the server has no recording of (SPEECH=offline: its caption says voiced: false) plays as silence on the
+   call; this browser speaks it with its own speech synthesis, and stops when the next line comes or the call
+   ends. A test call from the agent builder (S.ui.lkAgent: { agentId, useDraft, label }) starts with that agent
+   and shows which one on the call stage.
+
    The names below are the same as in src/voice/livekit/contracts.ts.
    ===================================================================== */
 const LK_HEARD_TOPIC = 'ria.heard';
@@ -39,6 +44,9 @@ function lkBrowser() { return !!(LK.settings && LK.settings.livekit && LK.settin
 function lkOffline() { return !!(LK.settings && LK.settings.speech === 'offline'); }
 function lkName() { return (typeof CONFIG !== 'undefined' && CONFIG.agentVoiceName) || 'Ria'; }
 function lkSpeechApi() { return window.SpeechRecognition || window.webkitSpeechRecognition || null; }
+function lkTtsApi() { return window.speechSynthesis && window.SpeechSynthesisUtterance ? window.speechSynthesis : null; }
+/* the agent a test call from the builder runs with, set by its Test call button */
+function lkAgentPick() { const a = typeof S !== 'undefined' && S && S.ui ? S.ui.lkAgent : null; return a && a.agentId ? a : null; }
 
 /* How calls reach a person on this server. A plain fetch: a server without LiveKit answers 404, which is not
    an error to show. */
@@ -99,14 +107,19 @@ async function lkStart(no, btn, from) {
       micErr = lkMicWords(e, true);
     }
     const lang = lcLangFor(p);
-    const r = await cmd('calls.start', { policyNo: no, lang }, { el: btn });
+    const agent = lkAgentPick();
+    const args = { policyNo: no, lang };
+    if (agent) { args.agentId = agent.agentId; if (agent.useDraft) args.useDraft = true; }
+    const r = await cmd('calls.start', args, { el: btn });
     if (!r.ok) return;
     const c = lcCall(r.result.callId, no); c.lang = r.result.lang || lang; c.browser = true;
+    if (agent && agent.label) c.agentLabel = String(agent.label);
     /* the state fetched after the start may already have listed this call as one started elsewhere */
     if (c.fromState && !c.lines.length) { c.fromState = false; c.status = 'dialling'; c.stage = 'Connecting'; c.started = Date.now(); }
     c.lines.unshift({ who: 'note', text: 'Checks before the call passed: not on the do-not-call list, inside calling hours, under the call limit' });
     LC.sel = c.id; S.ui.pick = no;
     LK.s = lkSession(c, mic, micErr); handed = true;
+    LK.s.agent = agent;
     if (from !== 'call') showTab('call'); else lcPaint();
     lkJoin(LK.s);
   } finally {
@@ -216,8 +229,13 @@ async function lkJoin(s) {
   });
   room.on(L.RoomEvent.DataReceived, (payload, participant, kind, topic) => {
     if (topic !== LK_LINE_TOPIC) return;
-    try { const m = JSON.parse(new TextDecoder().decode(payload)); if (m && typeof m.text === 'string') { s.lines.push(m.text); if (s.lines.length > 3) s.lines.shift(); s.lastRia = Date.now(); } }
-    catch (e) { /* not a caption */ }
+    let m = null;
+    try { m = JSON.parse(new TextDecoder().decode(payload)); } catch (e) { /* not a caption */ }
+    if (!m || typeof m.text !== 'string') return;
+    s.lines.push(m.text); if (s.lines.length > 3) s.lines.shift(); s.lastRia = Date.now();
+    /* a new line ends whatever the browser was still saying of the one before */
+    lkSpeakStop(s);
+    if (m.voiced === false) lkSpeak(s, m.text, typeof m.lang === 'string' ? m.lang : s.lang);
   });
   try {
     await room.connect(join.url, join.token, { autoSubscribe: true });
@@ -299,9 +317,10 @@ function lkTick(s) {
   s.level.mic = lkLevel(s.an.mic); s.level.rem = lkLevel(s.an.rem);
   const bar = s.bar && s.bar.querySelector('#lkMic i');
   if (bar) bar.style.transform = 'scaleX(' + Math.min(1, s.level.mic * 5).toFixed(3) + ')';
-  /* her real audio decides, for the waveform too (call.js otherwise guesses from the length of each line) */
+  /* her real audio decides, for the waveform too (call.js otherwise guesses from the length of each line); a line
+     this browser speaks itself counts as her voice too, also for the echo guard */
   const now = Date.now();
-  if (s.level.rem > 0.02 || s.riaActive) { s.hold = now + 250; s.lastRia = now; }
+  if (s.level.rem > 0.02 || s.riaActive || s.tts) { s.hold = now + 250; s.lastRia = now; }
   const c = LC.calls[s.callId]; if (c) c.speakUntil = s.hold || 0;
   const was = s.state;
   if (s.joined && !s.reconnecting) lkSetState(s, (s.hold || 0) > now ? 'speaking' : 'listening');
@@ -312,6 +331,9 @@ function lkEnd(s, how) {
   if (s.ended) return;
   s.ended = true;
   clearInterval(s.timer);
+  lkSpeakStop(s);
+  /* a test call from the builder is over: the next call is an ordinary one unless the builder asks again */
+  if (typeof S !== 'undefined' && S && S.ui && S.ui.lkAgent) S.ui.lkAgent = null;
   if (s.sr) { try { s.sr.abort(); } catch (e) { /* stopped */ } s.sr = null; }
   if (s.room) { try { s.room.disconnect(); } catch (e) { /* gone */ } try { s.room.removeAllListeners(); } catch (e) { /* none */ } }
   if (s.remote) { try { s.remote.detach(s.audio); } catch (e) { /* gone */ } s.remote = null; }
@@ -322,6 +344,28 @@ function lkEnd(s, how) {
   // a note about the microphone or speech recognition no longer matters once the call is over; a failure keeps its own
   if (how !== 'failed') lkNote(s, '');
   lkSetState(s, how === 'failed' ? 'failed' : 'ended');
+}
+
+/* ---------- Ria's lines the server has no recording of, spoken by this browser ---------- */
+function lkSpeakStop(s) {
+  if (s) s.tts = null;
+  const tts = lkTtsApi(); if (!tts) return;
+  try { if (tts.speaking || tts.pending) tts.cancel(); } catch (e) { /* nothing to stop */ }
+}
+function lkSpeak(s, text, lang) {
+  const tts = lkTtsApi(); if (!tts || s.ended) return;
+  const words = displayText(String(text || '')).trim(); if (!words) return;
+  const u = new window.SpeechSynthesisUtterance(words);
+  u.lang = LK_SR_LANG[lang] || (lang ? lang + '-IN' : 'en-IN');
+  try {
+    const voices = tts.getVoices() || [];
+    const v = voices.find(x => x.lang === u.lang) || voices.find(x => String(x.lang || '').toLowerCase().indexOf(String(lang || 'en').toLowerCase()) === 0);
+    if (v) u.voice = v;
+  } catch (e) { /* the browser's default voice */ }
+  const done = () => { if (s.tts === u) { s.tts = null; s.lastRia = Date.now(); } };
+  u.onend = done; u.onerror = done;
+  s.tts = u;
+  try { tts.speak(u); } catch (e) { s.tts = null; }
 }
 
 /* ---------- the words, with SPEECH=offline ---------- */
@@ -453,6 +497,11 @@ function lkMount(keep) {
     /* a demo server with browser calls also reports itself as simulated; on this stage nothing is simulated */
     env.querySelectorAll('span').forEach(x => { if (/^Simulated\b/.test(x.textContent)) x.remove(); });
     env.appendChild(lkEl('span', {}, 'Nobody is dialled: calls are taken in this browser'));
+    /* which agent the call on the stage runs with, for a test call from the builder (or the one about to start) */
+    const shown = LC.sel && LC.calls[LC.sel] ? LC.calls[LC.sel].agentLabel : '';
+    const pending = !(LK.s && !LK.s.ended) && lkAgentPick();
+    const label = shown || (pending ? pending.label : '');
+    if (label) env.appendChild(lkEl('span', { class: 'lk-agent' }, 'Testing: ' + esc(label)));
   }
   const play = $('#view-call .cl-f-play'); if (play) play.remove();
   const s = LK.s;

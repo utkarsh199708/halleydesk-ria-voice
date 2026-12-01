@@ -11,6 +11,12 @@
    usage.ttsChars whether or not the line is ever said; a prepared line that is said is not counted
    again, and counts as cached only when its audio came from the cache.
 
+   Prompted agents (Dialogue.respond): after speech to text there is no understanding step; the dialogue gets
+   the words and decides what Ria says with its language model and tools. A reply that does not come within
+   respondTimeoutMs, or fails, is answered with the dialogue's own fixed "say it again" line (unclear()) and
+   the call goes on. While the model runs a tool the dialogue may have a line said at once (the filler):
+   it calls the function given to its setInterim(), and the session plays that line while it waits.
+
    Whatever goes wrong, run() resolves with a report that says what happened; it never throws. */
 import type { CallReport, CallUsage, Dialogue, IntentData, LangCode, SpokenLine, Turn } from '../../core/kernel.js';
 import type { CallFlags, CallResult, TranscriptItem } from '../../core/types.js';
@@ -24,6 +30,13 @@ import { Listener, type Utterance } from './listener.js';
 import { Player } from './player.js';
 import { Recorder } from './recorder.js';
 import { SESSION_DEFAULTS, type CallSessionOptions, type SessionTuning } from './types.js';
+import { LISTEN_MS } from '../../core/script/dialogue.js';
+
+/** the offline voice says whether it had a recording of the line (LineAudio & { voiced }); other voices say nothing */
+function voicedOf(la: LineAudio): { voiced?: boolean } {
+  const v = (la as LineAudio & { voiced?: unknown }).voiced;
+  return typeof v === 'boolean' ? { voiced: v } : {};
+}
 
 /** a provider or the script engine failed; the call cannot go on */
 class SessionFailure extends Error {
@@ -41,6 +54,12 @@ interface Fetched { line: SpokenLine; promise: Promise<LineAudio>; prepared: boo
 interface Prepared { line: SpokenLine; promise: Promise<LineAudio>; settled: LineAudio | null; used: boolean }
 
 type Waiter = { resolve: (u: Utterance | null) => void; deadline: TimerId | null; expired: boolean };
+
+/** what a prompted dialogue offers besides the kernel's Dialogue (see src/voice/prompted) */
+interface PromptedExtras {
+  setInterim?: (say: ((line: SpokenLine) => void) | null) => void;
+  usage?: () => { llmCalls: number };
+}
 
 export class CallSession {
   private t: SessionTuning;
@@ -108,6 +127,8 @@ export class CallSession {
     }, o.frameMs);
     this.langs.add(this.d.lang);
     if (o.machineAtAnswer) this.machinePending = true;
+    const extras = this.d as Dialogue & PromptedExtras;
+    if (typeof this.d.respond === 'function' && typeof extras.setInterim === 'function') extras.setInterim((line) => this.sayInterim(line));
   }
 
   /* ---------- what the runtime calls ---------- */
@@ -153,7 +174,7 @@ export class CallSession {
 
   private async playTurn(turn: Turn): Promise<void> {
     // closing lines are always said in full
-    this.bargeInNow = turn.bargeIn && !turn.end;
+    this.bargeInNow = this.t.allowBargeIn && turn.bargeIn && !turn.end;
     this.interrupted = false;
     const fetched = turn.say.map((line) => this.fetch(line));
     this.prepareNext(turn, fetched.map((f) => f.promise));
@@ -171,7 +192,7 @@ export class CallSession {
       const at = this.sinceAnswer();
       const slot = slots[i];
       if (slot !== undefined) this.times.set(slot, at);
-      this.emit('line', { key: line.key, lang: line.lang, text: line.text, personal: line.personal, at, prepared: fetched[i].prepared });
+      this.emit('line', { key: line.key, lang: line.lang, text: line.text, personal: line.personal, at, prepared: fetched[i].prepared, ...voicedOf(la) });
       const r = await this.ender.race(this.player.play(audio, this.o.stream.format));
       if (r.kind === 'interrupted') {
         if (slot !== undefined) this.cutShort.set(slot, this.machinePending ? 'machine' : 'customer');
@@ -296,7 +317,7 @@ export class CallSession {
 
   private async listenAndUnderstand(turn: Turn): Promise<Turn> {
     this.setState('listening');
-    const u = await this.ender.race(this.nextUtterance(turn.listenMs));
+    const u = await this.ender.race(this.nextUtterance(this.listenFor(turn)));
     if (this.machinePending) { await this.untilGreetingEnds(); return this.toVoicemail(); }
     if (!u) {
       this.lastHeardSec = this.sinceAnswer();
@@ -311,6 +332,7 @@ export class CallSession {
 
     // a provider may return only one of the two renderings: either is enough to understand
     const words = heard.text.trim() ? heard.text : heard.english.trim() ? heard.english : '';
+    if (typeof this.d.respond === 'function') return this.respondTo(heard, words);
     let nlu: NluResult | null = null;
     if (words) {
       nlu = await this.ender.race(this.within(this.o.nlu.classify({
@@ -335,6 +357,84 @@ export class CallSession {
     }
     this.unclearRun++;
     return this.step(() => this.d.unclear(words));
+  }
+
+  /** prompted agents: the dialogue answers the words itself (see the top of the file) */
+  private async respondTo(heard: Heard, words: string): Promise<Turn> {
+    this.emit('heard', {
+      text: heard.text, english: heard.english, lang: heard.lang ?? null, at: this.lastHeardSec,
+      intent: words ? 'free' : null, label: null, confidence: words ? 1 : 0, source: words ? 'model' : null,
+    });
+    if (!words) {
+      this.unclearRun++;
+      return this.step(() => this.d.unclear());
+    }
+    this.understood = true;
+    this.listener.disarmMachineChecks();
+    const before = this.modelCalls();
+    let turn: Turn | null = null;
+    try {
+      turn = await this.ender.race(this.within(this.d.respond!({ text: heard.text, english: heard.english, ...(heard.lang ? { lang: heard.lang } : {}) }),
+        this.t.respondTimeoutMs, 'language model'));
+    } catch (e) {
+      if (e instanceof CallEnded) throw e;
+      this.log.warn({ callId: this.o.callId, err: errorText(e) }, 'the agent\'s language model gave no answer in time; Ria asks again');
+    } finally {
+      const after = this.modelCalls();
+      this.usage.llmCalls += after === null || before === null ? 1 : Math.max(0, after - before);
+    }
+    // a line said while the model worked finishes before the answer starts
+    if (this.interimPlaying) { const p = this.interimPlaying; this.interimPlaying = null; await this.ender.race(p); }
+    if (!turn) {
+      this.unclearRun++;
+      return this.step(() => this.d.unclear());
+    }
+    const answer = turn;
+    this.unclearRun = 0;
+    return this.step(() => answer);
+  }
+
+  /** language model requests the dialogue says it made, or null when it does not say */
+  private modelCalls(): number | null {
+    const u = (this.d as Dialogue & PromptedExtras).usage;
+    if (typeof u !== 'function') return null;
+    try { const n = u.call(this.d).llmCalls; return Number.isFinite(n) ? n : null; } catch { return null; }
+  }
+
+  private interimPlaying: Promise<void> | null = null;
+
+  /** a line the dialogue says while it is still working (prompted agents: the filler while a tool runs) */
+  private sayInterim(line: SpokenLine): void {
+    const slots = this.absorbTranscript();
+    const slot = slots.length ? slots[slots.length - 1] : undefined;
+    const prev = this.interimPlaying ?? Promise.resolve();
+    const job = prev.then(async () => {
+      if (this.ender.reason) { if (slot !== undefined) this.unplayed.add(slot); return; }
+      try {
+        const f = this.fetch(line);
+        const la = await this.ender.race(this.within(f.promise, this.t.voiceTimeoutMs, 'voice'));
+        if (la.cached) this.usage.ttsCachedChars += la.chars;
+        const audio = this.toStream(la.audio, la.format);
+        this.setState('speaking');
+        const at = this.sinceAnswer();
+        if (slot !== undefined) this.times.set(slot, at);
+        this.emit('line', { key: line.key, lang: line.lang, text: line.text, personal: line.personal, at, prepared: f.prepared, ...voicedOf(la) });
+        await this.ender.race(this.player.play(audio, this.o.stream.format));
+        this.setState('thinking');
+      } catch (e) {
+        if (slot !== undefined && !this.times.has(slot)) this.unplayed.add(slot);
+        if (!(e instanceof CallEnded)) this.log.warn({ callId: this.o.callId, err: errorText(e) }, 'a line said while the model worked could not be played');
+      }
+    });
+    this.interimPlaying = job;
+  }
+
+  /** how long to wait for an answer: the turn's own wait, or the agent's silence setting */
+  private listenFor(turn: Turn): number {
+    const agent = this.t.silenceMs;
+    if (agent === undefined || !(agent > 0)) return turn.listenMs;
+    // a turn that waits longer than usual (the customer has to think of a time) keeps its longer wait
+    return turn.listenMs > LISTEN_MS ? Math.max(turn.listenMs, agent) : agent;
   }
 
   /** the next utterance, or null when the customer said nothing within listenMs */
@@ -445,7 +545,9 @@ export class CallSession {
     this.setState('ending');
     this.muted = true;
     if (end.hangup === 'transfer') {
-      if (this.o.transfer && this.o.transferTo) {
+      if (this.o.transferOff) {
+        this.note('Transfers are off for this agent. The call was ended; the team has the handover.');
+      } else if (this.o.transfer && this.o.transferTo) {
         this.setState('transfer');
         try {
           await this.within(this.o.transfer(this.o.transferTo), this.t.transferTimeoutMs, 'transfer');
@@ -535,6 +637,17 @@ export class CallSession {
     // the script may switch language itself (the customer chose one of its language replies)
     if (!this.langs.has(this.d.lang)) { this.langs.add(this.d.lang); this.emit('state', { state: 'language', lang: this.d.lang, why: 'asked' }); }
     if (this.closing && this.closing.lang !== this.d.lang) this.prefetchClosing();
+    const now = this.sinceAnswer();
+    const agentSlots = this.absorbTranscript();
+    // the engine's new agent lines are this turn's lines, in order
+    this.lastSlots = agentSlots.length === turn.say.length ? agentSlots : turn.say.map(() => undefined);
+    if (agentSlots.length !== turn.say.length) for (const i of agentSlots) this.times.set(i, now);
+    return turn;
+  }
+
+  /** take the dialogue's new transcript entries: the customer's and the notes are timed now, Ria's lines are
+      returned (they are timed when they play) */
+  private absorbTranscript(): number[] {
     const items = this.d.transcript();
     const now = this.sinceAnswer();
     const agentSlots: number[] = [];
@@ -544,10 +657,7 @@ export class CallSession {
       else this.times.set(i, it.who === 'cust' ? this.lastHeardSec : now);
     }
     this.seen = items.length;
-    // the engine's new agent lines are this turn's lines, in order
-    this.lastSlots = agentSlots.length === turn.say.length ? agentSlots : turn.say.map(() => undefined);
-    if (agentSlots.length !== turn.say.length) for (const i of agentSlots) this.times.set(i, now);
-    return turn;
+    return agentSlots;
   }
 
   /** the turn's lines in English: the engine renders them with its English pack when it can */
