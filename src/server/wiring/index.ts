@@ -86,6 +86,12 @@ export async function createOperationsWith(deps: ServerDeps, o: OpsOverrides = {
   if (o.messaging?.sms) messaging.sms = o.messaging.sms;
   const payments = o.payments ?? buildPayments(config, o.fetch ? { fetch: o.fetch } : {});
 
+  const integrations = await createIntegrations({
+    config, log, now, read: (fn) => deps.runner.read((s) => fn(s)),
+    record: async (text) => { await ops.record(SYSTEM, 'integration', text); },
+    ...o.integrations,
+  });
+
   /* voice */
   let runtime: VoiceRuntime;
   let simulator: SimulatedVoiceRuntime | undefined;
@@ -104,6 +110,8 @@ export async function createOperationsWith(deps: ServerDeps, o: OpsOverrides = {
     const built = buildNative(config, log, {
       // prompted agents read their API connections when a call starts
       loadConnections: (ids) => deps.runner.read(async (s) => (await Promise.all(ids.map((id) => s.get('connection', id)))).filter((c) => !!c)),
+      openSecret: integrations.openSecret,
+      toolRunner: integrations.tools,
     });
     runtime = built.runtime; voiceHttp = built.http; voiceChecks = built.checks; native = true;
     closeVoice = () => built.native!.close();
@@ -111,11 +119,6 @@ export async function createOperationsWith(deps: ServerDeps, o: OpsOverrides = {
     if (built.livekit && settings) browserRoutes = livekitRoutes({ calls: built.livekit, read: (fn) => deps.runner.read((s) => fn(s)), settings, log });
   }
 
-  const integrations = await createIntegrations({
-    config, log, now, read: (fn) => deps.runner.read((s) => fn(s)),
-    record: async (text) => { await ops.record(SYSTEM, 'integration', text); },
-    ...o.integrations,
-  });
 
   let stopping = false;
   const unapplied = new Map<string, CallReport>();
@@ -176,7 +179,7 @@ export async function createOperationsWith(deps: ServerDeps, o: OpsOverrides = {
 
   const ctx: OpsContext = {
     config, db, runner: deps.runner, ops, jobs, vault, bus, log, now, voice: runtime, ...(simulator ? { simulator } : {}), native,
-    messaging, payments, calls, report, applyReport, linkAddress, stopping: () => stopping, unknownInbound: { whatsapp: 0 },
+    messaging, payments, calls, report, applyReport, linkAddress, stopping: () => stopping, unknownInbound: { whatsapp: 0 }, integrations,
   };
 
   runtime.onFinished((r) => report(r));

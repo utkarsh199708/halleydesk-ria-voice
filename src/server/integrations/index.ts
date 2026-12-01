@@ -62,6 +62,8 @@ export interface Integrations extends CallStartDeps {
   /** call once a finished call's record is saved; never throws */
   afterCall(r: CallReport): Promise<void>;
   loadConnection(id: string): Promise<ConnectionDoc | undefined>;
+  /** opens a connection's sealed key (for the voice runtime's language-model connections) */
+  openSecret(sealed: string): string;
 }
 
 /** where this server answers itself (the demo sample endpoint), and the host names that mean it */
@@ -81,5 +83,5 @@ export async function createIntegrations(o: IntegrationOptions): Promise<Integra
   const afterCall = o.config.dataKey
     ? createAfterCallHook({ executor, read: o.read, dataKey: o.config.dataKey, log: o.log, now: o.now, ...(o.record ? { record: o.record } : {}), ...(o.sleep ? { sleep: o.sleep } : {}) })
     : async () => undefined;
-  return { executor, tools: createToolRunner({ executor, loadConnection }), afterCall, loadConnection };
+  return { executor, tools: createToolRunner({ executor, loadConnection }), afterCall, loadConnection, openSecret };
 }

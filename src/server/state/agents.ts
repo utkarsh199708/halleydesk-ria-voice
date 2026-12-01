@@ -1,6 +1,7 @@
 /* The agent builder's part of GET /api/state: the agents with their checks, changes and last-week figures, the API
    connections without their secrets, and the catalog of what can be chosen. Administrators and the renewal desk see
    agents and connections (the desk read only); a POSP gets empty lists. */
+import { promptGuardrailsView } from '../../voice/prompted/guardrails.js';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -67,6 +68,8 @@ export async function agentState(i: AgentStateInput): Promise<{ agents: AgentVie
     },
     names: { agent: i.rules.agentName || 'Ria', company: i.rules.brokerName },
   });
+  /* the rules added to every prompt, shown read-only in the Prompt section (the same text the voice runtime sends) */
+  Object.assign(agentCatalogView, { guardrails: promptGuardrailsView().rules });
   if (i.actor.role !== 'admin' && i.actor.role !== 'desk') return { agents: [], integrations: [], agentCatalog: agentCatalogView };
 
   const [docs, versions, connections] = await Promise.all([i.store.list('agent'), i.store.list('agentVersion'), i.store.list('connection')]);

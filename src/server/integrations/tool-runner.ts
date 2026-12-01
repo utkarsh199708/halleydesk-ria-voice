@@ -12,6 +12,11 @@ export interface ToolRunResult {
   ok: boolean;
   /** compact JSON or text, at most 4,000 characters, phone numbers masked; on failure the plain sentence */
   result: string;
+  /** the same in the shape src/voice/prompted reads: HTTP status, time taken, the answer or the error */
+  status: number | null;
+  ms: number;
+  data?: unknown;
+  error?: string;
 }
 
 /** matches the ToolRunner that src/voice/prompted (owner B) calls */
@@ -36,11 +41,12 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
     async run(connectionId, args, opts = {}) {
       let conn: ConnectionDoc | undefined;
       try { conn = await deps.loadConnection(connectionId); } catch { conn = undefined; }
-      if (!conn || conn.kind !== 'http') return { ok: false, result: 'This tool is not available.' };
+      if (!conn || conn.kind !== 'http') return { ok: false, result: 'This tool is not available.', status: null, ms: 0, error: 'This tool is not available.' };
       const r = await deps.executor.run(conn, args ?? {}, opts.callId ? { callId: opts.callId } : {});
-      if (!r.ok) return { ok: false, result: clip(maskPhoneNumbers(r.detail)) };
+      if (!r.ok) { const why = clip(maskPhoneNumbers(r.detail)); return { ok: false, result: why, status: r.status, ms: r.ms, error: why }; }
       const text = r.body !== null && r.body !== undefined ? JSON.stringify(scrubPhones(r.body)) : maskPhoneNumbers(r.text.trim());
-      return { ok: true, result: clip(text || '(empty answer)') };
+      const out = clip(text || '(empty answer)');
+      return { ok: true, result: out, status: r.status, ms: r.ms, data: out };
     },
   };
 }

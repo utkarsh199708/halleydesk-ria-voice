@@ -4,6 +4,7 @@
    returns { postponeUntil } when it must wait without counting an attempt, and throws when it
    failed (the loop decides whether to try again: see retry.ts). */
 import { CommandError, SYSTEM, type CallReport, type Effect } from '../../core/kernel.js';
+import { applyCallStartInputs } from '../integrations/call-start.js';
 import { buildDialogueInput, callingWindowReason, noCallReason, sendBlock } from '../../core/calls/index.js';
 import { scriptStates } from '../../core/compliance/script.js';
 import { getPack, hasPack, MESSAGE_NAMES, renderMessage } from '../../core/langs/index.js';
@@ -140,6 +141,13 @@ async function startCall(ctx: OpsContext, jobId: string, e: Extract<Effect, { ty
   }
   if (ctx.calls.size() >= ctx.config.voice.maxConcurrentCalls) {
     return { postponeUntil: new Date(now.getTime() + BUSY_WAIT_SEC * 1000), note: 'all ' + ctx.config.voice.maxConcurrentCalls + ' lines are busy; the call waits for one to end' };
+  }
+  /* agent builder: inputs the agent fetches from its call-start API (its timeout and "skip or use the list's
+     values" rule apply) */
+  if (ctx.integrations && v.input?.agent) {
+    const filled = await applyCallStartInputs(v.input, ctx.integrations);
+    if ('skip' in filled) { await closeStart(ctx, e.callId, filled.skip, true); return; }
+    v.input = filled.input;
   }
   let to = '';
   // a LiveKit browser call connects a person's own browser and dials nobody, so no number is read
