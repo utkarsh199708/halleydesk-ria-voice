@@ -54,6 +54,7 @@ Ria must still: say she is an AI assistant, say the call may be recorded, never 
 | `silence1` | માફ કરશો, મને આપનો અવાજ સંભળાતો નથી. શું આપ લાઇન પર છો? | Sorry, I cannot hear your voice. Are you on the line? _(Heard nothing: asks whether the customer is there)_ |  |
 | `silenceEnd` | મને હજુ પણ આપનો અવાજ સંભળાતો નથી, એટલે હું પછી ફરી કૉલ કરીશ. આભાર. આવજો. | I still cannot hear your voice, so I will call again later. Thank you. Goodbye. _(Heard nothing again: will call later, closing)_ |  |
 
+| `switched` | હા, ચોક્કસ, ગુજરાતીમાં વાત કરીએ. | Yes, sure, let us talk in Gujarati. _(Said once after Ria follows the customer into another language; new, not yet reviewed)_ |  |
 ## What the customer says (the simulator plays these)
 
 | Key | Wording | Back-translation | Correction |

@@ -51,6 +51,7 @@ Ria must, in every language: say she is an AI assistant in her first line; say t
 | lines.unclear2 | দুঃখিত, আমি ঠিক বুঝতে পারছি না। আমি আপনাকে আমাদের একজন কর্মীর সঙ্গে কানেক্ট করে দিচ্ছি। | Sorry, I am not quite understanding. I am connecting you to one of our staff. |  |
 | lines.silence1 | দুঃখিত, আমি আপনার কথা শুনতে পাচ্ছি না। আপনি কি লাইনে আছেন? | Sorry, I cannot hear you. Are you on the line? |  |
 | lines.silenceEnd | এখনও আপনার কথা শুনতে পাচ্ছি না, তাই পরে আবার ফোন করব। ধন্যবাদ। নমস্কার। | I still cannot hear you, so I will call again later. Thank you. Goodbye. |  |
+| lines.switched | হ্যাঁ, নিশ্চয়ই, বাংলায় কথা বলি। | Yes, of course, let us talk in Bangla. _(Said once after Ria follows the customer into another language; new, not yet reviewed)_ |  |
 | replies.me | হ্যাঁ, বলছি। | Yes, speaking. |  |
 | replies.family | উনি এখন বাড়িতে নেই। আমি ওনার বাড়ির লোক বলছি। | He/she is not at home now. I am from their family, speaking. |  |
 | replies.wrongnum | সরি, ভুল নম্বরে ফোন করেছেন। | Sorry, you have called the wrong number. |  |

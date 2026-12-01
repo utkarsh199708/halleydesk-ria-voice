@@ -4,6 +4,7 @@ import { fill, type LangPack } from './pack.js';
 import { en } from './en.js';
 import { ta } from './ta.js';
 import { hi } from './hi.js';
+import { hg } from './hg.js';
 import { bn } from './bn.js';
 import { te } from './te.js';
 import { kn } from './kn.js';
@@ -18,6 +19,7 @@ const PACKS: readonly LangPack[] = [
   en,
   ta,
   hi,
+  hg,
   bn,
   te,
   kn,

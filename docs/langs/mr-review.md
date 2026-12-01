@@ -54,6 +54,7 @@ Ria must still: say she is an AI assistant, say the call may be recorded, never 
 | `silence1` | माफ करा, मला तुमचा आवाज येत नाहीये. तुम्ही लाइनवर आहात का? | Sorry, I cannot hear your voice. Are you on the line? _(Heard nothing: asks whether the customer is there)_ |  |
 | `silenceEnd` | मला अजूनही तुमचा आवाज येत नाहीये, म्हणून मी नंतर पुन्हा कॉल करेन. धन्यवाद. नमस्कार. | I still cannot hear your voice, so I will call again later. Thank you. Goodbye. _(Heard nothing again: will call later, closing)_ |  |
 
+| `switched` | हो, नक्की, मराठीत बोलूया. | Yes, sure, let us talk in Marathi. _(Said once after Ria follows the customer into another language; new, not yet reviewed)_ |  |
 ## What the customer says (the simulator plays these)
 
 | Key | Wording | Back-translation | Correction |

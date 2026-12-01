@@ -191,6 +191,62 @@ Variables in order: {{1}} `customer_name`, {{2}} `broker_name`, {{3}} `vehicle`,
 नमस्ते {{1}}, यह मैसेज {{2}} की तरफ़ से है। याद दिला दें: आपकी {{3}} गाड़ी (नंबर के आखिरी अंक {{4}}) के इंश्योरेंस रिन्यूअल का पेमेंट अभी बाकी है। सुरक्षित लिंक: {{5}}। {{6}}, प्रीमियम ₹{{7}}। अगर पेमेंट हो चुका है, तो इस मैसेज को अनदेखा करें। हम कॉल या चैट पर कभी भी कार्ड की डिटेल्स, OTP या पासवर्ड नहीं माँगते।
 ```
 
+### `renewal_payment_link` (Payment link), Hinglish, no WhatsApp language code, draft
+
+Variables in order: {{1}} `customer_name`, {{2}} `broker_name`, {{3}} `vehicle`, {{4}} `registration_last4`, {{5}} `insurer`, {{6}} `premium`, {{7}} `payment_link`.
+
+Check before registering: the wording ends with a variable; Meta may refuse it.
+
+```
+Namaste {{1}}, yeh message {{2}} ki taraf se hai. Aapki gaadi ({{3}}, number ending {{4}}) ka insurance renew karne ke liye: {{5}}, premium ₹{{6}}. Hum call ya chat pe kabhi bhi card details, OTP ya password nahi maangte. Aapka secure link: {{7}}
+```
+
+### `renewal_missed_call` (Missed call), Hinglish, no WhatsApp language code, draft
+
+Variables in order: {{1}} `customer_name`, {{2}} `broker_name`, {{3}} `expiry_date`.
+
+```
+Namaste {{1}}, yeh message {{2}} ki taraf se hai. Aapki gaadi ka insurance {{3}} ko renew hona hai, isi ke liye humne aapko call kiya tha. Aap isi number pe humein call back kar sakte hain, ya reply mein apna convenient time bhej dijiye.
+```
+
+### `renewal_callback_confirmation` (Callback confirmation), Hinglish, no WhatsApp language code, draft
+
+Variables in order: {{1}} `customer_name`, {{2}} `callback_time`, {{3}} `broker_name`.
+
+Check before registering: the wording ends with a variable; Meta may refuse it.
+
+```
+Namaste {{1}}, baat ke mutabik hum aapko {{2}} aapki gaadi ke insurance renewal ke liye call karenge. Agar yeh time theek nahi hai, toh reply mein naya time bhej dijiye. - {{3}}
+```
+
+### `renewal_confirmation` (Renewal confirmation), Hinglish, no WhatsApp language code, draft
+
+Variables in order: {{1}} `customer_name`, {{2}} `vehicle`, {{3}} `registration_last4`, {{4}} `broker_name`.
+
+Check before registering: the wording ends with a variable; Meta may refuse it.
+
+```
+Namaste {{1}}, thank you. Aapki gaadi ({{2}}, number ending {{3}}) ka renewal humein mil gaya hai. Aapka policy document jald hi bheja jayega. Kisi bhi help ke liye is message ka reply kijiye. - {{4}}
+```
+
+### `renewal_quote_details` (Quote details), Hinglish, no WhatsApp language code, draft
+
+Variables in order: {{1}} `customer_name`, {{2}} `vehicle`, {{3}} `registration_last4`, {{4}} `insurer`, {{5}} `premium`, {{6}} `quote_1`, {{7}} `quote_2`, {{8}} `broker_name`.
+
+Check before registering: the wording ends with a variable; Meta may refuse it.
+
+```
+Namaste {{1}}, baat ke mutabik, aapki gaadi ({{2}}, number ending {{3}}) ke renewal options: abhi wala {{4}} ₹{{5}}; {{6}}; {{7}}. Option number reply kijiye, ya tay time pe hum aapko call karenge. - {{8}}
+```
+
+### `renewal_payment_reminder` (Payment reminder), Hinglish, no WhatsApp language code, draft
+
+Variables in order: {{1}} `customer_name`, {{2}} `broker_name`, {{3}} `vehicle`, {{4}} `registration_last4`, {{5}} `insurer`, {{6}} `premium`, {{7}} `payment_link`.
+
+```
+Namaste {{1}}, yeh message {{2}} ki taraf se hai. Ek reminder: aapki gaadi ({{3}}, number ending {{4}}) ke insurance renewal ka payment abhi baaki hai, {{5}}, premium ₹{{6}}. Aapka secure link: {{7}}. Agar payment ho chuka hai, toh is message ko ignore kar dijiye. Hum call ya chat pe kabhi bhi card details, OTP ya password nahi maangte.
+```
+
 ### `renewal_payment_link` (Payment link), Bengali, language code `bn`, draft
 
 Variables in order: {{1}} `customer_name`, {{2}} `broker_name`, {{3}} `vehicle`, {{4}} `registration_last4`, {{5}} `payment_link`, {{6}} `insurer`, {{7}} `premium`.
@@ -793,6 +849,42 @@ Hello {#var#}, this is {#var#}. A reminder: the payment to renew insurance for y
 
 ```
 नमस्ते {#var#}, यह मैसेज {#var#} की तरफ़ से है। याद दिला दें: आपकी {#var#} गाड़ी (नंबर के आखिरी अंक {#var#}) के इंश्योरेंस रिन्यूअल का पेमेंट अभी बाकी है। सुरक्षित लिंक: {#var#}। {#var#}, प्रीमियम ₹{#var#}। अगर पेमेंट हो चुका है, तो इस मैसेज को अनदेखा करें। हम कॉल या चैट पर कभी भी कार्ड की डिटेल्स, OTP या पासवर्ड नहीं माँगते।
+```
+
+### Payment link, Hinglish, draft
+
+```
+Namaste {#var#}, yeh message {#var#} ki taraf se hai. Aapki gaadi ({#var#}, number ending {#var#}) ka insurance renew karne ke liye: {#var#}, premium ₹{#var#}. Hum call ya chat pe kabhi bhi card details, OTP ya password nahi maangte. Aapka secure link: {#var#}
+```
+
+### Missed call, Hinglish, draft
+
+```
+Namaste {#var#}, yeh message {#var#} ki taraf se hai. Aapki gaadi ka insurance {#var#} ko renew hona hai, isi ke liye humne aapko call kiya tha. Aap isi number pe humein call back kar sakte hain, ya reply mein apna convenient time bhej dijiye.
+```
+
+### Callback confirmation, Hinglish, draft
+
+```
+Namaste {#var#}, baat ke mutabik hum aapko {#var#} aapki gaadi ke insurance renewal ke liye call karenge. Agar yeh time theek nahi hai, toh reply mein naya time bhej dijiye. - {#var#}
+```
+
+### Renewal confirmation, Hinglish, draft
+
+```
+Namaste {#var#}, thank you. Aapki gaadi ({#var#}, number ending {#var#}) ka renewal humein mil gaya hai. Aapka policy document jald hi bheja jayega. Kisi bhi help ke liye is message ka reply kijiye. - {#var#}
+```
+
+### Quote details, Hinglish, draft
+
+```
+Namaste {#var#}, baat ke mutabik, aapki gaadi ({#var#}, number ending {#var#}) ke renewal options: abhi wala {#var#} ₹{#var#}; {#var#}; {#var#}. Option number reply kijiye, ya tay time pe hum aapko call karenge. - {#var#}
+```
+
+### Payment reminder, Hinglish, draft
+
+```
+Namaste {#var#}, yeh message {#var#} ki taraf se hai. Ek reminder: aapki gaadi ({#var#}, number ending {#var#}) ke insurance renewal ka payment abhi baaki hai, {#var#}, premium ₹{#var#}. Aapka secure link: {#var#}. Agar payment ho chuka hai, toh is message ko ignore kar dijiye. Hum call ya chat pe kabhi bhi card details, OTP ya password nahi maangte.
 ```
 
 ### Payment link, Bengali, draft

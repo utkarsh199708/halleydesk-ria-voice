@@ -54,6 +54,7 @@ Ria must still: say she is an AI assistant, say the call may be recorded, never 
 | `silence1` | ਮਾਫ਼ ਕਰਨਾ, ਮੈਨੂੰ ਤੁਹਾਡੀ ਆਵਾਜ਼ ਨਹੀਂ ਆ ਰਹੀ। ਕੀ ਤੁਸੀਂ ਲਾਈਨ ਤੇ ਹੋ? | Sorry, I cannot hear your voice. Are you on the line? _(Heard nothing: asks whether the customer is there)_ |  |
 | `silenceEnd` | ਮੈਨੂੰ ਹਾਲੇ ਵੀ ਤੁਹਾਡੀ ਆਵਾਜ਼ ਨਹੀਂ ਆ ਰਹੀ, ਇਸ ਲਈ ਮੈਂ ਬਾਅਦ ਵਿੱਚ ਦੁਬਾਰਾ ਕਾਲ ਕਰਾਂਗੀ। ਧੰਨਵਾਦ। ਸਤ ਸ੍ਰੀ ਅਕਾਲ। | I still cannot hear your voice, so I will call again later. Thank you. Goodbye. _(Heard nothing again: will call later, closing)_ |  |
 
+| `switched` | ਜੀ, ਬਿਲਕੁਲ, ਪੰਜਾਬੀ ਵਿੱਚ ਗੱਲ ਕਰਦੇ ਹਾਂ। | Yes, of course, let us talk in Punjabi. _(Said once after Ria follows the customer into another language; new, not yet reviewed)_ |  |
 ## What the customer says (the simulator plays these)
 
 | Key | Wording | Back-translation | Correction |

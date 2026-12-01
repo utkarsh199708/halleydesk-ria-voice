@@ -40,7 +40,15 @@ type Op =
   | { op: 'silence' }
   | { op: 'voicemail' }
   | { op: 'hangup' }
-  | { op: 'setLang'; lang: LangCode };
+  | { op: 'setLang'; lang: LangCode; why?: SwitchWhy };
+
+/** why the call's language changed: the customer spoke another language, or asked for one */
+export type SwitchWhy = 'spoke' | 'asked';
+/** The kernel's Dialogue with the optional reason for a language change. The kernel's interface is fixed, so a
+    caller that has a reason (the call session) uses this type: `(d as SwitchingDialogue).setLang(lang, why)`. */
+export interface SwitchingDialogue extends Dialogue {
+  setLang(lang: LangCode, why?: SwitchWhy): boolean;
+}
 
 /** the answers worth preparing for at each point, most likely first: the way to a renewal, then the
     usual alternatives. Ids not on offer at the point (a slot that does not exist) are left out. */
@@ -60,7 +68,7 @@ const LIKELY: Readonly<Record<string, readonly string[]>> = {
   family: ['eve', 'mor'],
 };
 
-class ScriptDialogue implements Dialogue {
+class ScriptDialogue implements SwitchingDialogue {
   lang: LangCode;
   private pack: LangPack;
   private readonly enPack: LangPack;
@@ -80,6 +88,8 @@ class ScriptDialogue implements Dialogue {
   private readonly history: Op[] = [];
   /** the steps of the lines said in the latest turn, to render them again in English */
   private lastSaid: Step[] = [];
+  /** the customer moved the call into another language: the next turn opens with the switched line, once */
+  private bridge = false;
   private readonly r = {
     identityConfirmed: false, quote: null as Quote | null, slot: null as CallbackSlot | null, channel: null as Channel | null,
     doNotCall: false, humanAsked: false, handover: null as CallResult['handover'], objection: false, detailsRequested: false,
@@ -138,9 +148,12 @@ class ScriptDialogue implements Dialogue {
     this.history.push({ op: 'hangup' });
   }
 
-  setLang(lang: LangCode): boolean {
-    const ok = this.doSetLang(lang);
-    this.history.push({ op: 'setLang', lang });
+  /** Changes the call's language. With a reason ('spoke': the customer talked in it; 'asked': the customer asked
+      for it), the next turn starts with the switched line in the new language, as a person would acknowledge
+      the change. Without one (an operator, a test) the language just changes. */
+  setLang(lang: LangCode, why?: SwitchWhy): boolean {
+    const ok = this.doSetLang(lang, why);
+    this.history.push(why ? { op: 'setLang', lang, why } : { op: 'setLang', lang });
     return ok;
   }
 
@@ -167,7 +180,8 @@ class ScriptDialogue implements Dialogue {
 
   /** the lines of the latest turn as the English pack words them (for understanding; the customer hears the call's language) */
   englishLines(): SpokenLine[] {
-    return this.lastSaid.map(s => this.render(this.enPack, s));
+    // the switched line names the language it is said in, so its English wording would mislead the understanding
+    return this.lastSaid.filter(s => s.key !== 'switched').map(s => this.render(this.enPack, s));
   }
 
   /** the same conversation so far, rebuilt from the calls made into this one (the engine is deterministic) */
@@ -181,7 +195,7 @@ class ScriptDialogue implements Dialogue {
         case 'silence': r.silence(); break;
         case 'voicemail': r.voicemail(); break;
         case 'hangup': r.hangup(); break;
-        case 'setLang': r.setLang(h.lang); break;
+        case 'setLang': r.setLang(h.lang, h.why); break;
       }
     }
     return r;
@@ -255,10 +269,12 @@ class ScriptDialogue implements Dialogue {
     this.point = null;
   }
 
-  private doSetLang(lang: LangCode): boolean {
+  private doSetLang(lang: LangCode, why?: SwitchWhy): boolean {
     const l = String(lang).toLowerCase();
     if (!this.allowed.includes(l) || !hasPack(l)) return false;
     if (l === this.lang) return true;
+    // never before the opening (AI disclosure and recording notice) was said, and not once the call has ended
+    this.bridge = !!why && this.f.rec && !this.done;
     this.lang = l;
     this.pack = getPack(l);
     if (!this.langsUsed.includes(l)) this.langsUsed.push(l);
@@ -506,7 +522,7 @@ class ScriptDialogue implements Dialogue {
 
   private switchTo(l: LangCode): Turn {
     const p = this.live();
-    if (!this.doSetLang(l)) return this.doUnclear();
+    if (!this.doSetLang(l, 'asked')) return this.doUnclear();
     // the same question again, in the new language
     return this.enter({ ...p, opts: p.opts.filter(o => !o.id.startsWith('lang:') && o.id !== 'human' && o.id !== 'dnc') }, true);
   }
@@ -521,10 +537,16 @@ class ScriptDialogue implements Dialogue {
   }
 
   private turn(steps: Step[], p: Point): Turn {
-    return { say: this.say(steps), expect: p.opts.map(o => this.option(o)), listenMs: p.listenMs, bargeIn: p.bargeIn };
+    // the bridge goes first, unless the turn repeats the opening: the AI disclosure must stay the first thing
+    // said in the new language, and the greeting itself already shows the switch
+    const bridged = this.bridge && steps[0]?.key !== 'open1' ? [{ key: 'switched' as const }, ...steps] : steps;
+    this.bridge = false;
+    return { say: this.say(bridged), expect: p.opts.map(o => this.option(o)), listenMs: p.listenMs, bargeIn: p.bargeIn };
   }
 
   private end(steps: Step[], outcome: CallOutcomeCode, hangup: 'ria' | 'transfer' = 'ria', bargeIn = true): Turn {
+    // a closing turn goes straight to goodbye: "let's continue in Hindi" just before hanging up would sound odd
+    this.bridge = false;
     const say = this.say(steps);
     this.done = { outcome, hangup };
     this.point = null;

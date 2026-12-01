@@ -19,7 +19,7 @@ const spokenSlot = (date: string, h: number, m: number, now: Date): string => {
 export const ta: LangPack = {
   meta: {
     code: 'ta', name: 'Tamil', nativeName: 'தமிழ்', providerCode: 'ta-IN', status: 'reviewed',
-    unreviewed: ['unclear1', 'unclear2', 'silence1', 'silenceEnd', 'reply.notRight', 'reply.otherTime', 'reply.insOther', 'reply.lang', 'endEarly', 'message.reminder'],
+    unreviewed: ['unclear1', 'unclear2', 'silence1', 'silenceEnd', 'reply.notRight', 'reply.otherTime', 'reply.insOther', 'reply.lang', 'endEarly', 'message.reminder', 'switched'],
   },
   words: {
     greeting: { morning: 'வணக்கம்', afternoon: 'வணக்கம்', evening: 'வணக்கம்' },
@@ -28,7 +28,7 @@ export const ta: LangPack = {
     ordinals: ['முதல்', 'இரண்டாவது'],
     months: MONTHS,
     vehicles: { Sedan: 'செடான்', Hatchback: 'ஹேட்ச்பேக்', MPV: 'MPV', Motorcycle: 'மோட்டார் சைக்கிள்', Scooter: 'ஸ்கூட்டர்', 'Compact SUV': 'காம்பாக்ட் SUV' },
-    languageNames: { en: 'English', ta: 'தமிழ்', hi: 'இந்தி', bn: 'வங்காளம்', te: 'தெலுங்கு', kn: 'கன்னடம்', ml: 'மலையாளம்', mr: 'மராத்தி', gu: 'குஜராத்தி', pa: 'பஞ்சாபி', or: 'ஒடியா', as: 'அசாமி' },
+    languageNames: { en: 'English', ta: 'தமிழ்', hi: 'இந்தி', bn: 'வங்காளம்', te: 'தெலுங்கு', kn: 'கன்னடம்', ml: 'மலையாளம்', mr: 'மராத்தி', gu: 'குஜராத்தி', pa: 'பஞ்சாபி', or: 'ஒடியா', as: 'அசாமி', hg: 'ஹிங்லிஷ்' },
   },
   lines: {
     open1: '{{greeting}}, நான் {{agent}}. {{broker}} சார்பாக அழைக்கும் AI உதவியாளர்.',
@@ -75,6 +75,7 @@ export const ta: LangPack = {
     silence1: 'மன்னிக்கவும், உங்கள் குரல் கேட்கவில்லை. லைனில் இருக்கிறீர்களா?',
     silenceEnd: 'இன்னும் உங்கள் குரல் கேட்கவில்லை. பிறகு மீண்டும் அழைக்கிறேன். நன்றி. வணக்கம்.',
     endEarly: 'மன்னிக்கவும், இந்த அழைப்பை இப்போது முடிக்க வேண்டியுள்ளது. நாங்கள் மீண்டும் அழைக்கிறோம். நன்றி.',
+    switched: 'சரி, தமிழிலேயே பேசலாம்.',
   },
   replies: {
     me: { says: 'ஆமாம், நான்தான் பேசுறேன்.' },

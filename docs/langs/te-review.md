@@ -54,6 +54,7 @@ Things that must not change in meaning: Ria says she is an AI assistant (open1, 
 | `silence1` | క్షమించండి, మీ మాట వినిపించడం లేదు. లైన్‌లో ఉన్నారా? | Sorry, I cannot hear you. Are you on the line? | Sorry, I can't hear you. Are you still there? |  |
 | `silenceEnd` | ఇంకా మీ మాట వినిపించడం లేదు. తర్వాత మళ్ళీ కాల్ చేస్తాను. ధన్యవాదాలు. నమస్కారం. | I still cannot hear you. I will call again later. Thank you. Namaskaram. | I still can't hear you, so I'll call again later. Thank you. Goodbye. |  |
 
+| `switched` | సరే, తప్పకుండా, తెలుగులో మాట్లాడదాం. | Okay, sure, let us talk in Telugu. _(Said once after Ria follows the customer into another language; new, not yet reviewed)_ | Sure, let's continue in English. |  |
 ## Customer replies (played by the simulator, shown in the transcript)
 
 | Key | Telugu (draft) | Back-translation | English original | Reviewer correction |

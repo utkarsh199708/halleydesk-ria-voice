@@ -54,6 +54,7 @@ Things that must not change in meaning: Ria says she is an AI assistant (open1, 
 | `silence1` | ക്ഷമിക്കണം, നിങ്ങൾ പറയുന്നത് കേൾക്കുന്നില്ല. ലൈനിൽ ഉണ്ടോ? | Sorry, I cannot hear what you are saying. Are you on the line? | Sorry, I can't hear you. Are you still there? |  |
 | `silenceEnd` | ഇപ്പോഴും കേൾക്കുന്നില്ല. പിന്നീട് വീണ്ടും വിളിക്കാം. നന്ദി. നമസ്കാരം. | I still cannot hear. I will call again later. Thank you. Namaskaram. | I still can't hear you, so I'll call again later. Thank you. Goodbye. |  |
 
+| `switched` | ശരി, തീർച്ചയായും, മലയാളത്തിൽ സംസാരിക്കാം. | Okay, sure, we can talk in Malayalam. _(Said once after Ria follows the customer into another language; new, not yet reviewed)_ | Sure, let's continue in English. |  |
 ## Customer replies (played by the simulator, shown in the transcript)
 
 | Key | Malayalam (draft) | Back-translation | English original | Reviewer correction |

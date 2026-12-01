@@ -11,7 +11,7 @@ const dayOf = (date: string): number => new Date(date + 'T00:00:00Z').getUTCDay(
 export const en: LangPack = {
   meta: {
     code: 'en', name: 'English', nativeName: 'English', providerCode: 'en-IN', status: 'reviewed',
-    unreviewed: ['unclear1', 'unclear2', 'silence1', 'silenceEnd', 'reply.notRight', 'reply.otherTime', 'reply.insOther', 'reply.lang', 'endEarly', 'message.reminder'],
+    unreviewed: ['unclear1', 'unclear2', 'silence1', 'silenceEnd', 'reply.notRight', 'reply.otherTime', 'reply.insOther', 'reply.lang', 'endEarly', 'message.reminder', 'switched'],
   },
   words: {
     greeting: { morning: 'Good morning', afternoon: 'Good afternoon', evening: 'Good evening' },
@@ -20,7 +20,7 @@ export const en: LangPack = {
     ordinals: ['one', 'two'],
     months: MONTHS,
     vehicles: { Sedan: 'sedan', Hatchback: 'hatchback', Motorcycle: 'motorcycle', Scooter: 'scooter', 'Compact SUV': 'compact SUV', MPV: 'MPV' },
-    languageNames: { en: 'English', ta: 'Tamil', hi: 'Hindi', bn: 'Bengali', te: 'Telugu', kn: 'Kannada', ml: 'Malayalam', mr: 'Marathi', gu: 'Gujarati', pa: 'Punjabi', or: 'Odia', as: 'Assamese' },
+    languageNames: { en: 'English', ta: 'Tamil', hi: 'Hindi', bn: 'Bengali', te: 'Telugu', kn: 'Kannada', ml: 'Malayalam', mr: 'Marathi', gu: 'Gujarati', pa: 'Punjabi', or: 'Odia', as: 'Assamese', hg: 'Hinglish' },
   },
   lines: {
     open1: '{{greeting}}, this is {{agent}}. I\'m an AI assistant calling on behalf of {{broker}}.',
@@ -67,6 +67,7 @@ export const en: LangPack = {
     silence1: 'Sorry, I can\'t hear you. Are you still there?',
     silenceEnd: 'I still can\'t hear you, so I\'ll call again later. Thank you. Goodbye.',
     endEarly: 'I\'m sorry, I have to end this call now. We will call you again. Thank you.',
+    switched: 'Sure, let\'s continue in English.',
   },
   replies: {
     me: { label: 'Yes, speaking', sub: 'Confirms identity', says: 'Yes, speaking.' },

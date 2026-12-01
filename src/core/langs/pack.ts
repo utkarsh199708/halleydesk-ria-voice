@@ -68,6 +68,7 @@ export const LINES = {
   silence1:          { personal: false, detail: false, about: 'Heard nothing: asks whether the customer is there' },
   silenceEnd:        { personal: false, detail: false, about: 'Heard nothing again: will call later, closing' },
   endEarly:          { personal: false, detail: false, about: 'The call must end at once (a speech or voice service failed mid-call): apologises, says we will call again, closing. No policy detail' },
+  switched:          { personal: false, detail: false, about: 'Said once after Ria follows the customer into another language' },
 } as const satisfies Record<string, LineInfo>;
 export type LineKey = keyof typeof LINES;
 export const LINE_KEYS = Object.keys(LINES) as LineKey[];

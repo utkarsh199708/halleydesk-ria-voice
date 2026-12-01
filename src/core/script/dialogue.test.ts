@@ -316,8 +316,10 @@ describe('what a live call needs beyond the demo', () => {
     const t0 = play(d, ['me', 'go']);
     const t1 = d.handle('lang:ta');
     expect(d.lang).toBe('ta');
-    expect(keys(t1)).toEqual(keys(t0));
-    expect(t1.say[1].text).toBe('புதுப்பிக்க வேண்டிய பிரீமியம் 24,690 ரூபாய். உங்கள் நோ-கிளைம் போனஸ் 20 சதவீதம் இதில் தொடர்கிறது. இப்போது புதுப்பிக்கலாமா?');
+    // a short bridge in the new language, then the same question again
+    expect(keys(t1)).toEqual(['switched', ...keys(t0)]);
+    expect(t1.say[0].text).toBe('சரி, தமிழிலேயே பேசலாம்.');
+    expect(t1.say[2].text).toBe('புதுப்பிக்க வேண்டிய பிரீமியம் 24,690 ரூபாய். உங்கள் நோ-கிளைம் போனஸ் 20 சதவீதம் இதில் தொடர்கிறது. இப்போது புதுப்பிக்கலாமா?');
     expect(ids(t1)).toEqual(ids(t0).map(x => (x === 'lang:ta' ? 'lang:en' : x)));
     const t2 = d.handle('renew');
     expect(t2.say[0].lang).toBe('ta');
