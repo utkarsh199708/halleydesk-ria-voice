@@ -1,8 +1,8 @@
 /* Script, inputs, after call, API connections, test call (UI part 2). Built on the tokens in base.css. */
 .ad-sec{display:flex;flex-direction:column;gap:var(--s-4);min-width:0}
 .ad-card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg);padding:var(--s-4) var(--s-5);min-width:0}
-.ad-card > * + *{margin-top:var(--s-4)}
-.ad-card > .ad-card-h + *{margin-top:var(--s-3)}
+.ad-card.ad-card > * + *{margin-top:var(--s-4)}
+.ad-card.ad-card > .ad-card-h + *{margin-top:var(--s-3)}
 .ad-card-h{display:flex;justify-content:space-between;align-items:flex-start;gap:var(--s-3);flex-wrap:wrap}
 .ad-card-h > div{min-width:0;flex:1 1 320px}
 .ad-lbl{font-family:var(--font);font-size:var(--t-xs);font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2);margin:0 0 4px}
@@ -184,6 +184,7 @@ mark.ad-unk{background:var(--bad-soft);color:var(--bad)}
   .ad-intable td[data-label]:not([data-label=""])::before,.ad-actable td[data-label]:not([data-label=""])::before,.cn-table td[data-label]:not([data-label=""])::before,.cn-ptable td[data-label]:not([data-label=""])::before{content:attr(data-label);display:block;font-size:var(--t-xs);color:var(--ink-3);margin-bottom:2px}
   .ad-intable tr[data-adrow],.ad-actable tr[data-adrow],.cn-table tr,.cn-ptable tr{border-top:1px solid var(--line)}
   .ad-rowact{text-align:left}
+  .ad-intable tbody > tr:first-child,.ad-actable tbody > tr:first-child,.cn-table tbody > tr:first-child,.cn-ptable tbody > tr:first-child{border-top:0}
   .ad-msgrow td{padding:0 0 8px}
   .ad-grouprow,.ad-grouprow th{display:block}
   .ad-grouprow .btn{float:none;display:flex;margin-top:6px}
