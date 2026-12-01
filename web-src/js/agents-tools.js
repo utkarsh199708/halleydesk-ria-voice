@@ -109,7 +109,8 @@ function cnSecretBlock(f, saved, ro) {
   const ph = f.authType === 'basic' ? 'user:password' : 'Paste the ' + what.toLowerCase();
   const input = '<label class="sr-only" for="cnSecret">' + what + '</label><input type="password" id="cnSecret" class="ad-in" autocomplete="new-password" spellcheck="false" placeholder="' + esc(ph) + '" maxlength="2000"' + adDis(ro) + '>';
   let body;
-  if (saved && f.secret.action === 'keep') body = '<span class="ad-ok">Key saved</span><span class="ad-muted">It is stored sealed on the server and never shown.</span>' +
+  if (ro) body = saved ? '<span class="ad-ok">Key saved</span><span class="ad-muted">It is stored sealed on the server and never shown.</span>' : '<span class="ad-warnt">No key</span>';
+  else if (saved && f.secret.action === 'keep') body = '<span class="ad-ok">Key saved</span><span class="ad-muted">It is stored sealed on the server and never shown.</span>' +
     (ro ? '' : '<button type="button" class="btn btn-sm" data-cn="secret-replace">Replace</button><button type="button" class="btn btn-sm btn-danger" data-cn="secret-clear">Remove</button>');
   else if (saved && f.secret.action === 'clear') body = '<span class="ad-warnt">The saved key is removed when you save.</span><button type="button" class="btn btn-sm" data-cn="secret-keep">Keep the saved key</button>';
   else body = (saved ? '' : '<span class="ad-warnt">No key</span>') + input + (saved ? '<button type="button" class="btn btn-sm" data-cn="secret-keep">Keep the saved key</button>' : '') +
@@ -132,7 +133,7 @@ function cnEditor(admin) {
   const timeouts = CN_TIMEOUTS.indexOf(Number(f.timeoutMs)) >= 0 ? CN_TIMEOUTS : CN_TIMEOUTS.concat([Number(f.timeoutMs)]).sort((a, b) => a - b);
   return '<section class="ad-card cn-editor" aria-labelledby="cnEdH">' +
     '<div class="ad-card-h"><div><h2 id="cnEdH" class="cn-h2">' + (f.id ? esc(f.name || 'Connection') : 'New connection') + (f.dirty ? ' <span class="ad-warnt cn-unsaved">Unsaved changes</span>' : '') + '</h2>' +
-      (ro ? '<p class="ad-hint">Read only. Only an administrator can change API connections.</p>' : '') + '</div>' +
+'</div>' +
       '<button type="button" class="btn btn-sm btn-ghost" data-cn="close">Close</button></div>' +
     '<div class="cn-grid">' +
       '<div class="ad-field"><label class="ad-flabel" for="cnName">Name</label><input id="cnName" class="ad-in" data-cnf="name" maxlength="60" value="' + esc(f.name) + '" placeholder="Policy lookup"' + adDis(ro) + '>' + cnMsg(p, 'name') + '</div>' +
@@ -159,7 +160,7 @@ function cnEditor(admin) {
       (f.headers.length ? '<div class="cn-rows">' + f.headers.map((h, i) => '<div class="cn-hrow"><input id="cnH' + i + 'k" class="ad-in ad-mono" data-cnh="0" data-cni="' + i + '" value="' + esc(h[0]) + '" maxlength="60" placeholder="Header" aria-label="Header ' + (i + 1) + ' name"' + adDis(ro) + '>' +
         '<input id="cnH' + i + 'v" class="ad-in ad-mono" data-cnh="1" data-cni="' + i + '" value="' + esc(h[1]) + '" maxlength="300" placeholder="Value" aria-label="Header ' + (i + 1) + ' value"' + adDis(ro) + '>' +
         (ro ? '' : '<button type="button" class="ad-ico ad-ico-x" data-cn="h-del" data-cni="' + i + '" aria-label="Remove header ' + (i + 1) + '">×</button>') + '</div>').join('') + '</div>' : '') +
-      cnMsg(p, 'headers') + (ro ? '' : '<button type="button" class="btn btn-sm" data-cn="h-add">Add header</button>') + '</fieldset>' +
+      (ro && !f.headers.length ? '<p class="ad-muted">None</p>' : '') + cnMsg(p, 'headers') + (ro ? '' : '<button type="button" class="btn btn-sm" data-cn="h-add">Add header</button>') + '</fieldset>' +
     (llm ? '' : '<fieldset class="ad-field ad-fs"><legend class="ad-flabel">Parameters</legend><p class="ad-hint">What the caller fills in: the model when it is a tool, or the inputs sent at call start. A test sends sample values.</p>' +
       (f.params.length ? '<div class="table-wrap"><table class="ad-table cn-ptable"><thead><tr><th scope="col">Key</th><th scope="col">Type</th><th scope="col">Required</th><th scope="col">Description</th>' + (ro ? '' : '<th scope="col"><span class="sr-only">Remove</span></th>') + '</tr></thead><tbody>' +
         f.params.map((x, i) => '<tr><td data-label="Key"><input id="cnP' + i + 'k" class="ad-in ad-mono" data-cnp="key" data-cni="' + i + '" value="' + esc(x.key) + '" maxlength="40" spellcheck="false" aria-label="Key of parameter ' + (i + 1) + '"' + adDis(ro) + '>' + cnMsg(p, 'p' + i) + '</td>' +
@@ -167,7 +168,7 @@ function cnEditor(admin) {
           '<td data-label="Required"><label class="ad-check"><input type="checkbox" id="cnP' + i + 'r" data-cnp="required" data-cni="' + i + '"' + (x.required ? ' checked' : '') + adDis(ro) + '><span>Required</span></label></td>' +
           '<td data-label="Description"><input id="cnP' + i + 'd" class="ad-in" data-cnp="description" data-cni="' + i + '" value="' + esc(x.description || '') + '" maxlength="200" placeholder="What to put here" aria-label="Description of parameter ' + (i + 1) + '"' + adDis(ro) + '></td>' +
           (ro ? '' : '<td class="ad-rowact" data-label=""><button type="button" class="ad-ico ad-ico-x" data-cn="p-del" data-cni="' + i + '" aria-label="Remove parameter ' + (i + 1) + '">×</button></td>') + '</tr>').join('') + '</tbody></table></div>' : '') +
-      (ro ? '' : '<button type="button" class="btn btn-sm" data-cn="p-add">Add parameter</button>') + '</fieldset>') +
+      (ro && !f.params.length ? '<p class="ad-muted">None</p>' : '') + (ro ? '' : '<button type="button" class="btn btn-sm" data-cn="p-add">Add parameter</button>') + '</fieldset>') +
     (ro ? '' : '<div class="cn-actions" data-errhost><button type="button" class="btn btn-primary" id="cnSave" data-cn="save">' + (f.id ? 'Save changes' : 'Save connection') + '</button>' +
       '<button type="button" class="btn" id="cnTest" data-cn="test"' + (CN.testing ? ' disabled' : '') + '>Test</button>' +
       (f.id ? (CN.confirmDel ? '<span class="cn-del"><span>Delete ' + esc(view ? view.name : f.name) + '?</span><button type="button" class="btn btn-sm btn-danger" id="cnDelYes" data-cn="del-yes">Yes, delete</button><button type="button" class="btn btn-sm" data-cn="del-no">Keep it</button></span>'
