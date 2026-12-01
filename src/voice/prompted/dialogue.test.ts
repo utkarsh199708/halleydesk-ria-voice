@@ -39,7 +39,7 @@ describe('a prompted call', () => {
     const agent = promptedAgent({ script: { opening: 'Hello {{customer_name}}, calling about your policy.' } as never });
     const d = createPromptedDialogue(promptedInput(agent), { chat: new FakeToolChat(), tools: new FakeToolRunner(), connections: [] });
     const t = d.start();
-    expect(t.say[0]!.text).toMatch(/^Hello, I am Ria, an AI assistant calling from SSG Insurance Brokers\. Hello .+, calling about your policy\.$/);
+    expect(t.say[0]!.text).toMatch(/^Hello, I am Ria, an AI assistant calling from SSG Insurance Brokers\. This call may be recorded\. Hello .+, calling about your policy\.$/);
     expect(d.transcript().some((x) => x.t === 'note' && /disclosure/.test(x.text))).toBe(true);
   });
 
@@ -140,9 +140,11 @@ describe('a prompted call', () => {
     expect(t.end).toEqual({ outcome: END_OUTCOME_CODES.resolved, hangup: 'ria' });
     expect(t.bargeIn).toBe(false);
     const r = d.result();
-    expect(r).toMatchObject({ outcome: 'not_interested', stage: 'CALL_ENDED', lang: 'en', humanAsked: false, handover: null, hungUp: false });
+    expect(r).toMatchObject({ outcome: 'support_resolved', stage: 'CALL_ENDED', lang: 'en', humanAsked: false, handover: null, hungUp: false, doNotCall: false });
     expect(d.transcript().some((x) => x.t === 'note' && x.text === 'Summary from Ria: Asked when the policy ends; told 30 Nov.')).toBe(true);
-    expect(END_OUTCOME_CODES).toEqual({ resolved: 'not_interested', callback: 'human_followup_needed', not_interested: 'not_interested', other: 'human_followup_needed' });
+    expect(END_OUTCOME_CODES).toEqual({
+      resolved: 'support_resolved', callback: 'human_followup_needed', not_interested: 'not_interested', do_not_call: 'do_not_call_requested', other: 'human_followup_needed',
+    });
   });
 
   it('hands over to a person when the model asks, with a live transfer only when the agent allows it', async () => {
@@ -227,6 +229,77 @@ describe('a prompted call', () => {
     expect(said(d.unclear())).toEqual([PROMPTED_LINES.unclear]);
     expect(d.result).toThrow();
   });
+
+  it('ends with do_not_call: the call outcome is a do-not-call request and the result says so (no contact on any channel follows)', async () => {
+    const d = createPromptedDialogue(promptedInput(promptedAgent()), {
+      chat: new FakeToolChat([{ text: 'I will make a note of that. Goodbye.', calls: [{ name: 'end_call', args: { outcome: 'do_not_call', summary: 'Asked not to be called again.' } }] }]),
+      tools: new FakeToolRunner(), connections: [],
+    });
+    d.start();
+    const t = await d.respond({ text: 'Please do not call me again.', english: 'Please do not call me again.' });
+    expect(t.end?.outcome).toBe('do_not_call_requested');
+    expect(d.result()).toMatchObject({ outcome: 'do_not_call_requested', doNotCall: true });
+  });
+
+  it('maps not_interested by the agent\'s purpose: a support call is resolved, never a declined renewal', async () => {
+    const end = async (purpose: 'support' | 'renewals') => {
+      const d = createPromptedDialogue(promptedInput(promptedAgent({ overview: { purpose } })), {
+        chat: new FakeToolChat([{ text: 'Okay, goodbye.', calls: [{ name: 'end_call', args: { outcome: 'not_interested', summary: '' } }] }]),
+        tools: new FakeToolRunner(), connections: [],
+      });
+      d.start();
+      return (await d.respond({ text: 'No thanks.', english: 'No thanks.' })).end?.outcome;
+    };
+    expect(await end('support')).toBe('support_resolved');
+    expect(await end('renewals')).toBe('not_interested');
+  });
+
+  it('asks for the agent\'s after-call fields with end_call and keeps only values that fit them', async () => {
+    const agent = promptedAgent({
+      afterCall: {
+        fields: [
+          { key: 'reason', label: 'Why they called', type: 'choice', group: 'said', choices: ['Claim', 'Documents'], description: '' },
+          { key: 'resolved', label: 'Answered', type: 'yesno', group: 'assessment', description: '' },
+          { key: 'note', label: 'Note', type: 'text', group: 'said', description: '' },
+          { key: 'when', label: 'When', type: 'date', group: 'said', description: '' },
+        ],
+      },
+    });
+    const chat = new FakeToolChat([{
+      text: 'Goodbye.',
+      calls: [{ name: 'end_call', args: { outcome: 'resolved', summary: 'ok', fields: { reason: 'Claim', resolved: 'yes', note: 'call me on 9876543210', when: 'tomorrow', extra: 'x' } } }],
+    }]);
+    const d = createPromptedDialogue(promptedInput(agent), { chat, tools: new FakeToolRunner(), connections: [] });
+    d.start();
+    await d.respond({ text: 'That is all.', english: 'That is all.' });
+    const endCall = chat.requests[0]!.tools.find((x) => x.name === 'end_call')!;
+    expect(Object.keys((endCall.parameters.properties.fields as { properties: object }).properties)).toEqual(['reason', 'resolved', 'note', 'when']);
+    // a choice not on the list, a date that is not a date and keys the agent does not have are dropped; numbers are masked
+    expect(d.result().fields).toEqual({ reason: 'Claim', resolved: true, note: 'call me on 98XXX XX210' });
+  });
+
+  it('never gives the model a full mobile number the customer read out', async () => {
+    const { d, chat } = dialogue(['Thank you.']);
+    d.start();
+    await d.respond({ text: 'My other number is 98765 43210', english: 'My other number is 98765 43210' });
+    const sent = JSON.stringify(chat.requests[0]!.messages);
+    expect(sent).not.toMatch(/43210/);
+    expect(sent).toMatch(/98XXX XX210/);
+    expect(JSON.stringify(d.transcript())).not.toMatch(/43210/);
+  });
+
+  it('says the disclosure first even when the AI words come late in the opening, and in a call in another language', () => {
+    const late = promptedAgent({ script: { opening: 'Good morning. I am Ria, an AI assistant. This call may be recorded.' } as never });
+    const t = createPromptedDialogue(promptedInput(late), { chat: new FakeToolChat(), tools: new FakeToolRunner(), connections: [] }).start();
+    expect(t.say[0]!.text).toMatch(/^Hello, I am Ria, an AI assistant calling from SSG Insurance Brokers\. Good morning\./);
+    const ta = promptedAgent({ voice: { langs: ['ta'], defaultLang: 'ta' } as never, script: { opening: 'வணக்கம் {{first_name}}.' } as never });
+    const d = createPromptedDialogue(promptedInput(ta, 'ta'), { chat: new FakeToolChat(), tools: new FakeToolRunner(), connections: [] });
+    const first = d.start().say[0]!.text;
+    expect(first).toMatch(/^Hello, I am Ria, an AI assistant/);
+    // the recording notice in the call's language, from the Tamil pack, right after the disclosure
+    expect(first).toMatch(/^Hello, I am Ria, an AI assistant calling from SSG Insurance Brokers\. இந்த அழைப்பு பதிவு செய்யப்படலாம்\. வணக்கம்/);
+    expect(d.flags()).toMatchObject({ ai: true, rec: true });
+  });
 });
 
 describe('getting ready for a prompted call', () => {
@@ -253,7 +326,7 @@ describe('getting ready for a prompted call', () => {
     await expect(preparePrompted(plain, {})).rejects.toBeInstanceOf(PromptedSetupError);
     await expect(preparePrompted(agent, { loadConnections: async () => [lookup], chatFor: () => new FakeToolChat() })).rejects.toThrow(/no longer exists/);
     await expect(preparePrompted(agent, { loadConnections: async () => [{ ...lookup, id: 'cn-5' }], chatFor: () => new FakeToolChat() })).rejects.toThrow(/is not a language model/);
-    expect(NO_MODEL_REASON).toBe('This agent talks with a language model and none is set up: add one under API connections (kind Language model) or set LLM_API_KEY.');
+    expect(NO_MODEL_REASON).toBe('This agent talks with a language model and none is set up: add one under API connections (kind Language model) or set LLM_BASE_URL, LLM_API_KEY and LLM_MODEL on the server.');
   });
 });
 

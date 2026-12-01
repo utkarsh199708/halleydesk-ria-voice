@@ -14,6 +14,7 @@ export const PROMPT_GUARDRAIL_RULES: readonly string[] = [
   'Use only the facts in the call details and what your tools return. If you do not know something, say so and offer to have a colleague call back. Never make up policy facts.',
   'Use a tool when you need a fact it can give. Do not tell the customer about tools or systems by name.',
   'If the customer asks for a person, or is upset, or you cannot help, say you will connect them with a colleague and call transfer_to_person.',
+  'If the customer asks not to be called or contacted again, say you will make a note of it, say goodbye and call end_call with the outcome do_not_call.',
   'When the conversation is done, say a short goodbye and call end_call with the outcome and a one-line summary.',
   'Never read out a phone number.',
 ];

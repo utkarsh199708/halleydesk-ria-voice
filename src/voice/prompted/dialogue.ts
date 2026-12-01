@@ -9,26 +9,34 @@
      end_call and transfer_to_person (a request for a person is honoured on every agent);
    - silence, words that were not understood and a model that fails or is too slow get fixed, polite lines.
 
-   Outcomes. The call record knows only the renewal outcomes (CallOutcomeCode), so the model's end_call
-   outcomes are mapped to the closest ones in END_OUTCOME_CODES: resolved and not_interested close the
-   reminder cycle without a message or a task (not_interested), callback and other give the team a follow-up
-   task (human_followup_needed), a hand over is transferred_to_human. */
+   Outcomes. The model's end_call outcomes become call outcomes (endOutcomeCode): resolved is support_resolved
+   ("Resolved": recorded, and nothing about the renewal changes: no message, no task); not_interested is
+   not_interested (the renewal reminders stop for this cycle), except on a support agent, where it is
+   support_resolved too, since the customer declined nothing about a renewal; do_not_call is
+   do_not_call_requested (the customer goes on the do-not-call list, on every channel); callback and other give
+   the team a follow-up (human_followup_needed); a hand over is transferred_to_human. The after-call fields the
+   model fills with end_call are checked against the agent's list and put on the result as `fields`, which the
+   server sends to the agent's after-call connection.
+
+   The customer's words reach the model with any full mobile number masked, as they are in the transcript. */
 import type { Dialogue, IntentOption, LangCode, SpokenLine, Turn } from '../../core/kernel.js';
-import type { AgentConfig, ResolvedAgent } from '../../core/agents/types.js';
+import type { AgentConfig, AgentPurpose, ResolvedAgent } from '../../core/agents/types.js';
+import { hasAiDisclosure as saysAi } from '../../core/agents/checks.js';
+import { maskNumbersIn } from '../../core/data/phone.js';
 import type { CallFlags, CallOutcomeCode, CallResult, DialogueInput, Stage, TranscriptItem } from '../../core/types.js';
 import { getPack, hasPack, type LineKey } from '../../core/langs/index.js';
 import { errorText, silentLog, type VoiceLog } from '../runtime/log.js';
 import type { ChatMessage, PromptedDeps, ToolCall } from './contracts.js';
-import { checkReply, GUARD_REASON_WORDS, hasAiDisclosure, PROMPT_GUARDRAILS, type GuardReason } from './guardrails.js';
+import { checkReply, GUARD_REASON_WORDS, PROMPT_GUARDRAILS, type GuardReason } from './guardrails.js';
 import { callVars, fillTemplate } from './template.js';
-import { builtinTools, connectionArgs, connectionTools, END_CALL, endCallArgs, parseBuiltinArgs, TRANSFER, transferArgs, type ConnectionTool, type EndOutcome } from './tools.js';
+import { afterCallValues, builtinTools, connectionArgs, connectionTools, END_CALL, endCallArgs, parseBuiltinArgs, TRANSFER, transferArgs, type ConnectionTool, type EndOutcome } from './tools.js';
 
 export const MAX_TOOL_ROUNDS = 3;
 /** the most characters of one tool answer given to the model */
 const TOOL_RESULT_MAX = 4000;
 
 /** the reason a prompted call fails when no language model can be reached (shown on the call record) */
-export const NO_MODEL_REASON = 'This agent talks with a language model and none is set up: add one under API connections (kind Language model) or set LLM_API_KEY.';
+export const NO_MODEL_REASON = 'This agent talks with a language model and none is set up: add one under API connections (kind Language model) or set LLM_BASE_URL, LLM_API_KEY and LLM_MODEL on the server.';
 
 /** the fixed lines of a prompted call in English; other languages use their pack's own wording where it has one */
 export const PROMPTED_LINES = {
@@ -44,11 +52,21 @@ export const PROMPTED_LINES = {
 export const FREE_ANSWER: IntentOption = { id: 'free', label: 'Answer', hint: 'Anything the customer says; the language model answers it.', examples: [] };
 
 export const END_OUTCOME_CODES: Readonly<Record<EndOutcome, CallOutcomeCode>> = {
-  resolved: 'not_interested',
+  resolved: 'support_resolved',
   callback: 'human_followup_needed',
   not_interested: 'not_interested',
+  do_not_call: 'do_not_call_requested',
   other: 'human_followup_needed',
 };
+
+/** the call outcome of the model's end_call outcome on an agent of this purpose (see the top of the file) */
+export function endOutcomeCode(outcome: EndOutcome, purpose: AgentPurpose): CallOutcomeCode {
+  if (outcome === 'not_interested' && purpose === 'support') return 'support_resolved';
+  return END_OUTCOME_CODES[outcome];
+}
+
+/** said after the AI disclosure when an opening line does not say the call may be recorded (English) */
+const RECORDING_NOTICE = 'This call may be recorded.';
 
 /** a model answer that came after the session had moved on (it timed out); it is dropped */
 export class SupersededAnswer extends Error {
@@ -84,7 +102,9 @@ export class PromptedDialogue implements Dialogue {
   private pendingMark: number | null = null;
   private interim: ((line: SpokenLine) => void) | null = null;
   private modelCalls = 0;
-  private readonly r = { humanAsked: false, handover: null as CallResult['handover'], hungUp: false, voicemail: false, intents: [] as string[] };
+  private readonly r = { humanAsked: false, handover: null as CallResult['handover'], hungUp: false, voicemail: false, doNotCall: false, intents: [] as string[] };
+  /** the after-call fields the model gave with end_call, checked */
+  private fields: Record<string, string | number | boolean> = {};
 
   constructor(private readonly input: DialogueInput, private readonly deps: PromptedDeps & { log?: VoiceLog }) {
     const agent = input.agent;
@@ -121,15 +141,24 @@ export class PromptedDialogue implements Dialogue {
     this.stageNow = 'OPENING_IDENTITY';
     let opening = this.fill(this.cfg.script.opening);
     const disclosure = this.fill('Hello, I am {{agent_name}}, an AI assistant' + (this.vars.company ? ' calling from {{company}}' : '') + '.');
+    /* the disclosure comes first on every call, whatever the opening says (a draft on a test call may not have it);
+       in another language a line with the pack's own words for it counts, else the English one is said first */
     if (!opening) {
       opening = disclosure;
       this.note('The agent has no opening line, so Ria said the standard one with the AI disclosure.', 'warn');
-    } else if (this.lang === 'en' && !hasAiDisclosure(opening)) {
+    } else if (!saysAi(firstSentence(opening))) {
       opening = disclosure + ' ' + opening;
-      this.note('The opening line did not say Ria is an AI assistant, so the disclosure was said before it.', 'warn');
+      this.note('The first sentence of the opening line did not say Ria is an AI assistant, so the disclosure was said before it.', 'warn');
+    }
+    /* the recording notice comes before any personal detail: added after the disclosure when the line has none */
+    const notice = this.recordingNotice();
+    if (notice && !this.saysRecorded(opening)) {
+      const [head, rest] = splitFirst(opening);
+      opening = head + ' ' + notice + (rest ? ' ' + rest : '');
+      this.note('The opening line did not say the call may be recorded, so Ria said it after the disclosure.', 'warn');
     }
     this.f.ai = true;
-    this.f.rec = this.lang === 'en' && /\brecord(ed|ing)?\b/i.test(opening);
+    this.f.rec = !!notice || this.saysRecorded(opening);
     const line = this.line('open1', opening, true);
     this.history.push({ role: 'assistant', content: opening });
     return { say: [line], expect: [FREE_ANSWER], listenMs: this.listenMs(), bargeIn: false };
@@ -142,7 +171,8 @@ export class PromptedDialogue implements Dialogue {
 
   async respond(heard: { text: string; english: string; lang?: LangCode }): Promise<Turn> {
     this.live();
-    const text = String(heard.text ?? '').trim() || String(heard.english ?? '').trim();
+    // a number the customer reads out never reaches the model in full (nor the transcript)
+    const text = maskNumbersIn(String(heard.text ?? '').trim() || String(heard.english ?? '').trim());
     if (!text) return this.unclear();
     const gen = ++this.gen;
     this.rollback();
@@ -150,7 +180,7 @@ export class PromptedDialogue implements Dialogue {
     this.r.intents.push(FREE_ANSWER.label);
     this.customerSpoke = true;
     this.silenceN = 0;
-    const english = String(heard.english ?? '').trim();
+    const english = maskNumbersIn(String(heard.english ?? '').trim());
     this.history.push({ role: 'user', content: english && english !== text ? text + '\n(in English: ' + english + ')' : text });
     this.pendingMark = this.history.length;
     let filler = false;
@@ -158,7 +188,7 @@ export class PromptedDialogue implements Dialogue {
       const toolsAllowed = round < MAX_TOOL_ROUNDS;
       const reply = await this.deps.chat.chat({
         messages: [{ role: 'system', content: this.system }, ...this.history],
-        tools: toolsAllowed ? [...this.tools.map((t) => t.spec), ...builtinTools()] : [],
+        tools: toolsAllowed ? [...this.tools.map((t) => t.spec), ...builtinTools(this.cfg.afterCall.fields)] : [],
         maxTokens: this.cfg.voice.llm.maxTokens,
         temperature: this.cfg.voice.llm.temperature,
       });
@@ -190,7 +220,7 @@ export class PromptedDialogue implements Dialogue {
     this.gen++;
     this.rollback();
     if (heard) {
-      this.log.push({ t: 'line', who: 'cust', text: heard, heard: 'Not understood', lang: this.lang });
+      this.log.push({ t: 'line', who: 'cust', text: maskNumbersIn(heard), heard: 'Not understood', lang: this.lang });
       this.customerSpoke = true;
     }
     this.silenceN = 0;
@@ -252,10 +282,15 @@ export class PromptedDialogue implements Dialogue {
   transcript(): TranscriptItem[] { return this.log.map((x) => ({ ...x })); }
   flags(): CallFlags { return { ...this.f, breaches: [...this.breaches] }; }
 
-  result(): CallResult {
+  /** the after-call values the model gave (CallResult has no place for them; the server reads `fields` from the result) */
+  afterCall(): Record<string, string | number | boolean> { return { ...this.fields }; }
+
+  result(): CallResult & { fields?: Record<string, string | number | boolean> } {
     if (!this.done) throw new Error('The call has not ended yet');
     const o = this.done.outcome;
+    const fields = Object.keys(this.fields).length ? { fields: { ...this.fields } } : {};
     return {
+      ...fields,
       outcome: o,
       stage: o === 'transferred_to_human' ? 'WANTS_HUMAN' : this.r.voicemail ? 'VOICEMAIL' : o === 'call_failed' && !this.customerSpoke ? 'OPENING_IDENTITY' : 'CALL_ENDED',
       lang: this.lang,
@@ -266,7 +301,7 @@ export class PromptedDialogue implements Dialogue {
       agreedInsurer: null,
       slot: null,
       channel: null,
-      doNotCall: false,
+      doNotCall: this.r.doNotCall,
       humanAsked: this.r.humanAsked,
       handover: this.r.handover,
       objection: false,
@@ -332,13 +367,20 @@ export class PromptedDialogue implements Dialogue {
     const args = endCallArgs.parse(parseBuiltinArgs(call.arguments));
     const { keep, dropped } = checkReply(text);
     for (const why of dropped) this.breach(why);
-    const summary = args.summary.replace(/\s+/g, ' ').trim();
+    const summary = maskNumbersIn(args.summary.replace(/\s+/g, ' ').trim());
     if (summary) this.note('Summary from ' + (this.vars.agent_name || 'Ria') + ': ' + summary, 'good');
+    this.fields = afterCallValues(this.cfg.afterCall.fields, args.fields);
+    for (const [k, v] of Object.entries(this.fields)) if (typeof v === 'string') this.fields[k] = maskNumbersIn(v);
+    const outcome = endOutcomeCode(args.outcome, this.cfg.overview.purpose);
+    if (outcome === 'do_not_call_requested') {
+      this.r.doNotCall = true;
+      this.note('The customer asked not to be contacted again.', 'warn');
+    }
     const lines = keep.map((s) => this.line('llm', s, true));
     const closing = this.fill(this.cfg.script.closing);
     if (closing) lines.push(this.line('closing', closing, true));
     else if (!lines.length) lines.push(this.line('closing', this.fixed('closing'), false));
-    return this.end(lines, END_OUTCOME_CODES[args.outcome]);
+    return this.end(lines, outcome);
   }
 
   private transferByModel(call: ToolCall, text: string): Turn {
@@ -380,6 +422,20 @@ export class PromptedDialogue implements Dialogue {
   }
 
   private fill(t: string): string { return fillTemplate(t, this.vars); }
+
+  /** the call's recording notice: English, or the first sentence of the pack's open2 line (the script says it there) */
+  private recordingNotice(): string {
+    if (this.lang === 'en' || !hasPack(this.lang)) return RECORDING_NOTICE;
+    const raw = getPack(this.lang).lines.open2;
+    const head = typeof raw === 'string' ? splitFirst(raw)[0] : '';
+    return head && !/\{\{|\[\[/.test(head) ? head : RECORDING_NOTICE;
+  }
+
+  private saysRecorded(text: string): boolean {
+    if (/\brecord(ed|ing)?\b/i.test(text)) return true;
+    const notice = this.recordingNotice();
+    return notice !== RECORDING_NOTICE && text.includes(notice);
+  }
 
   private listenMs(): number { return Math.max(3, this.cfg.conversation.silencePromptSec) * 1000; }
 
@@ -435,6 +491,14 @@ export class PromptedDialogue implements Dialogue {
     this.pendingMark = null;
   }
 }
+
+/** the first sentence of a line, and the rest */
+function splitFirst(text: string): [string, string] {
+  const m = /^(.+?[.!?।])(\s+|$)/su.exec(text.trim());
+  if (!m) return [text.trim(), ''];
+  return [m[1]!, text.trim().slice(m[0].length).trim()];
+}
+const firstSentence = (text: string): string => splitFirst(text)[0];
 
 export function createPromptedDialogue(input: DialogueInput, deps: PromptedDeps & { log?: VoiceLog }): PromptedDialogue {
   return new PromptedDialogue(input, deps);

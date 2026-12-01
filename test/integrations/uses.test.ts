@@ -36,6 +36,13 @@ describe('tool runner', () => {
     expect(r.result).toBe('{"policy":{"status":"active","contact":"98XXX XX210","alt":"98XXX XX210"}}');
   });
 
+  it('never sends a full mobile number the model put in the arguments', async () => {
+    const { ex, seen } = executorWith(() => json({ ok: true }));
+    await createToolRunner({ executor: ex, loadConnection: byId([connection()]) }).run('cn-1', { policy_no: 'reach me on +91 98765 43210' });
+    expect(seen[0]!.url).not.toMatch(/43210/);
+    expect(decodeURIComponent(seen[0]!.url)).toMatch(/98XXX\+XX210|98XXX XX210/);
+  });
+
   it('masks numbers in a text answer and cuts long answers to 4,000 characters', async () => {
     const { ex } = executorWith(() => new Response('call 9876543210 ' + 'x'.repeat(10_000), { headers: { 'content-type': 'text/plain' } }));
     const r = await createToolRunner({ executor: ex, loadConnection: byId([connection()]) }).run('cn-1', { policy_no: 'P1' });
@@ -47,10 +54,10 @@ describe('tool runner', () => {
   it('a failure gives the model the plain sentence; an unknown or llm connection is not available', async () => {
     const { ex } = executorWith(() => json({}, 401));
     const tools = createToolRunner({ executor: ex, loadConnection: byId([connection(), connection({ id: 'cn-2', kind: 'llm' })]) });
-    expect(await tools.run('cn-1', { policy_no: 'P1' })).toEqual({ ok: false, result: 'Answered 401: the key was not accepted.' });
-    expect(await tools.run('cn-9', {})).toEqual({ ok: false, result: 'This tool is not available.' });
-    expect(await tools.run('cn-2', {})).toEqual({ ok: false, result: 'This tool is not available.' });
-    expect(await tools.run('cn-1', {})).toEqual({ ok: false, result: 'The value "policy_no" is required.' });
+    expect(await tools.run('cn-1', { policy_no: 'P1' })).toMatchObject({ ok: false, result: 'Answered 401: the key was not accepted.', error: 'Answered 401: the key was not accepted.', status: 401 });
+    expect(await tools.run('cn-9', {})).toMatchObject({ ok: false, result: 'This tool is not available.', error: 'This tool is not available.' });
+    expect(await tools.run('cn-2', {})).toMatchObject({ ok: false, result: 'This tool is not available.' });
+    expect(await tools.run('cn-1', {})).toMatchObject({ ok: false, result: 'The value "policy_no" is required.', status: null });
   });
 });
 
@@ -164,6 +171,12 @@ describe('after-call results', () => {
     });
   });
 
+  it('reads the fields a prompted call put on its result (end_call), and its outcome', () => {
+    const fromResult = afterCallPayload({ ...report, result: { outcome: 'support_resolved', lang: 'en', fields: { reason: 'Claim', happy: false } } } as never,
+      { agent: { id: 'ag-2', name: 'Customer support', version: 'draft' }, config: cfg });
+    expect(fromResult).toMatchObject({ outcome: 'support_resolved', fields: { reason: 'Claim', happy: false }, agent: { version: 'draft' } });
+  });
+
   it('POSTs the JSON with a signature the receiver can check', async () => {
     const { ex, seen } = executorWith(() => json({ received: true }));
     const r = await sendCallResults({ executor: ex, loadConnection: byId([target]), dataKey: KEY, log: memoryLog().log, now: () => new Date('2026-11-20T04:40:00Z') }, { connectionId: 'cn-5', payload });
@@ -224,13 +237,18 @@ describe('after-call results', () => {
 
   it('finds the agent and version a call ran with from its start record', async () => {
     const s = fakeStore({
-      callStart: { 'C-1': { id: 'C-1', agentId: 'ag-2', agentVersion: 3 }, 'C-2': { id: 'C-2', agentId: 'ag-2', useDraft: true }, 'C-3': { id: 'C-3' } },
-      agent: { 'ag-2': agentDoc() }, agentVersion: { 'ag-2:v3': version }, call: { 'C-1': { summary: 'Will pay today.' } },
+      callStart: { 'C-1': { id: 'C-1', agentId: 'ag-2', agentVersion: 3 }, 'C-2': { id: 'C-2', agentId: 'ag-2', agentVersion: 'draft' }, 'C-3': { id: 'C-3' }, 'C-4': { id: 'C-4' } },
+      // a default renewals agent exists now, but C-3 ran with the built-in script
+      agent: { 'ag-2': agentDoc(), 'ag-1': agentDoc({ id: 'ag-1', draft: { ...cfg, overview: { ...cfg.overview, purpose: 'renewals', isDefault: true } } }) },
+      agentVersion: { 'ag-2:v3': version },
+      call: { 'C-1': { summary: 'Will pay today.', agentId: 'ag-2', agentVersion: 3 }, 'C-4': { summary: '', agentId: 'ag-2', agentVersion: 3 } },
     });
     expect(await findCallAgent(s, 'C-1')).toEqual({ agent: { id: 'ag-2', name: 'Customer support', version: 3 }, config: cfg, summary: 'Will pay today.' });
     expect((await findCallAgent(s, 'C-2'))?.agent).toEqual({ id: 'ag-2', name: 'Support (draft)', version: 'draft' });
-    // no agent on the start record, and no default renewals agent: nothing is sent
+    // no agent on the start record or the call: the built-in script, nothing is sent, whatever the default agent is now
     expect(await findCallAgent(s, 'C-3')).toBeUndefined();
+    // the call record alone is enough
+    expect((await findCallAgent(s, 'C-4'))?.agent).toEqual({ id: 'ag-2', name: 'Customer support', version: 3 });
   });
 
   it('the hook sends only when the agent names a connection, and never throws', async () => {

@@ -98,6 +98,10 @@ export interface NativeOverrides {
   /** runs API connections as a prompted agent's tools (the server's integrations); absent: every tool answers
       that API connections are not connected */
   toolRunner?: ToolRunner;
+  /** the fetch a language-model connection is called with: the integrations' address rules (private addresses
+      refused, connection pinned, no redirects). The server's own LLM_* model is configured by whoever runs the
+      server and does not go through it. */
+  connectionFetch?: typeof fetch;
 }
 
 export function buildNative(config: AppConfig, log: ServerDeps['log'], o: NativeOverrides = {}): BuiltVoice {
@@ -138,7 +142,7 @@ export function buildNative(config: AppConfig, log: ServerDeps['log'], o: Native
   }, {
     voice, stt, nlu, createDialogue, log: voiceLog(log),
     ...perAgent,
-    chatFor: (agent, llm) => promptedChat(config, agent, llm, o.openSecret, logger),
+    chatFor: (agent, llm) => promptedChat(config, agent, llm, o.openSecret, logger, o.connectionFetch),
     ...(o.loadConnections ? { loadConnections: o.loadConnections } : {}),
     ...(o.toolRunner ? { toolRunner: o.toolRunner } : {}),
     // a call that must end early (a speech or voice service failed) says the approved closing line of its language
@@ -218,8 +222,10 @@ export function sarvamPerAgent(config: AppConfig, logger: Logger, serverVoice: V
 }
 
 /** a prompted agent's chat model: its own connection of kind llm, else the server's LLM_* model, else none */
-export function promptedChat(config: AppConfig, agent: ResolvedAgent, llm: ConnectionDoc | null, openSecret: ((sealed: string) => string) | undefined, logger: Logger): ToolChat | null {
+export function promptedChat(config: AppConfig, agent: ResolvedAgent, llm: ConnectionDoc | null, openSecret: ((sealed: string) => string) | undefined, logger: Logger, connectionFetch?: typeof fetch): ToolChat | null {
   if (llm) {
+    /* an administrator typed this address: it is called only under the same address rules as every API connection */
+    if (!connectionFetch) throw new NotConfiguredError('The address checks for API connections (the server\'s integrations)');
     let secret = '';
     if (llm.secretSealed) {
       if (!openSecret) throw new NotConfiguredError('Opening the key of the language model connection (the server\'s DATA_KEY)');
@@ -230,7 +236,7 @@ export function promptedChat(config: AppConfig, agent: ResolvedAgent, llm: Conne
       baseUrl: llm.url, apiKey: secret, model: agent.config.voice.llm.model.trim() || llm.model,
       auth, ...(auth === 'header' ? { headerName: llm.auth.headerName } : {}), headers: llm.headers ?? {},
       // a model answer takes longer than an ordinary API call; the call itself waits at most respondTimeoutMs
-      timeoutMs: Math.max(llm.timeoutMs ?? 0, 10_000), providerName: llm.name, logger,
+      timeoutMs: Math.max(llm.timeoutMs ?? 0, 10_000), providerName: llm.name, logger, fetch: connectionFetch,
     });
   }
   const own = config.voice.llm;

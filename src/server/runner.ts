@@ -53,6 +53,13 @@ export function readableZodError(err: ZodError): string {
   return 'Please check the request. ' + parts.join('; ') + '.';
 }
 
+/* The agent builder's commands read a record and write it back (agents.update checks the draft revision it was
+   given; publish numbers the next version; connections.remove checks that no agent uses it). On PostgreSQL two of
+   them at once in READ COMMITTED would both pass their check and the second would overwrite the first, so they
+   take one transaction lock between them and run one at a time. They are rare, so one lock is enough. */
+const SERIAL_AREAS = ['agents.', 'connections.'];
+export const serialLock = (name: string): string | null => (SERIAL_AREAS.some((p) => name.startsWith(p)) ? 'commands:agent-builder' : null);
+
 const digest = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).digest('hex').slice(0, 32);
 
 /* Keys make a retried command unable to double what reaches a customer: while the first
@@ -93,7 +100,9 @@ export function createRunner(deps: RunnerDeps): PlatformRunner {
     const now = deps.now();
     const at = istIso(now);
     const touches = new Touches();
+    const lock = serialLock(name);
     const out = await deps.db.tx(async (db) => {
+      if (lock) await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [lock]);
       const store = new PgStore(db, { ...storeOpts, track: touches });
       const jobs = new PgJobQueue(db);
       const rules = await store.rules();

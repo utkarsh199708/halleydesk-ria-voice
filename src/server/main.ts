@@ -18,6 +18,7 @@ import { checkVaultKey, createVault } from './vault.js';
 import { ensureRules } from './wiring/rules.js';
 import { createSecrets } from './secrets.js';
 import { seedAgents } from './demo/agents.js';
+import { SARVAM_STT_DEFAULT_MODEL } from '../voice/providers/sarvam/stt.js';
 import { agentEnvOf, stateWithAgentEnv } from './state/index.js';
 
 const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
@@ -66,7 +67,8 @@ async function main(): Promise<void> {
   const browserDemo = config.demo && v.mode === 'native' && v.carrier === 'livekit' && (v.livekit?.mode ?? 'browser') === 'browser';
   const runner = createRunner({ db, commands: compose.commands, bus, now, defaultRules, secrets: createSecrets(config.dataKey!), ...(browserDemo ? { browserDemo } : {}) });
   /* the sample agents (and in demo mode the sample API connection), when there is no agent yet */
-  if (await seedAgents(db, { demo: config.demo, now: now(), defaultRules })) log.info('Added the sample agents "Motor renewals" (published, the default for renewal calls) and "Customer support" (a draft).');
+  const sampleVoice = { tts: { model: v.ttsModel, speaker: v.ttsSpeaker, pace: v.ttsPace }, sttModel: SARVAM_STT_DEFAULT_MODEL };
+  if (await seedAgents(db, { demo: config.demo, now: now(), defaultRules, voice: sampleVoice })) log.info('Added the sample agents "Motor renewals" (published, the default for renewal calls) and "Customer support" (a draft).');
   const auth = createAuth({ db, now, record: runner.record });
 
   const admin = await auth.ensureAdmin(config.bootstrapAdmin);

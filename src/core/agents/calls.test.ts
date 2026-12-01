@@ -96,6 +96,29 @@ describe('the agent on a call', () => {
     expect(await code(exec(startCallCommand, s.as(ADMIN, true), { policyNo: ANITHA, useDraft: true }))).toBe('bad_request');
   });
 
+  it('outside calling hours, a call a person starts in the browser demo still goes, with a chosen agent or its draft; nowhere else', async () => {
+    const s = await seeded();
+    await publishSupport(s);
+    const late = new Date('2026-11-23T22:30:00+05:30');
+    const at = (actor: Actor, browserDemo: boolean) => { const t = s.as(actor, browserDemo); t.ctx.now = late; return t; };
+    const draft = await exec(startCallCommand, at(ADMIN, true), { policyNo: REVATHI, agentId: 'ag-2', useDraft: true });
+    expect(await s.store.get('callStart', draft.callId)).toMatchObject({ agentId: 'ag-2', agentVersion: 'draft' });
+    const input = await buildDialogueInput({ ...s.w.ctx(ADMIN).ctx, now: late }, s.w.policy('00107'), { callId: draft.callId });
+    // the record still says it was outside the calling hours
+    expect(input.checks).toEqual({ dnc: true, window: false });
+    const live = await exec(startCallCommand, at(DEEPA, true), { policyNo: ANITHA, agentId: 'ag-2' });
+    expect(await s.store.get('callStart', live.callId)).toMatchObject({ agentId: 'ag-2', agentVersion: 1 });
+    // a real deployment (no browser demo): the calling hours stop it, with or without an agent
+    const real = await seeded();
+    await publishSupport(real);
+    for (const args of [{ policyNo: REVATHI }, { policyNo: ANITHA, agentId: 'ag-2' }]) {
+      const t = real.as(DEEPA, false); t.ctx.now = late;
+      const err = await exec(startCallCommand, t, args).catch(e => e);
+      expect(err.code).toBe('blocked');
+      expect(err.message).toMatch(/calling hours/i);
+    }
+  });
+
   it('refuses an agent with no live version, an archived agent, an unknown one, and a POSP choosing one', async () => {
     const s = await seeded();
     let err = await exec(startCallCommand, s.as(DEEPA), { policyNo: REVATHI, agentId: 'ag-2' }).catch(e => e);

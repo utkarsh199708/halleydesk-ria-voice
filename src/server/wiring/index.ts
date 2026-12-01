@@ -112,6 +112,7 @@ export async function createOperationsWith(deps: ServerDeps, o: OpsOverrides = {
       loadConnections: (ids) => deps.runner.read(async (s) => (await Promise.all(ids.map((id) => s.get('connection', id)))).filter((c) => !!c)),
       openSecret: integrations.openSecret,
       toolRunner: integrations.tools,
+      connectionFetch: integrations.guardedFetch,
     });
     runtime = built.runtime; voiceHttp = built.http; voiceChecks = built.checks; native = true;
     closeVoice = () => built.native!.close();

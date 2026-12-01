@@ -15,7 +15,9 @@ import { agentConfigSchema, type AgentConfig, type AgentDoc, type AgentVersionDo
     request runner treats host localhost with a path under /api/sample/ as the server itself. */
 export const SAMPLE_CONNECTION_URL = 'http://localhost/api/sample/policy-lookup';
 
-export const SUPPORT_OPENING = 'Hello {{first_name}}, this is {{agent_name}}, an AI assistant from {{company}}. This call may be recorded. How can I help you with your policy today?';
+/* the AI disclosure first, then the recording notice, then who Ria is speaking to: no personal detail (not even the
+   customer's name) before the recording notice, as on the approved script */
+export const SUPPORT_OPENING = 'Hello, this is {{agent_name}}, an AI assistant from {{company}}. This call may be recorded. Am I speaking with {{customer_name}}?';
 
 export const SUPPORT_PROMPT = `You are {{agent_name}}, an AI assistant on the customer support line of {{company}}, an insurance broker for motor insurance in India. You are speaking on the phone with {{customer_name}}. Their policy number is {{policy_no}}, the insurer is {{insurer}} and the vehicle registration is {{vehicle_no}}.
 
@@ -42,7 +44,10 @@ Handing over to a person:
 
 export const SUPPORT_CLOSING = 'Thank you for calling {{company}}. Have a good day.';
 
-function motorRenewals(rules: Rules): AgentConfig {
+/** the speech settings the server runs with today, so the sample renewals agent changes nothing on an upgrade */
+export interface SampleVoice { tts?: { model: string; speaker: string; pace: number }; sttModel?: string }
+
+function motorRenewals(rules: Rules, sv: SampleVoice = {}): AgentConfig {
   const langs = rules.languages.enabled.map(l => String(l).toLowerCase()).filter(hasPack);
   const d = defaultAgentConfig('renewals', 'scripted', 'Motor renewals', { langs, defaultLang: String(rules.languages.default || BASE_LANG).toLowerCase() });
   return agentConfigSchema.parse({
@@ -50,8 +55,8 @@ function motorRenewals(rules: Rules): AgentConfig {
     overview: { ...d.overview, description: 'Calls customers whose motor policy is about to end, with the approved renewal script.', isDefault: true, tags: ['renewals'] },
     voice: {
       ...d.voice,
-      stt: { provider: 'sarvam', model: 'saaras:v3', mode: 'transcribe', keyTerms: [] },
-      tts: { provider: 'sarvam', model: 'bulbul:v3', speaker: 'ishita', pace: 1 },
+      stt: { provider: 'sarvam', model: sv.sttModel || 'saaras:v3', mode: 'transcribe', keyTerms: [] },
+      tts: { provider: 'sarvam', model: sv.tts?.model || 'bulbul:v3', speaker: sv.tts?.speaker || 'ishita', pace: sv.tts?.pace ?? 1 },
     },
   });
 }
@@ -86,7 +91,7 @@ export interface SampleSet { agents: AgentDoc[]; versions: AgentVersionDoc[]; co
  * Add the sample agents (and in demo mode the sample connection) when no agent exists yet. Returns what was added,
  * or null when there were agents already. Ids come from the store's counters, as the commands make them.
  */
-export async function sampleAgents(store: Store, rules: Rules, now: Date, o: { demo: boolean; by?: string }): Promise<SampleSet | null> {
+export async function sampleAgents(store: Store, rules: Rules, now: Date, o: { demo: boolean; by?: string; voice?: SampleVoice }): Promise<SampleSet | null> {
   if ((await store.list('agent', { limit: 1 })).length) return null;
   const at = istIso(now);
   const by = o.by ?? 'Automatic';
@@ -105,7 +110,7 @@ export async function sampleAgents(store: Store, rules: Rules, now: Date, o: { d
     out.connections.push(c);
   }
 
-  const renewals = motorRenewals(rules);
+  const renewals = motorRenewals(rules, o.voice);
   const rid = 'ag-' + (await store.nextId('agent'));
   const r: AgentDoc = { id: rid, status: 'active', draft: renewals, draftRev: 1, draftEditedAt: at, draftEditedBy: by, liveVersion: 1, lastVersion: 1, createdAt: at, createdBy: by };
   const rv: AgentVersionDoc = { id: versionId(rid, 1), agentId: rid, version: 1, config: structuredClone(renewals), publishedAt: at, publishedBy: by, note: 'The approved renewal script, as the product came.' };

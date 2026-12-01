@@ -34,6 +34,9 @@ export type OutcomeCode =
   | 'call_failed'
   /** a member of staff stopped the call from the Live call screen: not the customer hanging up */
   | 'stopped_by_team'
+  /** a prompted agent's call that dealt with what the customer called about (a support question): recorded with
+      the policy, and nothing about the renewal changes (no message, no task, no change to the lead or its reminders) */
+  | 'support_resolved'
   | 'paid';
 /** outcomes the script can end a call with ('paid' belongs to a lead; 'stopped_by_team' is decided by the server from calls.stop) */
 export type CallOutcomeCode = Exclude<OutcomeCode, 'paid' | 'stopped_by_team'>;
@@ -55,8 +58,8 @@ export interface OutcomeInfo {
   label: string;
   /** lead temperature the outcome gives */
   temp: LeadTemp;
-  /** policy status the outcome sets */
-  status: PolicyStatus;
+  /** policy status the outcome sets; null: the policy keeps the status it has */
+  status: PolicyStatus | null;
   next: NextAction;
   /** false only when nobody answered */
   connected: boolean;
@@ -79,6 +82,7 @@ export const OUTCOMES: Readonly<Record<OutcomeCode, OutcomeInfo>> = {
   no_answer_voicemail:       { label: 'No answer',               temp: 'warm',   status: 'No answer',               next: 'retry_per_cadence',   connected: false, tone: 'warm' },
   call_failed:               { label: 'Call dropped',            temp: 'warm',   status: 'Call dropped',            next: 'retry_per_cadence',   connected: true,  tone: 'warm' },
   stopped_by_team:           { label: 'Stopped by your team',    temp: 'warm',   status: 'Call stopped',            next: 'retry_per_cadence',   connected: true,  tone: 'warm' },
+  support_resolved:          { label: 'Resolved',                temp: 'warm',   status: null,                      next: 'none',                connected: true,  tone: 'none' },
   paid:                      { label: 'Renewed (paid)',          temp: 'closed', status: 'Renewed',                 next: 'none',                connected: true,  tone: 'won' },
 };
 export const OUTCOME_CODES = Object.keys(OUTCOMES) as OutcomeCode[];

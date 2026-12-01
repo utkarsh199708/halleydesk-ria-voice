@@ -20,7 +20,7 @@ describe('sample agents', () => {
     expect(first!.connections.map(c => [c.id, c.name, c.kind, c.method, c.url])).toEqual([['cn-1', 'Policy lookup (sample)', 'http', 'GET', SAMPLE_CONNECTION_URL]]);
     const support = first!.agents[1].draft;
     expect(support.tools.connectionIds).toEqual(['cn-1']);
-    expect(support.script.opening).toBe('Hello {{first_name}}, this is {{agent_name}}, an AI assistant from {{company}}. This call may be recorded. How can I help you with your policy today?');
+    expect(support.script.opening).toBe('Hello, this is {{agent_name}}, an AI assistant from {{company}}. This call may be recorded. Am I speaking with {{customer_name}}?');
     expect(templateVars(support.script.prompt)).toEqual(expect.arrayContaining(['customer_name', 'policy_no', 'insurer', 'vehicle_no']));
 
     // neither needs fixing before it is published
@@ -30,6 +30,12 @@ describe('sample agents', () => {
     expect(await sampleAgents(w.store, rules, NOW, { demo: true })).toBeNull();
     expect(await w.store.list('agent')).toHaveLength(2);
     expect(await w.store.list('connection')).toHaveLength(1);
+  });
+
+  it('takes the speech settings the server runs with, so an upgrade changes nothing on renewal calls', async () => {
+    const w = world();
+    const r = await sampleAgents(w.store, await w.store.rules(), NOW, { demo: false, voice: { tts: { model: 'bulbul:v2', speaker: 'anushka', pace: 1.1 }, sttModel: 'saaras:v4' } });
+    expect(r!.agents[0].draft.voice).toMatchObject({ stt: { model: 'saaras:v4' }, tts: { model: 'bulbul:v2', speaker: 'anushka', pace: 1.1 } });
   });
 
   it('a real installation gets the agents without the sample connection', async () => {

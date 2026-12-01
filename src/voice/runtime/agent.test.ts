@@ -165,7 +165,7 @@ describe('a prompted agent\'s call', () => {
     ]);
     expect(runner.runs.map((x) => x.connectionId)).toEqual(['cn-1']);
     expect(r.usage.llmCalls).toBe(3);
-    expect(r.result).toMatchObject({ outcome: 'not_interested', stage: 'CALL_ENDED' });
+    expect(r.result).toMatchObject({ outcome: 'support_resolved', stage: 'CALL_ENDED' });
     expect(r.flags).toMatchObject({ ai: true, nopay: true, breaches: [] });
     // the transcript is in order and timed: the filler after the question and before the answer
     const items = r.transcript.filter((t) => t.t === 'line');

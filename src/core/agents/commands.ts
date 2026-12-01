@@ -155,6 +155,15 @@ export const rollbackAgent = defineCommand({
     const v = await ctx.store.get('agentVersion', versionId(doc.id, a.version));
     if (!v) throw new CommandError('not_found', nameOf(doc) + ' has no version ' + a.version + '. Choose one of its published versions.');
     if (doc.liveVersion === a.version) return { liveVersion: a.version };
+    if (doc.status === 'archived') throw new CommandError('blocked', nameOf(doc) + ' is archived. Restore it before choosing its live version.');
+    /* an API connection the older version uses may have been removed since (removal checks only the draft and the
+       live version): such a version cannot run, so it is not made live */
+    const missing: string[] = [];
+    for (const id of connectionIdsOf(v.config)) if (!(await ctx.store.get('connection', id))) missing.push(id);
+    if (missing.length) {
+      throw new CommandError('blocked', 'Version ' + a.version + ' of ' + nameOf(doc) + ' uses ' + (missing.length > 1 ? 'API connections that were' : 'an API connection that was') +
+        ' removed since (' + missing.join(', ') + '), so it cannot be made live. Choose another version, or change the draft and publish it.', { missing });
+    }
     const was = doc.liveVersion;
     doc.liveVersion = a.version;
     await ctx.store.put('agent', doc.id, doc);
@@ -241,6 +250,11 @@ export async function connectionUsers(store: Ctx['store'], connectionId: string)
     }
   }
   return out;
+}
+
+/** every API connection a configuration names */
+export function connectionIdsOf(c: AgentConfig): string[] {
+  return [...new Set([c.voice.llm.connectionId, c.inputs.callStartApi.connectionId, c.afterCall.sendToConnectionId, ...c.tools.connectionIds].filter(Boolean))];
 }
 
 export function usesConnection(c: AgentConfig, id: string): boolean {

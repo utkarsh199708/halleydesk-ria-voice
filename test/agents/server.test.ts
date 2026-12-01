@@ -54,3 +54,28 @@ describe.each(engines)('agent builder on $name', (engine) => {
     expect(await new PgStore(db).list('connection')).toHaveLength(1);
   });
 });
+
+describe.each(engines)('agent builder commands at the same time on $name', (engine) => {
+  const dbs: PlatformDb[] = [];
+  afterAll(async () => { for (const d of dbs) await d.close(); });
+
+  it('two saves of the same draft revision: one is saved, the other is refused as a conflict; two publishes make two versions', async () => {
+    const db = await engine.open(); dbs.push(db);
+    await seedAgents(db, { demo: true, now: FIXED_NOW, defaultRules });
+    const runner = createRunner({ db, commands, bus: createBus(), now: () => FIXED_NOW, defaultRules, secrets: createSecrets(TEST_KEY) });
+    const store = new PgStore(db, { defaultRules });
+    const before = (await store.get('agent', 'ag-1'))!;
+    const save = (desc: string) => runner.run('agents.update', { id: 'ag-1', rev: before.draftRev, patch: { overview: { ...before.draft.overview, description: desc } } }, admin);
+    const results = await Promise.allSettled([save('first'), save('second')]);
+    expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1);
+    const refused = results.find(r => r.status === 'rejected') as PromiseRejectedResult;
+    expect(String(refused.reason.message)).toMatch(/saved changes to Motor renewals after you opened it/);
+    expect((await store.get('agent', 'ag-1'))!.draftRev).toBe(before.draftRev + 1);
+
+    const publish = () => runner.run('agents.publish', { id: 'ag-1' }, admin);
+    const pubs = await Promise.allSettled([publish(), publish()]);
+    // the first publishes version 2; the second finds the draft the same as live version 2 and is refused
+    expect(pubs.map(p => p.status).sort()).toEqual(['fulfilled', 'rejected']);
+    expect((await store.list('agentVersion')).map(v => v.id).sort()).toEqual(['ag-1:v1', 'ag-1:v2']);
+  });
+});

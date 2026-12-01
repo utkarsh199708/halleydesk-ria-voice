@@ -6,6 +6,10 @@ import { NotConfiguredError, type SpeechToText, type Voice } from '../../src/voi
 import { OpenAiToolChat, SarvamSpeechToText } from '../../src/voice/providers/index.js';
 import { llmConnection, promptedAgent } from '../../src/voice/prompted/testkit.js';
 import { testConfig } from './helpers.js';
+import { createGuardedFetch } from '../../src/server/integrations/http-tool.js';
+
+/** stands in for the integrations' guarded fetch; never called in these tests */
+const noFetch = (async () => { throw new Error('no network in tests'); }) as unknown as typeof fetch;
 
 const quiet = { debug() {}, info() {}, warn() {}, error() {} };
 const serverVoice = { lineAudio: async () => { throw new Error('unused'); }, prewarm() {}, supports: () => true } as Voice;
@@ -46,17 +50,38 @@ describe('an agent\'s own voice and speech to text', () => {
 describe('a prompted agent\'s language model', () => {
   it('uses the agent\'s connection of kind llm, its key opened with the server\'s key', () => {
     const opened: string[] = [];
-    const chat = promptedChat(config(), promptedAgent(), llmConnection('cn-5'), (s) => { opened.push(s); return 'sk-open'; }, quiet);
+    const chat = promptedChat(config(), promptedAgent(), llmConnection('cn-5'), (s) => { opened.push(s); return 'sk-open'; }, quiet, noFetch);
     expect(chat).toBeInstanceOf(OpenAiToolChat);
     expect(opened).toEqual(['sealed:sk-test']);
     // the agent names its model; the connection's own model is used when it does not
     expect(chat!.name).toBe('Our model:test-model');
-    const own = promptedChat(config(), promptedAgent({ voice: { llm: { connectionId: 'cn-5', model: '' } } as never }), llmConnection('cn-5'), () => 'k', quiet);
+    const own = promptedChat(config(), promptedAgent({ voice: { llm: { connectionId: 'cn-5', model: '' } } as never }), llmConnection('cn-5'), () => 'k', quiet, noFetch);
     expect(own!.name).toBe('Our model:conn-model');
   });
 
   it('cannot open a sealed key without the server\'s opener', () => {
-    expect(() => promptedChat(config(), promptedAgent(), llmConnection('cn-5'), undefined, quiet)).toThrow(NotConfiguredError);
+    expect(() => promptedChat(config(), promptedAgent(), llmConnection('cn-5'), undefined, quiet, noFetch)).toThrow(NotConfiguredError);
+    // nor call an administrator's address without the address checks of API connections
+    expect(() => promptedChat(config(), promptedAgent(), llmConnection('cn-5'), () => 'k', quiet)).toThrow(NotConfiguredError);
+  });
+
+  it('calls a language-model connection only under the address rules: a private address is refused, nothing is sent, the key is not in the error', async () => {
+    const sent: string[] = [];
+    const spy = (async (u: string) => { sent.push(String(u)); return new Response('{}'); }) as unknown as typeof fetch;
+    const guarded = createGuardedFetch({ demo: false, resolveHost: async () => ['169.254.169.254'], fetchImpl: spy });
+    const chat = promptedChat(config(), promptedAgent(), llmConnection('cn-5', { url: 'https://metadata.example.in/v1' }), () => 'sk-secret-123', quiet, guarded)!;
+    const err = await chat.chat({ messages: [{ role: 'user', content: 'hi' }], tools: [], maxTokens: 50, temperature: 0 }).catch((e: Error) => e);
+    expect(String((err as Error).message)).toMatch(/private network/);
+    expect(String((err as Error).message)).not.toMatch(/sk-secret-123/);
+    expect(sent).toEqual([]);
+    // outside demo mode only https; an address with a key in it is refused
+    const plain = createGuardedFetch({ demo: false, fetchImpl: spy });
+    await expect(plain('http://llm.example.in/v1/chat/completions')).rejects.toThrow(/Only https/);
+    await expect(plain('https://u:p@llm.example.in/v1')).rejects.toThrow(/not in the address/);
+    await expect(createGuardedFetch({ demo: false, resolveHost: async () => ['::ffff:10.0.0.1'], fetchImpl: spy })('https://x.example.in/')).rejects.toThrow(/private network/);
+    const ok = createGuardedFetch({ demo: false, resolveHost: async () => ['93.184.216.34'], fetchImpl: spy });
+    await ok('https://llm.example.in/v1/chat/completions', { method: 'POST' });
+    expect(sent).toEqual(['https://llm.example.in/v1/chat/completions']);
   });
 
   it('falls back to the server\'s LLM_* model, and has none when that is not set', () => {

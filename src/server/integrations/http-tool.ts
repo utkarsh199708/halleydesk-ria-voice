@@ -193,6 +193,34 @@ export function pinnedFetch(addresses: string[]): typeof fetch {
   return pinned as typeof fetch;
 }
 
+/** a request to an address the guard refused; the message is one plain sentence and names no secret */
+export class RefusedAddressError extends Error {
+  constructor(message: string) { super(message); this.name = 'RefusedAddressError'; }
+}
+
+/**
+ * fetch with the same address rules as the executor, for requests the executor does not make itself (a prompted
+ * agent's language-model connection, called by the voice runtime's chat client): https only outside demo mode, no
+ * private, loopback, link-local or metadata address, the connection pinned to the checked addresses, and no
+ * redirects followed. Refusals throw RefusedAddressError.
+ */
+export function createGuardedFetch(o: { demo: boolean; resolveHost?: (host: string) => Promise<string[]>; fetchImpl?: typeof fetch }): typeof fetch {
+  const resolveHost = o.resolveHost ?? systemResolve;
+  const guarded = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new RefusedAddressError('Only http and https addresses can be called.');
+    if (!o.demo && url.protocol !== 'https:') throw new RefusedAddressError('Only https addresses can be called. Use an address that starts with https://.');
+    if (url.username || url.password) throw new RefusedAddressError('Put the key in the connection\'s key setting, not in the address.');
+    const host = url.hostname.replace(/^\[|\]$/g, '');
+    const addresses = isIP(host) ? [host] : await resolveHost(host);
+    if (!addresses.length) throw new RefusedAddressError(`The address ${host} could not be found.`);
+    if (addresses.some((a) => blockedReason(a) !== null)) throw new RefusedAddressError('This address is on a private network and cannot be called.');
+    const doFetch = o.fetchImpl ?? pinnedFetch(addresses);
+    return doFetch(url.toString(), { ...init, redirect: 'manual' });
+  };
+  return guarded as typeof fetch;
+}
+
 /** reads at most `max` bytes of the answer and stops there */
 async function readCapped(res: Response, max: number): Promise<{ text: string; truncated: boolean }> {
   if (!res.body) return { text: '', truncated: false };

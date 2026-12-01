@@ -125,28 +125,20 @@ export interface FinishedCallAgent {
   summary?: string;
 }
 
-/* The agent a call ran with is read from the call's start record. The field names follow the
-   agent builder's CallStart additions (agentId, agentVersion, useDraft); a start without an
-   agent ran with the default renewals agent's live version, when there is one. */
+/* The agent a call ran with: the call record's agentId and agentVersion (applyReport copies them from the call's
+   start record), else the start record itself. A call with neither ran with the built-in script and has no agent,
+   so nothing is sent: the default agent is never guessed afterwards, since it may have changed since the call. */
 export async function findCallAgent(store: Store, callId: string): Promise<FinishedCallAgent | undefined> {
-  const start = (await store.get('callStart', callId)) as (Record<string, unknown> & { agentId?: unknown; agentVersion?: unknown; useDraft?: unknown }) | undefined;
-  let agent: AgentDoc | undefined;
-  if (start && typeof start.agentId === 'string' && start.agentId) agent = await store.get('agent', start.agentId);
-  else {
-    const all = await store.list('agent');
-    agent = all.find((a) => a.status === 'active' && a.draft.overview.isDefault && a.draft.overview.purpose === 'renewals' && a.liveVersion !== null);
-  }
+  const call = await store.get('call', callId);
+  const start = await store.get('callStart', callId);
+  const agentId = call?.agentId ?? start?.agentId;
+  if (!agentId) return undefined;
+  const agent: AgentDoc | undefined = await store.get('agent', agentId);
   if (!agent) return undefined;
-  let version: number | 'draft';
-  if (start?.useDraft === true || start?.agentVersion === 'draft') version = 'draft';
-  else if (typeof start?.agentVersion === 'number') version = start.agentVersion;
-  else if (agent.liveVersion !== null) version = agent.liveVersion;
-  else version = 'draft';
-  let config: AgentConfig | undefined;
-  if (version === 'draft') config = agent.draft;
-  else config = (await store.get('agentVersion', `${agent.id}:v${version}`))?.config;
+  const version: number | 'draft' | undefined = call?.agentId ? call.agentVersion : start?.agentVersion;
+  if (version === undefined) return undefined;
+  const config: AgentConfig | undefined = version === 'draft' ? agent.draft : (await store.get('agentVersion', `${agent.id}:v${version}`))?.config;
   if (!config) return undefined;
-  const call = (await store.get('call', callId)) as { summary?: unknown } | undefined;
   const summary = typeof call?.summary === 'string' && call.summary ? maskPhoneNumbers(call.summary).slice(0, 2000) : undefined;
   return { agent: { id: agent.id, name: config.overview.name, version }, config, ...(summary ? { summary } : {}) };
 }

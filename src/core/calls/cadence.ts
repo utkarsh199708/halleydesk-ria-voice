@@ -69,8 +69,11 @@ export function milestones(policy: Policy, rules: Rules): Milestone[] {
   return out;
 }
 
+/** a support call (outcome support_resolved) is not a renewal reminder: it neither uses up nor ends one */
+const renewalCall = (c: Pick<CallRecord, 'outcome'>): boolean => c.outcome !== 'support_resolved';
+
 function callsIn(m: Milestone, calls: readonly CallRecord[]): CallRecord[] {
-  return calls.filter(c => { const d = istDate(c.at); return d >= m.start && d < m.end; });
+  return calls.filter(c => { const d = istDate(c.at); return renewalCall(c) && d >= m.start && d < m.end; });
 }
 function before(d: number): string { return d === 1 ? '1 day before expiry' : d + ' days before expiry'; }
 function milestoneWords(m: Milestone, rules: Rules): string {
@@ -110,7 +113,7 @@ export function planNext(policy: Policy, lead: Lead | null, calls: readonly Call
   const why = noCallReason(p, rules, now, calls);
   if (why && why.code !== 'call_limit') return null;
   const mayCall = !why;
-  const sorted = [...calls].sort(byTime);
+  const sorted = calls.filter(renewalCall).sort(byTime);
   const fit = (a: PlannedAction | null): PlannedAction | null => (a && istDate(a.at) > p.expiry ? null : a);
   if (p.callbackAt && mayCall) {
     const cb = planCallback(p, sorted, rules, now);

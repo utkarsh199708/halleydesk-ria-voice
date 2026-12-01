@@ -40,7 +40,7 @@ const z = (): Money => ({ n: 0, prem: 0 });
 export const BREAKDOWN: readonly (readonly [string, string])[] = [
   ['renewal_agreed', 'Renewal agreed'], ['alternative_quote_chosen', 'Chose another quote'], ['callback_requested', 'Callback requested'],
   ['human_followup_needed', 'Advisor to follow up'], ['transferred_to_human', 'Transferred to a person'], ['person_unavailable', 'Person unavailable'],
-  ['already_renewed_elsewhere', 'Renewed elsewhere'], ['vehicle_sold', 'Vehicle sold'], ['not_interested', 'Not interested'], ['stopped_by_team', 'Stopped by your team'], ['other', 'Other: do not call, wrong number, dropped'],
+  ['already_renewed_elsewhere', 'Renewed elsewhere'], ['vehicle_sold', 'Vehicle sold'], ['not_interested', 'Not interested'], ['stopped_by_team', 'Stopped by your team'], ['support_resolved', 'Resolved (support calls)'], ['other', 'Other: do not call, wrong number, dropped'],
 ];
 
 export interface StaffPaymentRow { policyNo: string; name: string; amount: number; ref: string | null; by: string | null; time: string | null }

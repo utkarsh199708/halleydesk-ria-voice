@@ -16,6 +16,9 @@ import { ProviderError, requestWithRetry } from '../http.js';
 import { baseUrl, requireKey, type SarvamCommon } from './config.js';
 import { base, fromSarvamCode, SARVAM_STT_LANGS, toSarvamCode } from './languages.js';
 
+/** the model the server's speech to text uses when nothing else is chosen */
+export const SARVAM_STT_DEFAULT_MODEL = 'saaras:v4';
+
 export interface SarvamSttOptions extends SarvamCommon {
   model?: string;
   /** 'english' = one request; 'both' = also the customer's own script, billed twice */
@@ -43,7 +46,7 @@ export class SarvamSpeechToText implements SpeechToText {
   private readonly o: Required<Pick<SarvamSttOptions, 'model' | 'output' | 'language' | 'uploadRate'>> & SarvamSttOptions;
 
   constructor(options: SarvamSttOptions) {
-    this.o = { model: 'saaras:v4', output: 'both', language: 'detect', uploadRate: 8000, ...options };
+    this.o = { model: SARVAM_STT_DEFAULT_MODEL, output: 'both', language: 'detect', uploadRate: 8000, ...options };
     if (this.o.keyterms && (this.o.keyterms.length > 50 || this.o.keyterms.some(k => !k || k.length > 64))) {
       throw new RangeError('Sarvam keyterms: at most 50 terms of at most 64 characters each');
     }

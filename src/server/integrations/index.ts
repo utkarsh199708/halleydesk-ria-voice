@@ -8,10 +8,10 @@ import { NotConfiguredError } from '../../voice/contracts.js';
 import type { AppConfig } from '../contracts.js';
 import { createAfterCallHook } from './after-call.js';
 import type { CallStartDeps } from './call-start.js';
-import { createHttpExecutor, type ExecLog, type HttpExecutor } from './http-tool.js';
+import { createGuardedFetch, createHttpExecutor, type ExecLog, type HttpExecutor } from './http-tool.js';
 import { createToolRunner, type ToolRunner } from './tool-runner.js';
 
-export { createHttpExecutor, checkArgs, MAX_RESPONSE_BYTES } from './http-tool.js';
+export { createHttpExecutor, createGuardedFetch, checkArgs, MAX_RESPONSE_BYTES, RefusedAddressError } from './http-tool.js';
 export type { ExecConnection, ExecOptions, ExecResult, HttpExecutor, HttpExecutorDeps } from './http-tool.js';
 export { createToolRunner, MAX_TOOL_RESULT_CHARS } from './tool-runner.js';
 export type { ToolRunner, ToolRunResult } from './tool-runner.js';
@@ -64,6 +64,8 @@ export interface Integrations extends CallStartDeps {
   loadConnection(id: string): Promise<ConnectionDoc | undefined>;
   /** opens a connection's sealed key (for the voice runtime's language-model connections) */
   openSecret(sealed: string): string;
+  /** fetch under the executor's address rules, for a prompted agent's language-model connection */
+  guardedFetch: typeof fetch;
 }
 
 /** where this server answers itself (the demo sample endpoint), and the host names that mean it */
@@ -83,5 +85,6 @@ export async function createIntegrations(o: IntegrationOptions): Promise<Integra
   const afterCall = o.config.dataKey
     ? createAfterCallHook({ executor, read: o.read, dataKey: o.config.dataKey, log: o.log, now: o.now, ...(o.record ? { record: o.record } : {}), ...(o.sleep ? { sleep: o.sleep } : {}) })
     : async () => undefined;
-  return { executor, tools: createToolRunner({ executor, loadConnection }), afterCall, loadConnection, openSecret };
+  const guardedFetch = createGuardedFetch({ demo: o.config.demo, ...(o.resolveHost ? { resolveHost: o.resolveHost } : {}), ...(o.fetchImpl ? { fetchImpl: o.fetchImpl } : {}) });
+  return { executor, tools: createToolRunner({ executor, loadConnection }), afterCall, loadConnection, openSecret, guardedFetch };
 }

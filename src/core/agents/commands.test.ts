@@ -185,6 +185,27 @@ describe('connections commands', () => {
     await exec(removeConnection, t, { id: cn });
     expect(await s.store.get('connection', cn)).toBeUndefined();
     expect(await code(exec(removeConnection, t, { id: cn }))).toBe('not_found');
+    // version 1 used the removed connection: it can no longer be made live, and the live version stays as it is
+    const rb = await exec(rollbackAgent, s.as(ADMIN), { id, version: 1 }).catch(e => e);
+    expect(rb.code).toBe('blocked');
+    expect(rb.message).toBe('Version 1 of Support uses an API connection that was removed since (' + cn + '), so it cannot be made live. Choose another version, or change the draft and publish it.');
+    expect((await s.store.get('agent', id))!.liveVersion).toBe(2);
+  });
+
+  it('an archived agent keeps its live version until it is restored', async () => {
+    const s = setup();
+    const t = s.as(ADMIN);
+    const id = await supportAgent(s);
+    await exec(publishAgent, t, { id });
+    let a = (await s.store.get('agent', id))!;
+    await exec(updateAgent, t, { id, rev: a.draftRev, patch: { conversation: { ...a.draft.conversation, maxCallMin: 4 } } });
+    await exec(publishAgent, t, { id });
+    await exec(archiveAgent, t, { id, archived: true });
+    expect(await code(exec(rollbackAgent, s.as(ADMIN), { id, version: 1 }))).toBe('blocked');
+    expect(await code(exec(publishAgent, s.as(ADMIN), { id }))).toBe('blocked');
+    a = (await s.store.get('agent', id))!;
+    expect(await code(exec(updateAgent, s.as(ADMIN), { id, rev: a.draftRev, patch: {} }))).toBe('blocked');
+    expect(a.liveVersion).toBe(2);
   });
 
   it('a connection test is recorded by the server only', async () => {

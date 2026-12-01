@@ -93,3 +93,53 @@ describe('starting a LiveKit call', () => {
     expect(voice.started.map((r) => r.policyNo)).toEqual(['HD-T-0103']);
   });
 });
+
+describe('a test call of an agent in the browser demo, through the scheduler', () => {
+  it('an administrator tests the prompted draft at 10:30 PM: it is dialled with the draft, its call-start inputs filled, and the record says it ran outside the hours', async () => {
+    const { createBus } = await import('../../src/server/bus.js');
+    const { createRunner } = await import('../../src/server/runner.js');
+    const { createSecrets } = await import('../../src/server/secrets.js');
+    const { commands } = await import('../../src/core/commands.js');
+    const { defaultRules } = await import('../../src/core/types.js');
+    const { engines, TEST_KEY } = await import('../server/helpers.js');
+    const { seedAgents } = await import('../../src/server/demo/agents.js');
+    const late = new Date('2026-11-20T22:30:00+05:30');
+    const db = await engines[0]!.open();
+    const runner = createRunner({ db, commands, bus: createBus(), now: () => late, defaultRules, secrets: createSecrets(TEST_KEY), browserDemo: true });
+    const voice = new HoldingVoice(new FakeClock(late.getTime()));
+    const asked: string[] = [];
+    w = await world({
+      db, runner, now: late, config: { demo: true, voice: voiceConfig('browser') },
+      overrides: {
+        voice: { runtime: voice, native: true },
+        integrations: {
+          resolveHost: async () => ['93.184.216.34'],
+          fetchImpl: (async (u: string) => { asked.push(String(u)); return new Response(JSON.stringify({ data: { status: 'lapsed' } }), { headers: { 'content-type': 'application/json' } }); }) as unknown as typeof fetch,
+        },
+      },
+    });
+    await seedAgents(db, { demo: true, now: late, defaultRules });
+    await importList(w, [{ no: 'HD-T-0201', name: 'Meena S', phone: '9876543215', expiresInDays: 5 }]);
+    await w.runner.run('rules.update', { languages: { requireApproval: false } }, ADMIN);
+    // the draft fetches one input at call start, from an https connection
+    const { id: cn } = await w.runner.run('connections.create', {
+      fields: { name: 'Status API', kind: 'http', method: 'GET', url: 'https://api.example.in/status', auth: { type: 'none' }, params: [{ key: 'policy_no', type: 'string', required: true }] },
+    }, ADMIN) as { id: string };
+    const a = (await w.store.get('agent', 'ag-2'))!;
+    await w.runner.run('agents.update', {
+      id: 'ag-2', rev: a.draftRev,
+      patch: { inputs: { fields: [{ key: 'policy_status', label: 'Policy status', type: 'text', required: true, source: 'api', field: 'data.status' }], callStartApi: { connectionId: cn, timeoutMs: 2000, onFail: 'skip' } } },
+    }, ADMIN);
+    const r = await w.runner.run('calls.start', { policyNo: 'HD-T-0201', agentId: 'ag-2', useDraft: true }, ADMIN) as { callId: string };
+    await w.ops.scheduler.runOnce();
+    expect(voice.started).toHaveLength(1);
+    const req = voice.started[0]!;
+    expect(req.to).toBe('');
+    expect(req.input.agent).toMatchObject({ id: 'ag-2', version: 'draft', values: { policy_status: 'lapsed', policy_no: 'HD-T-0201' } });
+    expect(req.input.checks).toEqual({ dnc: true, window: false });
+    expect(asked).toEqual(['https://api.example.in/status?policy_no=HD-T-0201']);
+    // the call record keeps the agent and the draft
+    await voice.finish(r.callId, 'completed');
+    expect(await w.store.get('call', r.callId)).toMatchObject({ agentId: 'ag-2', agentVersion: 'draft' });
+  });
+});

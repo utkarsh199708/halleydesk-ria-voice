@@ -87,6 +87,8 @@ export class OpenAiToolChat implements ToolChat {
     const url = this.o.baseUrl.replace(/\/+$/, '') + '/chat/completions';
     // what the customer said is in the request: it is kept out of any error text
     const said = req.messages.filter((m) => m.role === 'user').map((m) => m.content);
+    // a provider may quote the key back in its error: it is kept out of the error text as well
+    if (key) said.push(key);
     const res = await requestWithRetry(provider, 'language model', url, () => ({ method: 'POST', headers, body: json }), { retries: 1, ...this.o }, said);
     let parsedJson: unknown;
     try { parsedJson = JSON.parse(res.body); } catch { throw new ProviderError(provider, 'language model', 'the reply was not JSON', res.status, 'bad_response'); }

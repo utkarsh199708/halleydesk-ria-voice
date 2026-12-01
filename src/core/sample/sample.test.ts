@@ -44,8 +44,9 @@ describe('defaultRules and OUTCOMES', () => {
   it('has the demo\'s outcome table', () => {
     expect(OUTCOMES.renewal_agreed).toMatchObject({ label: 'Renewal agreed', temp: 'hot', status: 'Link sent', next: 'send_payment_link', connected: true });
     expect(OUTCOMES.no_answer_voicemail.connected).toBe(false);
-    // the demo's 14, and the call a member of staff stopped from the Live call screen
-    expect(Object.keys(OUTCOMES).length).toBe(15);
+    // the demo's 14, the call a member of staff stopped from the Live call screen, and a prompted agent's support call
+    expect(Object.keys(OUTCOMES).length).toBe(16);
+    expect(OUTCOMES.support_resolved).toMatchObject({ label: 'Resolved', status: null, next: 'none' });
     expect(OUTCOMES.stopped_by_team).toMatchObject({ label: 'Stopped by your team', status: 'Call stopped' });
   });
 });

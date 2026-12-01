@@ -76,7 +76,8 @@ describe('the opening', () => {
 });
 
 describe('every outcome can be reached', () => {
-  const PATHS: Record<Exclude<CallOutcomeCode, 'no_answer_voicemail' | 'call_failed'>, string[]> = {
+  // support_resolved belongs to prompted agents (src/voice/prompted), never to the approved script
+  const PATHS: Record<Exclude<CallOutcomeCode, 'no_answer_voicemail' | 'call_failed' | 'support_resolved'>, string[]> = {
     renewal_agreed: ['me', 'go', 'renew', 'wa'],
     alternative_quote_chosen: ['me', 'go', 'price', 'q1', 'ok'],
     callback_requested: ['me', 'busy', 'slot0', 'right'],
@@ -104,7 +105,7 @@ describe('every outcome can be reached', () => {
     const h = dlg(); h.start(); h.hangup(); expect(h.result().outcome).toBe('call_failed');
     const reached = new Set([...Object.keys(PATHS), 'no_answer_voicemail', 'call_failed']);
     // 'paid' belongs to a lead; 'stopped_by_team' is decided by the server when a person pressed stop (calls/outcomes.ts)
-    expect(Object.keys(OUTCOMES).filter(o => o !== 'paid' && o !== 'stopped_by_team' && !reached.has(o))).toEqual([]);
+    expect(Object.keys(OUTCOMES).filter(o => o !== 'paid' && o !== 'stopped_by_team' && o !== 'support_resolved' && !reached.has(o))).toEqual([]);
   });
 
   it('carries what each outcome needs in the result', () => {
