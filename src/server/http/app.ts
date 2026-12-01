@@ -13,6 +13,7 @@ import { HttpRefusal, toHttpError } from './errors.js';
 import { registerDataRoutes } from './data.js';
 import { registerEventRoutes } from './events.js';
 import { registerExtraRoutes } from './extras.js';
+import { registerIntegrationRoutes } from './integrations-routes.js';
 import { createLogger } from './logger.js';
 import { compressReply } from './compress.js';
 import { maskPhoneNumbers } from '../vault.js';
@@ -239,6 +240,7 @@ export async function createApp(deps: AppDeps): Promise<FastifyInstance> {
 
   registerUserRoutes(app, deps);
   registerDataRoutes(app, deps, now);
+  await registerIntegrationRoutes(app, deps, now);
   registerEventRoutes(app, deps, { cookieName, headers, now });
   await registerExtraRoutes(app, deps);
 
