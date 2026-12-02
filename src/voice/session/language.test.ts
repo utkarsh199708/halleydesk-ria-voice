@@ -56,14 +56,43 @@ describe('following the customer\'s language', () => {
     expect(r.report.langsUsed).toEqual(['en', 'hg']);
   });
 
-  it('follows English -> Hindi -> Hinglish -> English, each a switch of its own', async () => {
+  /* Changed deliberately (fix round): Hindi and Hinglish are one spoken language. The recogniser, not the customer,
+     chooses Devanagari or Roman letters, so the words' script never moves a call between them; from English the
+     call goes into Hinglish when it is enabled. */
+  it('follows English -> Hindi family -> English; Devanagari and Roman Hindi keep the call in Hinglish', async () => {
     const r = await run([
       { text: 'हाँ जी', english: 'yes', lang: 'hi' },
       { text: 'renew kar do', english: 'renew', lang: 'hg' },
       { text: 'please send it on whatsapp', english: 'whatsapp', lang: 'en' },
     ]);
-    expect(r.switches).toEqual(['hi', 'hg', 'en']);
-    expect(r.reasons).toEqual(['hi:spoke', 'hg:spoke', 'en:spoke']);
+    expect(r.switches).toEqual(['hg', 'en']);
+    expect(r.reasons).toEqual(['hg:spoke', 'en:spoke']);
+  });
+
+  it('never moves between Hindi and Hinglish on the script of the words, only when asked', async () => {
+    const hg = await run([
+      { text: 'हाँ जी बोलिए', english: 'yes', lang: 'hi' },
+      { text: 'रिन्यू कर दो', english: 'renew', lang: 'hi' },
+      { text: 'व्हाट्सएप पर भेज दो', english: 'whatsapp', lang: 'hi' },
+    ], { lang: 'hg' });
+    expect(hg.switches).toEqual([]);
+    const hi = await run([
+      { text: 'haan ji boliye', english: 'yes', lang: 'hg' },
+      { text: 'renew kar do', english: 'renew', lang: 'hg' },
+      { text: 'WhatsApp pe bhej do', english: 'whatsapp', lang: 'hg' },
+    ], { lang: 'hi' });
+    expect(hi.switches).toEqual([]);
+    const asked = await run([{ text: 'Hinglish mein baat karo', english: 'switch to hg', lang: 'hi' }, { text: 'yes' }], { lang: 'hi' });
+    expect(asked.reasons).toEqual(['hg:asked']);
+  });
+
+  it('a Hindi call that moved to English goes back to Hindi, not Hinglish', async () => {
+    const r = await run([
+      { text: 'yes I am speaking', english: 'yes', lang: 'en' },
+      { text: 'हाँ बोलिए', english: 'yes', lang: 'hi' },
+      { text: 'renew', english: 'renew', lang: 'en' },
+    ], { lang: 'hi' });
+    expect(r.switches).toEqual(['en', 'hi']);
   });
 
   it('keeps a Hinglish call on a short English reply', async () => {

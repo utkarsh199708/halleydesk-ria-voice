@@ -24,10 +24,11 @@
 const LK_HEARD_TOPIC = 'ria.heard';
 const LK_LINE_TOPIC = 'ria.line';
 const LK_RIA = 'ria';
-/* the locale speech recognition listens in, per call language. Hinglish ('hg') listens in en-IN: Chrome's en-IN
-   writes Hindi words in Roman letters ("haan main bol raha hoon"), which is how Hinglish is written; the server
-   tells Hinglish from English by the words (src/voice/nlu/detect-lang.ts). */
-const LK_SR_LANG = { en: 'en-IN', hg: 'en-IN', hi: 'hi-IN', ta: 'ta-IN' };
+/* the locale speech recognition listens in, per call language. Hindi and Hinglish calls listen in hi-IN: Google's
+   hi-IN recogniser hears Hindi and the English mixed into it (it often writes the English words in Devanagari,
+   "यस प्लीज़ रिन्यू इट"), while en-IN turns Hindi into garbled English. English calls listen in en-IN. The server
+   reads the words, not the locale, to tell the languages apart (src/voice/nlu/detect-lang.ts). */
+const LK_SR_LANG = { en: 'en-IN', hg: 'hi-IN', hi: 'hi-IN', ta: 'ta-IN' };
 function lkSrLocale(lang) { return LK_SR_LANG[lang] || (lang ? lang + '-IN' : 'en-IN'); }
 const LK_POLL_MS = 500, LK_POLL_FOR_MS = 15000;
 /* recognised words that come in while Ria's voice plays, or this soon after, are her own voice heard back by the
@@ -500,7 +501,7 @@ liveCallEvent = function (e) {
   if (c && c.lang) lkFollowLang(s, c.lang);
 };
 /* Recognition in the call's new language: the running recognizer is stopped and starts again (its onend) in the new
-   locale. English and Hinglish share en-IN, so a switch between them needs no restart. A language the browser
+   locale. Hindi and Hinglish share hi-IN, so a switch between them needs no restart. A language the browser
    could not recognise before may work in the new one, so that note is cleared. */
 function lkFollowLang(s, lang) {
   if (!s || s.ended || !lang || lang === s.lang) return;

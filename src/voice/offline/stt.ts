@@ -9,8 +9,9 @@
 
    Which language the customer spoke (Heard.lang) comes from the words (detectSpokenLang), not from the browser:
    its recognizer's locale says only what it listened for, and en-IN writes Hinglish in Roman letters just as it
-   writes English. Devanagari is Hindi, Roman words with clear Hindi in them are Hinglish, English words are
-   English. When the words do not say clearly ("ok", "WhatsApp", a typed "yes") the call's current language is
+   writes English. Devanagari is Hindi (Hindi and Hinglish calls listen in hi-IN, which writes Hindi in Devanagari),
+   except Devanagari made only of English words ("यस प्लीज़ रिन्यू इट"), which is English; Roman words with clear
+   Hindi in them are Hinglish, English words are English. When the words do not say clearly ("ok", "WhatsApp", a typed "yes") the call's current language is
    reported, so Ria does not switch on them.
 
    Words that are too old for this utterance are dropped, so a stray result is not joined into the next answer:

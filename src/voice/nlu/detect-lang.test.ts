@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { clearSwitch, detectSpokenLang, hindiOrHinglish } from './detect-lang.js';
+import { clearSwitch, detectSpokenLang, hindiOrHinglish, sameSpokenLanguage } from './detect-lang.js';
+import { DEVANAGARI_ENGLISH } from './lexicon.js';
+import { devanagariEnglish, romanizeHindi } from './normalize.js';
 
 const ALL = ['en', 'hi', 'hg', 'ta'];
 
@@ -98,5 +100,54 @@ describe('hindiOrHinglish (speech to text that says hi-IN for both)', () => {
     expect(hindiOrHinglish('hi', 'haan bolo', ['en', 'hi'], 'en')).toBe('hi');
     expect(hindiOrHinglish('hi', 'मुझे बाद में कॉल करो', ['en', 'hg'], 'en')).toBe('hg');
     expect(hindiOrHinglish(undefined, 'x', ALL)).toBeUndefined();
+  });
+});
+
+describe('English in Devanagari (how hi-IN writes an English answer)', () => {
+  it('reads an answer made only of English words in Devanagari as English, and one with any Hindi word as Hindi', () => {
+    for (const t of ['यस आई एम स्पीकिंग', 'यस प्लीज़ रिन्यू इट', 'नो आई एम नॉट इंटरेस्टेड', 'प्लीज़ सेंड द लिंक ऑन व्हाट्सएप', 'कॉल मी टुमॉरो इवनिंग',
+      'प्राइस इज़ टू हाई', 'आई हैव नो टाइम नाउ', 'आई एम बिज़ी कॉल मी लेटर', 'थैंक यू', 'करेक्ट राइट', 'स्पीक इंग्लिश प्लीज़']) {
+      expect(detectSpokenLang(t, ALL), t).toBe('en');
+    }
+    for (const t of ['हाँ बोलिए, अभी टाइम है', 'रिन्यू कर दो', 'व्हाट्सएप पर भेज दो', 'प्राइस बहुत हाई है', 'मुझे टाइम नहीं है']) {
+      expect(detectSpokenLang(t, ALL), t).toBe('hi');
+    }
+    // one word is not enough to follow, in either script
+    expect(detectSpokenLang('यस', ALL)).toBeNull();
+    expect(detectSpokenLang('ओके', ALL)).toBeNull();
+  });
+
+  it('the table covers at least 150 English words of a renewal call, and none that are everyday Hindi', () => {
+    expect(Object.keys(DEVANAGARI_ENGLISH).length).toBeGreaterThanOrEqual(150);
+    for (const w of ['से', 'पे', 'या', 'ही', 'कम', 'हर', 'मे', 'दो', 'है', 'में', 'ना']) expect(DEVANAGARI_ENGLISH[w], w).toBeUndefined();
+  });
+
+  it('is read as the English words before understanding', () => {
+    expect(devanagariEnglish('यस प्लीज़ रिन्यू इट')).toBe('yes please renew it');
+    expect(devanagariEnglish('यस, WhatsApp प्लीज़।')).toBe('yes, WhatsApp please।');
+    expect(devanagariEnglish('हाँ रिन्यू कर दो')).toBeNull();
+    expect(devanagariEnglish('yes please')).toBeNull();
+    expect(romanizeHindi('यस आई एम स्पीकिंग')).toBe('yes i am speaking');
+    expect(romanizeHindi('हाँ, प्राइस बहुत हाई है')).toBe('haan, price bahut high hai');
+  });
+});
+
+describe('Hindi and Hinglish are one spoken language', () => {
+  it('sameSpokenLanguage', () => {
+    expect(sameSpokenLanguage('hi', 'hg')).toBe(true);
+    expect(sameSpokenLanguage('hg', 'hi')).toBe(true);
+    expect(sameSpokenLanguage('en', 'hg')).toBe(false);
+    expect(sameSpokenLanguage('ta', 'ta')).toBe(true);
+  });
+
+  it('a Hindi or Hinglish call moves to English only on three English words with no Hindi word', () => {
+    for (const from of ['hi', 'hg']) {
+      expect(clearSwitch(from, 'en', 'Yes, speaking')).toBe(false);
+      expect(clearSwitch(from, 'en', 'SMS please')).toBe(false);
+      expect(clearSwitch(from, 'en', 'एसएमएस प्लीज़')).toBe(false);
+      expect(clearSwitch(from, 'en', 'yes I am speaking')).toBe(true);
+      expect(clearSwitch(from, 'en', 'यस प्लीज़ रिन्यू इट')).toBe(true);
+      expect(clearSwitch(from, 'en', 'yes please renew kar do')).toBe(false);
+    }
   });
 });

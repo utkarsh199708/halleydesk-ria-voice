@@ -68,6 +68,29 @@ const LIKELY: Readonly<Record<string, readonly string[]>> = {
   family: ['eve', 'mor'],
 };
 
+/* Not understood, like a person would: the first miss at a point asks again in simpler words that name the choices,
+   the second asks with the choices alone ("Yes, or no?"), the third in a row hands over to a person. The lines are
+   per kind of question; a point not listed asks "could you say that again?" and then says it may be skipped. */
+const ASK_AGAIN: Readonly<Record<string, readonly [LineKey, LineKey]>> = {
+  identity: ['rephraseIdentity', 'choicesYesNo'],
+  identityAgain: ['rephraseIdentity', 'choicesYesNo'],
+  goAhead: ['rephraseYesNo', 'choicesYesNo'],
+  offer: ['rephraseRenew', 'choicesYesNo'],
+  channel: ['rephraseChannel', 'choicesChannel'],
+  channelAfterCard: ['rephraseChannel', 'choicesChannel'],
+  quotes: ['rephraseQuote', 'choicesQuote'],
+  quoteOk: ['rephraseYesNo', 'choicesYesNo'],
+  advisorAsk: ['rephraseYesNo', 'choicesYesNo'],
+  callbackConfirm: ['rephraseYesNo', 'choicesYesNo'],
+  sold: ['rephraseYesNo', 'choicesYesNo'],
+  family: ['rephraseTime', 'choicesTime'],
+  callbackTime: ['rephraseTime', 'choicesTime'],
+  advisorTime: ['rephraseTime', 'choicesTime'],
+};
+const ASK_AGAIN_OTHER: readonly [LineKey, LineKey] = ['unclear1', 'choicesSkip'];
+/** misses in a row at one point before Ria hands over to a person */
+export const MISSES_BEFORE_HANDOVER = 3;
+
 class ScriptDialogue implements SwitchingDialogue {
   lang: LangCode;
   private pack: LangPack;
@@ -81,6 +104,8 @@ class ScriptDialogue implements SwitchingDialogue {
   private stageNow: Stage = 'dialing';
   private spoken = 0;
   private unclearN = 0;
+  /** times Ria asked again at this point, including after an answer that switched language (not a miss) */
+  private askN = 0;
   private silenceN = 0;
   private customerSpoke = false;
   private done: { outcome: CallOutcomeCode; hangup: 'ria' | 'customer' | 'transfer' } | null = null;
@@ -90,6 +115,8 @@ class ScriptDialogue implements SwitchingDialogue {
   private lastSaid: Step[] = [];
   /** the customer moved the call into another language: the next turn opens with the switched line, once */
   private bridge = false;
+  /** the language changed on the answer being handled: if it is still not understood, that is not a miss */
+  private switchedNow = false;
   private readonly r = {
     identityConfirmed: false, quote: null as Quote | null, slot: null as CallbackSlot | null, channel: null as Channel | null,
     doNotCall: false, humanAsked: false, handover: null as CallResult['handover'], objection: false, detailsRequested: false,
@@ -239,10 +266,17 @@ class ScriptDialogue implements SwitchingDialogue {
     // something was said, even if it matched nothing: a later silence is a dropped call, not a missed one
     this.customerSpoke = true;
     this.silenceN = 0;
-    this.unclearN++;
-    if (this.unclearN === 1) return this.turn([{ key: 'unclear1' }], p);
-    this.note('Not understood twice: handing over to a person', 'warn');
-    return this.toPerson('unclear');
+    /* an answer on which the call changed language was in a language Ria was not speaking: she asks again in the
+       new one, and it does not count towards the handover */
+    if (!this.switchedNow) this.unclearN++;
+    if (this.unclearN >= MISSES_BEFORE_HANDOVER) {
+      this.note('Not understood ' + this.unclearN + ' times in a row: handing over to a person', 'warn');
+      return this.toPerson('unclear');
+    }
+    // the simpler question once, then the choices alone (also after a switch, so the same line is not said twice)
+    this.askN++;
+    const [rephrase, choices] = ASK_AGAIN[p.name] ?? ASK_AGAIN_OTHER;
+    return this.turn([{ key: this.askN === 1 ? rephrase : choices }], p);
   }
 
   private doSilence(): Turn {
@@ -275,6 +309,7 @@ class ScriptDialogue implements SwitchingDialogue {
     if (l === this.lang) return true;
     // never before the opening (AI disclosure and recording notice) was said, and not once the call has ended
     this.bridge = !!why && this.f.rec && !this.done;
+    if (why) this.switchedNow = true;
     this.lang = l;
     this.pack = getPack(l);
     if (!this.langsUsed.includes(l)) this.langsUsed.push(l);
@@ -531,7 +566,7 @@ class ScriptDialogue implements SwitchingDialogue {
   private enter(p: Point, again = false): Turn {
     const point: Point = { ...p, opts: [...p.opts] };
     point.opts.push(...this.globals(point));
-    if (!again || this.point?.name !== point.name) { this.unclearN = 0; this.silenceN = 0; }
+    if (!again || this.point?.name !== point.name) { this.unclearN = 0; this.askN = 0; this.silenceN = 0; }
     this.point = point;
     return this.turn(point.prompt, point);
   }
@@ -541,12 +576,14 @@ class ScriptDialogue implements SwitchingDialogue {
     // said in the new language, and the greeting itself already shows the switch
     const bridged = this.bridge && steps[0]?.key !== 'open1' ? [{ key: 'switched' as const }, ...steps] : steps;
     this.bridge = false;
+    this.switchedNow = false;
     return { say: this.say(bridged), expect: p.opts.map(o => this.option(o)), listenMs: p.listenMs, bargeIn: p.bargeIn };
   }
 
   private end(steps: Step[], outcome: CallOutcomeCode, hangup: 'ria' | 'transfer' = 'ria', bargeIn = true): Turn {
     // a closing turn goes straight to goodbye: "let's continue in Hindi" just before hanging up would sound odd
     this.bridge = false;
+    this.switchedNow = false;
     const say = this.say(steps);
     this.done = { outcome, hangup };
     this.point = null;

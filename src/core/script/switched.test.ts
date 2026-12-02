@@ -108,7 +108,7 @@ describe('the switched line', () => {
   it('comes before "say that again" and "are you there?" too', () => {
     const d = dlg(); d.start(); d.handle('me');
     d.setLang('hg', 'spoke');
-    expect(keys(d.unclear('kya bola aapne'))).toEqual(['switched', 'unclear1']);
+    expect(keys(d.unclear('kya bola aapne'))).toEqual(['switched', 'rephraseYesNo']);
     const s = dlg(); s.start(); s.handle('me');
     s.setLang('hi', 'spoke');
     expect(keys(s.silence())).toEqual(['switched', 'silence1']);

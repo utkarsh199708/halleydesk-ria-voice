@@ -19,7 +19,7 @@ const spokenSlot = (date: string, h: number, m: number, now: Date): string => {
 export const ta: LangPack = {
   meta: {
     code: 'ta', name: 'Tamil', nativeName: 'தமிழ்', providerCode: 'ta-IN', status: 'reviewed',
-    unreviewed: ['unclear1', 'unclear2', 'silence1', 'silenceEnd', 'reply.notRight', 'reply.otherTime', 'reply.insOther', 'reply.lang', 'endEarly', 'message.reminder', 'switched'],
+    unreviewed: ['unclear1', 'unclear2', 'silence1', 'silenceEnd', 'reply.notRight', 'reply.otherTime', 'reply.insOther', 'reply.lang', 'endEarly', 'message.reminder', 'switched', 'rephraseIdentity', 'rephraseYesNo', 'rephraseRenew', 'rephraseChannel', 'rephraseTime', 'rephraseQuote', 'choicesYesNo', 'choicesChannel', 'choicesTime', 'choicesQuote', 'choicesSkip'],
   },
   words: {
     greeting: { morning: 'வணக்கம்', afternoon: 'வணக்கம்', evening: 'வணக்கம்' },
@@ -76,6 +76,17 @@ export const ta: LangPack = {
     silenceEnd: 'இன்னும் உங்கள் குரல் கேட்கவில்லை. பிறகு மீண்டும் அழைக்கிறேன். நன்றி. வணக்கம்.',
     endEarly: 'மன்னிக்கவும், இந்த அழைப்பை இப்போது முடிக்க வேண்டியுள்ளது. நாங்கள் மீண்டும் அழைக்கிறோம். நன்றி.',
     switched: 'சரி, தமிழிலேயே பேசலாம்.',
+    rephraseIdentity: 'மன்னிக்கவும், எனக்குச் சரியாகப் புரியவில்லை. {{customer}} அவர்களிடம் தான் பேசுகிறேனா? ஆமாம், இல்லை என்று சொன்னால் போதும்.',
+    rephraseYesNo: 'மன்னிக்கவும், எனக்குச் சரியாகப் புரியவில்லை. ஆமாம், இல்லை என்று சொன்னால் போதும்.',
+    rephraseRenew: 'மன்னிக்கவும், எனக்குச் சரியாகப் புரியவில்லை. உங்கள் பாலிசியைப் புதுப்பிக்கலாமா? ஆமாம், இல்லை என்று சொன்னால் போதும்.',
+    rephraseChannel: 'மன்னிக்கவும், எனக்குச் சரியாகப் புரியவில்லை. பணம் செலுத்தும் லிங்கை WhatsApp-ல் அனுப்பவா, இல்லை SMS-ல் அனுப்பவா?',
+    rephraseTime: 'மன்னிக்கவும், எனக்குச் சரியாகப் புரியவில்லை. எப்போது அழைக்கலாம்? உதாரணமாக, இன்று மாலை, அல்லது நாளை காலை.',
+    rephraseQuote: 'மன்னிக்கவும், எனக்குச் சரியாகப் புரியவில்லை. முதல் விருப்பமா, இரண்டாவதா? அல்லது WhatsApp-ல் விவரங்கள் அனுப்பவா?',
+    choicesYesNo: 'ஆமாம், இல்லையா?',
+    choicesChannel: 'WhatsApp-ஆ, SMS-ஆ?',
+    choicesTime: 'மாலையா, காலையா? அல்லது ஒரு நேரத்தைச் சொல்லுங்கள்.',
+    choicesQuote: 'முதலாவதா, இரண்டாவதா?',
+    choicesSkip: 'பரவாயில்லை, வேண்டாம் என்றால் skip என்று சொல்லலாம்.',
   },
   replies: {
     me: { says: 'ஆமாம், நான்தான் பேசுறேன்.' },

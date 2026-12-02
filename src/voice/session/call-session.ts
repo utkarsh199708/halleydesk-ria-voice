@@ -31,7 +31,7 @@ import { Player } from './player.js';
 import { Recorder } from './recorder.js';
 import { SESSION_DEFAULTS, type CallSessionOptions, type SessionTuning } from './types.js';
 import { LISTEN_MS } from '../../core/script/dialogue.js';
-import { clearSwitch } from '../nlu/detect-lang.js';
+import { clearSwitch, HINDI_FAMILY, sameSpokenLanguage } from '../nlu/detect-lang.js';
 
 /** the offline voice says whether it had a recording of the line (LineAudio & { voiced }); other voices say nothing */
 function voicedOf(la: LineAudio): { voiced?: boolean } {
@@ -92,6 +92,8 @@ export class CallSession {
   private queue: Utterance[] = [];
   private waiter: Waiter | null = null;
   private otherLang: { lang: LangCode; count: number } | null = null;
+  /** the Hindi-family language (Hindi or Hinglish) the call last spoke, to go back to it from English */
+  private hindiUsed: LangCode | null = null;
   private unclearRun = 0;
   private turns = 0;
   /** the lines of the turn being answered, in English, for understanding */
@@ -127,6 +129,7 @@ export class CallSession {
       onBlip: () => this.onBlip(),
     }, o.frameMs);
     this.langs.add(this.d.lang);
+    if (HINDI_FAMILY.has(this.d.lang)) this.hindiUsed = this.d.lang;
     if (o.machineAtAnswer) this.machinePending = true;
     const extras = this.d as Dialogue & PromptedExtras;
     if (typeof this.d.respond === 'function' && typeof extras.setInterim === 'function') extras.setInterim((line) => this.sayInterim(line));
@@ -334,17 +337,23 @@ export class CallSession {
     // a provider may return only one of the two renderings: either is enough to understand
     const words = heard.text.trim() ? heard.text : heard.english.trim() ? heard.english : '';
     if (typeof this.d.respond === 'function') { this.followLanguage(heard); return this.respondTo(heard, words); }
+    /* the language the words are in is decided first, so the answer is understood in the language Ria will reply in
+       (the call's language after the switch, not before it) */
+    const spoken = this.spokenSwitch(heard);
     let nlu: NluResult | null = null;
     if (words) {
       nlu = await this.ender.race(this.within(this.o.nlu.classify({
-        heard, options: turn.expect, lang: this.d.lang, lastLineEnglish: this.turnEnglish,
+        heard, options: turn.expect, lang: spoken[0] ?? this.d.lang, lastLineEnglish: this.turnEnglish,
       }), this.t.nluTimeoutMs, 'understanding'));
       if (nlu.source === 'model') this.usage.llmCalls++;
     }
     /* a language the customer asked for ("Hindi mein baat karo") wins over the language the words are in (that
        request is in Hinglish); either way the switch comes before the answer is handled, so the reply is in it */
+    const langBefore = this.d.lang;
     if (nlu?.data?.lang && nlu.data.lang !== this.d.lang) this.switchLanguage(nlu.data.lang, 'asked');
-    else this.followLanguage(heard);
+    else for (const l of spoken) if (this.switchLanguage(l, 'spoke')) break;
+    // an answer that moved the call into another language is not a miss, even if it is still not understood
+    const switched = this.d.lang !== langBefore;
     const option = nlu?.intent ? turn.expect.find((x) => x.id === nlu!.intent) : undefined;
     const confident = !!option && nlu!.confidence >= this.t.minConfidence;
     this.emit('heard', {
@@ -359,7 +368,7 @@ export class CallSession {
       const data: IntentData = { ...nlu!.data, text: nlu!.data?.text ?? words };
       return this.step(() => this.d.handle(option!.id, data));
     }
-    this.unclearRun++;
+    if (!switched) this.unclearRun++;
     return this.step(() => this.d.unclear(words));
   }
 
@@ -524,15 +533,33 @@ export class CallSession {
 
   /* ---------- language ---------- */
 
-  /** Ria follows the customer into another of the call's languages after langSwitchAfter clear utterances in it
-      in a row (English, Hinglish and Hindi are all languages of their own here); never when it is 0 */
+  /** prompted agents: Ria follows the language of the words at once when the rules say so */
   private followLanguage(heard: Heard): void {
-    const lang = heard.lang;
-    if (!lang || lang === this.d.lang || !this.mayUse(lang)) { this.otherLang = null; return; }
+    for (const l of this.spokenSwitch(heard)) if (this.switchLanguage(l, 'spoke')) break;
+  }
+
+  /** The languages to follow the customer into after this answer, best first (empty: stay). Ria follows after
+      langSwitchAfter clear answers in another language in a row; never when it is 0. Hindi and Hinglish are one
+      spoken language: the recogniser chooses the script, so the call never moves between them on the words alone
+      (only when the customer asks). Into the Hindi family the call goes back to the one it used before, else
+      Hinglish, else Hindi; between English and the Hindi family it moves on one clear answer (clearSwitch). */
+  private spokenSwitch(heard: Heard): LangCode[] {
+    const said = heard.lang;
+    const cur = this.d.lang;
+    if (!said || sameSpokenLanguage(said, cur)) { this.otherLang = null; return []; }
+    const targets = HINDI_FAMILY.has(said) ? this.hindiTargets() : [said];
+    if (!targets.length) { this.otherLang = null; return []; }
     // too little to go on (a Hinglish speaker's "yes, correct"): neither a step towards a switch nor away from one
-    if (!clearSwitch(this.d.lang, lang, heard.text.trim() || heard.english)) return;
-    this.otherLang = this.otherLang?.lang === lang ? { lang, count: this.otherLang.count + 1 } : { lang, count: 1 };
-    if (this.t.langSwitchAfter > 0 && this.otherLang.count >= this.t.langSwitchAfter) this.switchLanguage(lang, 'spoke');
+    if (!clearSwitch(cur, said, heard.text.trim() || heard.english)) return [];
+    const key = targets[0];
+    this.otherLang = this.otherLang?.lang === key ? { lang: key, count: this.otherLang.count + 1 } : { lang: key, count: 1 };
+    return this.t.langSwitchAfter > 0 && this.otherLang.count >= this.t.langSwitchAfter ? targets : [];
+  }
+
+  /** the Hindi-family languages this call may move into, best first */
+  private hindiTargets(): LangCode[] {
+    const order: LangCode[] = this.hindiUsed && HINDI_FAMILY.has(this.hindiUsed) ? [this.hindiUsed, 'hg', 'hi'] : ['hg', 'hi'];
+    return [...new Set(order)].filter((l) => this.mayUse(l));
   }
 
   /** a language enabled for this call (all when the runtime did not say) */
@@ -540,18 +567,22 @@ export class CallSession {
     return !this.o.langs || this.o.langs.map((l) => l.toLowerCase()).includes(lang.toLowerCase());
   }
 
-  private switchLanguage(lang: LangCode, why: 'spoke' | 'asked'): void {
+  /** true when the call is now in lang */
+  private switchLanguage(lang: LangCode, why: 'spoke' | 'asked'): boolean {
     this.otherLang = null;
-    if (lang === this.d.lang || !this.mayUse(lang)) return;
+    if (lang === this.d.lang) return true;
+    if (!this.mayUse(lang)) return false;
     let ok = false;
     /* the reason goes to the script engine, which bridges a switch it did not ask for with a short line in the new
        language; the kernel's Dialogue takes the language only, and an engine without the reason ignores it */
     const d = this.d as Dialogue & { setLang(lang: LangCode, why?: 'spoke' | 'asked'): boolean };
     try { ok = d.setLang(lang, why); } catch (e) { throw new SessionFailure('script engine', errorText(e)); }
-    if (!ok) return;
+    if (!ok) return false;
     this.langs.add(lang);
+    if (HINDI_FAMILY.has(lang)) this.hindiUsed = lang;
     this.emit('state', { state: 'language', lang, why });
     this.prefetchClosing();
+    return true;
   }
 
   /* ---------- ending ---------- */
@@ -652,6 +683,7 @@ export class CallSession {
     this.turnEnglish = this.englishOf(turn);
     // the script may switch language itself (the customer chose one of its language replies)
     if (!this.langs.has(this.d.lang)) { this.langs.add(this.d.lang); this.emit('state', { state: 'language', lang: this.d.lang, why: 'asked' }); }
+    if (HINDI_FAMILY.has(this.d.lang)) this.hindiUsed = this.d.lang;
     if (this.closing && this.closing.lang !== this.d.lang) this.prefetchClosing();
     const now = this.sinceAnswer();
     const agentSlots = this.absorbTranscript();

@@ -1,5 +1,5 @@
 /* Turning what the customer said into comparable tokens. */
-import { CONTRACTIONS, DEVANAGARI_WORDS, FILLERS, LANGUAGE_NAMES, NATIVE_WORDS, NUMBER_WORDS, PATTERNS, PHRASES, STOPWORDS, WORDS } from './lexicon.js';
+import { CONTRACTIONS, DEVANAGARI_ENGLISH, DEVANAGARI_WORDS, FILLERS, LANGUAGE_NAMES, NATIVE_WORDS, NUMBER_WORDS, PATTERNS, PHRASES, STOPWORDS, WORDS } from './lexicon.js';
 
 export interface Tokens {
   /** lower-cased English with contractions expanded and punctuation removed */
@@ -18,7 +18,10 @@ const ONE_AFTER = new Set(['option', 'number', 'plan', 'quote', 'choice', 'slot'
 function devaKey(w: string): string {
   return w.normalize('NFD').replace(/\u093C/g, '').replace(/\u0901/g, '\u0902').normalize('NFC');
 }
-const DEVA = new Map<string, string>(Object.entries(DEVANAGARI_WORDS).map(([k, v]) => [devaKey(k), v]));
+/* English words in Devanagari ("यस", "प्लीज़") are read as the English words; where a spelling is in both tables the
+   Hindi reading wins (the English table leaves such words out anyway) */
+const DEVA_EN = new Map<string, string>(Object.entries(DEVANAGARI_ENGLISH).map(([k, v]) => [devaKey(k), v]));
+const DEVA = new Map<string, string>([...DEVA_EN, ...Object.entries(DEVANAGARI_WORDS).map(([k, v]) => [devaKey(k), v] as [string, string])]);
 const DEVA_DIGITS = '०१२३४५६७८९';
 export const HAS_DEVANAGARI = /[\u0900-\u097F]/u;
 
@@ -33,6 +36,23 @@ export function romanizeHindi(text: string): string {
       const r = DEVA.get(k);
       return r === undefined ? w : w.replace(/[^।॥]+/u, r);
     });
+}
+
+/** The text with its Devanagari words read as English when every Devanagari word in it is an English word
+    written in Devanagari ("यस आई एम स्पीकिंग" -> "yes i am speaking"); null when any of them is not (Hindi), or
+    there is no Devanagari. Roman words are kept as they are. */
+export function devanagariEnglish(text: string): string | null {
+  const t = String(text ?? '').normalize('NFC');
+  if (!HAS_DEVANAGARI.test(t)) return null;
+  let all = true;
+  const out = t.replace(/[\u0900-\u097F]+/gu, (w) => {
+    const bare = w.replace(/[।॥]/gu, '');
+    if (!bare) return w;
+    const r = DEVA_EN.get(devaKey(bare));
+    if (r === undefined) { all = false; return w; }
+    return w.replace(/[^।॥]+/u, r);
+  });
+  return all ? out : null;
 }
 
 export function stem(w: string): string {

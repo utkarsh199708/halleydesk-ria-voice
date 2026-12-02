@@ -69,6 +69,19 @@ export const LINES = {
   silenceEnd:        { personal: false, detail: false, about: 'Heard nothing again: will call later, closing' },
   endEarly:          { personal: false, detail: false, about: 'The call must end at once (a speech or voice service failed mid-call): apologises, says we will call again, closing. No policy detail' },
   switched:          { personal: false, detail: false, about: 'Said once after Ria follows the customer into another language' },
+  /* Not understood: the first miss at a point asks again in simpler words naming the choices (one line per kind of
+     question), the second asks with the choices alone, the third hands over (unclear2) */
+  rephraseIdentity:  { personal: true,  detail: false, about: 'Not understood at "am I speaking with ...?": asks again simply, yes or no' },
+  rephraseYesNo:     { personal: false, detail: false, about: 'Not understood at a yes-or-no question: asks for a yes or a no' },
+  rephraseRenew:     { personal: false, detail: false, about: 'Not understood at the renewal offer: asks again whether to renew, yes or no' },
+  rephraseChannel:   { personal: false, detail: false, about: 'Not understood at "WhatsApp or SMS?": asks again naming both' },
+  rephraseTime:      { personal: false, detail: false, about: 'Not understood when asking a time to call: asks again with examples' },
+  rephraseQuote:     { personal: false, detail: false, about: 'Not understood after the quotes: first or second, or the details on WhatsApp' },
+  choicesYesNo:      { personal: false, detail: false, about: 'Not understood twice at a yes-or-no question: the choices alone' },
+  choicesChannel:    { personal: false, detail: false, about: 'Not understood twice at "WhatsApp or SMS?": the choices alone' },
+  choicesTime:       { personal: false, detail: false, about: 'Not understood twice when asking a time: the choices alone' },
+  choicesQuote:      { personal: false, detail: false, about: 'Not understood twice after the quotes: the choices alone' },
+  choicesSkip:       { personal: false, detail: false, about: 'Not understood twice at a question that may be skipped: says it can be skipped' },
 } as const satisfies Record<string, LineInfo>;
 export type LineKey = keyof typeof LINES;
 export const LINE_KEYS = Object.keys(LINES) as LineKey[];

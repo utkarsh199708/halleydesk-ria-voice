@@ -11,7 +11,7 @@ const dayOf = (date: string): number => new Date(date + 'T00:00:00Z').getUTCDay(
 export const en: LangPack = {
   meta: {
     code: 'en', name: 'English', nativeName: 'English', providerCode: 'en-IN', status: 'reviewed',
-    unreviewed: ['unclear1', 'unclear2', 'silence1', 'silenceEnd', 'reply.notRight', 'reply.otherTime', 'reply.insOther', 'reply.lang', 'endEarly', 'message.reminder', 'switched'],
+    unreviewed: ['unclear1', 'unclear2', 'silence1', 'silenceEnd', 'reply.notRight', 'reply.otherTime', 'reply.insOther', 'reply.lang', 'endEarly', 'message.reminder', 'switched', 'rephraseIdentity', 'rephraseYesNo', 'rephraseRenew', 'rephraseChannel', 'rephraseTime', 'rephraseQuote', 'choicesYesNo', 'choicesChannel', 'choicesTime', 'choicesQuote', 'choicesSkip'],
   },
   words: {
     greeting: { morning: 'Good morning', afternoon: 'Good afternoon', evening: 'Good evening' },
@@ -68,6 +68,17 @@ export const en: LangPack = {
     silenceEnd: 'I still can\'t hear you, so I\'ll call again later. Thank you. Goodbye.',
     endEarly: 'I\'m sorry, I have to end this call now. We will call you again. Thank you.',
     switched: 'Sure, let\'s continue in English.',
+    rephraseIdentity: 'Sorry, I didn\'t quite get that. Am I speaking with {{customer}}? Just say yes or no.',
+    rephraseYesNo: 'Sorry, I didn\'t quite get that. Could you just say yes or no?',
+    rephraseRenew: 'Sorry, I didn\'t quite get that. Shall I renew it for you? Just say yes or no.',
+    rephraseChannel: 'Sorry, I didn\'t quite get that. Shall I send the payment link on WhatsApp, or by SMS?',
+    rephraseTime: 'Sorry, I didn\'t quite get that. When would be a good time to call? For example, this evening, or tomorrow morning.',
+    rephraseQuote: 'Sorry, I didn\'t quite get that. Would you like the first option, or the second? Or I can send the details on WhatsApp.',
+    choicesYesNo: 'Yes, or no?',
+    choicesChannel: 'WhatsApp, or SMS?',
+    choicesTime: 'Evening, or morning? Or just tell me a time.',
+    choicesQuote: 'First, or second?',
+    choicesSkip: 'That\'s fine, you can also just say skip.',
   },
   replies: {
     me: { label: 'Yes, speaking', sub: 'Confirms identity', says: 'Yes, speaking.' },

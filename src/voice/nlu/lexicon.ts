@@ -218,3 +218,51 @@ export const DEVANAGARI_WORDS: Record<string, string> = {
 export const HINDI_HOURS: Record<string, number> = {
   ek: 1, do: 2, teen: 3, char: 4, chaar: 4, paanch: 5, panch: 5, chhe: 6, chah: 6, che: 6, saat: 7, aath: 8, nau: 9, das: 10, gyarah: 11, barah: 12,
 };
+
+/* English words as Google's hi-IN recogniser writes them in Devanagari when a customer speaks English on a Hindi or
+   Hinglish call ("यस प्लीज़ रिन्यू इट"). Read as the English words before understanding, and an answer made only of
+   these is English for following the customer's language. Words that are also everyday Hindi ("दो" two/give,
+   "से" from, "पे" on, "या" or, "ही", "कम" less, "हर" every, "मे" in) are left out, so a Hindi answer is never taken for English. Spellings with and
+   without the nukta, and with chandrabindu or anusvara, all match (see normalize.ts). */
+export const DEVANAGARI_ENGLISH: Record<string, string> = {
+  // yes, no, politeness
+  'यस': 'yes', 'येस': 'yes', 'येह': 'yeah', 'यप': 'yep', 'नो': 'no', 'नोप': 'nope', 'नॉट': 'not', 'नोट': 'not',
+  'ओके': 'ok', 'ओक': 'ok', 'ओकै': 'okay', 'ओकाय': 'okay', 'ओकेय': 'okay', 'श्योर': 'sure', 'फाइन': 'fine', 'फ़ाइन': 'fine',
+  'राइट': 'right', 'करेक्ट': 'correct', 'कॅरेक्ट': 'correct', 'करैक्ट': 'correct', 'प्लीज़': 'please', 'प्लीज': 'please', 'प्लिज': 'please',
+  'थैंक': 'thank', 'थैंक्स': 'thanks', 'थेंक': 'thank', 'थेंक्स': 'thanks', 'थैंक्यू': 'thank you', 'सॉरी': 'sorry', 'सोरी': 'sorry',
+  'हेलो': 'hello', 'हैलो': 'hello', 'हल्लो': 'hello', 'हाय': 'hi', 'गुड': 'good', 'ग्रेट': 'great', 'वेल': 'well', 'बैड': 'bad',
+  // pronouns and small words
+  'आई': 'i', 'आय': 'i', 'मी': 'me', 'माय': 'my', 'माइ': 'my', 'यू': 'you', 'यूअर': 'your', 'योर': 'your', 'वी': 'we', 'अस': 'us', 'आवर': 'our',
+  'शी': 'she', 'हिम': 'him', 'हिज़': 'his', 'देय': 'they', 'देम': 'them', 'इट': 'it', 'इट्स': 'its', 'दिस': 'this',
+  'दैट': 'that', 'देट': 'that', 'देयर': 'there', 'हियर': 'here', 'व्हाट': 'what', 'वॉट': 'what', 'व्हेन': 'when', 'वेन': 'when',
+  'व्हेयर': 'where', 'वाय': 'why', 'व्हाय': 'why', 'हाउ': 'how', 'व्हिच': 'which',
+  'द': 'the', 'एंड': 'and', 'ऑर': 'or', 'बट': 'but', 'इफ़': 'if', 'इफ': 'if', 'ऑफ': 'of', 'ऑफ़': 'of', 'टू': 'to', 'ऑन': 'on', 'एट': 'at',
+  'फॉर': 'for', 'फ़ॉर': 'for', 'विथ': 'with', 'फ्रॉम': 'from', 'बाय': 'by', 'अबाउट': 'about', 'आफ्टर': 'after', 'बिफोर': 'before', 'बिफ़ोर': 'before',
+  // verbs
+  'इज़': 'is', 'इज': 'is', 'एम': 'am', 'ऐम': 'am', 'आर': 'are', 'वॉज़': 'was', 'वाज़': 'was', 'बी': 'be', 'डू': 'do', 'डज़': 'does', 'डिड': 'did',
+  'डोंट': 'dont', 'डोन्ट': 'dont', 'हैव': 'have', 'हेव': 'have', 'हैज़': 'has', 'हैड': 'had', 'विल': 'will', 'वुड': 'would', 'कैन': 'can', 'केन': 'can',
+  'कुड': 'could', 'शुड': 'should', 'शैल': 'shall', 'कांट': 'cant', 'कान्ट': 'cant', 'वोंट': 'wont', 'आयम': 'im', 'आईएम': 'im',
+  'स्पीकिंग': 'speaking', 'स्पीक': 'speak', 'टॉक': 'talk', 'टॉकिंग': 'talking', 'टेल': 'tell', 'गो': 'go', 'गोइंग': 'going',
+  'अहेड': 'ahead', 'कॉल': 'call', 'कालिंग': 'calling', 'कॉलिंग': 'calling', 'बैक': 'back', 'लेटर': 'later', 'नाउ': 'now',
+  'सेंड': 'send', 'सेन्ड': 'send', 'सेंट': 'sent', 'वांट': 'want', 'वॉन्ट': 'want', 'नीड': 'need', 'लाइक': 'like',   'थिंक': 'think', 'गेट': 'get', 'गिव': 'give', 'टेक': 'take', 'मेक': 'make', 'लेट्स': 'lets', 'यूज़': 'use', 'सी': 'see',
+  'चेक': 'check', 'हेल्प': 'help', 'स्टॉप': 'stop', 'सेल': 'sell', 'सोल्ड': 'sold', 'रिन्यूड': 'renewed', 'कनेक्ट': 'connect',
+  // time
+  'टाइम': 'time', 'टाईम': 'time', 'टुडे': 'today', 'टुमॉरो': 'tomorrow', 'टुमारो': 'tomorrow', 'टुमोरो': 'tomorrow', 'टुनाइट': 'tonight',
+  'मॉर्निंग': 'morning', 'मोर्निंग': 'morning', 'इवनिंग': 'evening', 'ईवनिंग': 'evening', 'आफ्टरनून': 'afternoon', 'नाइट': 'night',
+  'वीक': 'week', 'नेक्स्ट': 'next', 'मिनट': 'minute', 'मिनिट': 'minute', 'मोमेंट': 'moment', 'बिज़ी': 'busy', 'बिजी': 'busy',
+  'ड्राइविंग': 'driving', 'मीटिंग': 'meeting', 'वन': 'one', 'थ्री': 'three', 'फोर': 'four', 'फाइव': 'five', 'सिक्स': 'six', 'सेवन': 'seven',
+  'नाइन': 'nine', 'टेन': 'ten', 'इलेवन': 'eleven', 'ट्वेल्व': 'twelve', 'पीएम': 'pm', 'एएम': 'am', 'ओक्लॉक': 'oclock',
+  // the renewal
+  'रिन्यू': 'renew', 'रीन्यू': 'renew', 'रिन्यूअल': 'renewal', 'रिन्युअल': 'renewal', 'पॉलिसी': 'policy', 'पालिसी': 'policy', 'प्रीमियम': 'premium',
+  'प्राइस': 'price', 'प्राईस': 'price', 'कॉस्ट': 'cost', 'कॉस्टली': 'costly', 'कोस्टली': 'costly', 'एक्सपेंसिव': 'expensive', 'चीप': 'cheap',
+  'चीपर': 'cheaper', 'हाई': 'high', 'मच': 'much', 'वेरी': 'very', 'लेस': 'less', 'मोर': 'more', 'डिस्काउंट': 'discount',
+  'ऑफर': 'offer', 'ऑफ़र': 'offer', 'लिंक': 'link', 'पेमेंट': 'payment', 'मैसेज': 'message', 'मेसेज': 'message', 'टेक्स्ट': 'text',
+  'व्हाट्सएप': 'whatsapp', 'व्हाट्सऐप': 'whatsapp', 'वॉट्सऐप': 'whatsapp', 'वाट्सएप': 'whatsapp', 'व्हाट्सअप': 'whatsapp', 'वॉट्सएप': 'whatsapp',
+  'एसएमएस': 'sms', 'ईमेल': 'email', 'डिटेल्स': 'details', 'डिटेल': 'details', 'कोट': 'quote', 'ऑप्शन': 'option', 'ऑपशन': 'option',
+  'फर्स्ट': 'first', 'फ़र्स्ट': 'first', 'सेकंड': 'second', 'सेकेंड': 'second', 'इंटरेस्टेड': 'interested', 'इंट्रेस्टेड': 'interested',
+  'इंटरेस्ट': 'interest', 'ऑलरेडी': 'already', 'ऑलरेडि': 'already', 'एल्सव्हेयर': 'elsewhere', 'कंपनी': 'company', 'कार': 'car', 'बाइक': 'bike',
+  'व्हीकल': 'vehicle', 'नंबर': 'number', 'रॉन्ग': 'wrong', 'रोंग': 'wrong', 'पर्सन': 'person', 'ह्यूमन': 'human', 'समवन': 'someone',
+  'एजेंट': 'agent', 'रियल': 'real', 'रोबोट': 'robot', 'मशीन': 'machine', 'नेवर': 'never', 'अगेन': 'again', 'एनी': 'any', 'एनीमोर': 'anymore',
+  'जस्ट': 'just', 'ओनली': 'only', 'ऑल्सो': 'also', 'इंश्योरेंस': 'insurance', 'इन्शुरन्स': 'insurance', 'क्लेम': 'claim', 'कार्ड': 'card',
+  'बैंक': 'bank', 'ओटीपी': 'otp', 'इंग्लिश': 'english', 'हिंदी': 'hindi', 'हिन्दी': 'hindi', 'लैंग्वेज': 'language', 'स्किप': 'skip',
+};

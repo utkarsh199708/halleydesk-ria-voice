@@ -6,9 +6,23 @@
    - Roman letters with clear Hindi words ("haan main bol raha hoon", "renew kar do") -> Hinglish ('hg'), or
      Hindi when the call has Hindi but not Hinglish.
    - Roman letters with English words ("yes speaking", "please renew it") -> English.
+   - Devanagari made only of English words ("यस प्लीज़ रिन्यू इट", how Google's hi-IN recogniser writes English) is
+     read as those English words, so it is English, not Hindi.
    - Anything short or ambiguous ("ok", "yes", "WhatsApp", "haan ji") -> null: not enough to follow.
-   Only languages enabled for the call are returned (an empty list means any). */
+   Only languages enabled for the call are returned (an empty list means any).
+
+   Hindi ('hi') and Hinglish ('hg') are one spoken language: the recogniser, not the customer, chooses the script.
+   The session never moves between them on the words alone (sameSpokenLanguage); only a request does. */
 import type { LangCode } from '../../core/kernel.js';
+import { devanagariEnglish } from './normalize.js';
+
+/** the call languages that are the same spoken Hindi, told apart only by how Ria's lines are written */
+export const HINDI_FAMILY: ReadonlySet<LangCode> = new Set(['hi', 'hg']);
+
+/** true when a and b are the same spoken language (equal, or both Hindi family) */
+export function sameSpokenLanguage(a: LangCode, b: LangCode): boolean {
+  return a === b || (HINDI_FAMILY.has(a) && HINDI_FAMILY.has(b));
+}
 
 /* Hindi words written in Roman letters that are not also everyday English words. Strong words are clear on their
    own; weak ones ("haan", "ji", "acha", "theek", "main") are common in Indian English too, so they count half and
@@ -49,6 +63,7 @@ const ENGLISH = new Set([
   'stop', 'never', 'again', 'any', 'anymore', 'some', 'other', 'another', 'all', 'just', 'only', 'also', 'still', 'well', 'good', 'great', 'bad',
   'get', 'got', 'give', 'take', 'make', 'let', 'lets', 'use', 'see', 'look', 'check', 'help', 'name', 'home', 'office', 'out', 'up', 'thing',
   'insurance', 'insurer', 'claim', 'card', 'bank', 'otp', 'cover', 'english', 'hindi', 'tamil', 'language', 'pm', 'am', 'oclock', 'six', 'five', 'four',
+  'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'skip', 'connect', 'hello', 'great', 'nope', 'quite', 'understand', 'sending',
 ]);
 
 /* script ranges, and the call languages each may be (the first one enabled wins) */
@@ -105,8 +120,10 @@ export function isRomanHindi(r: RomanReading): boolean {
 
 /** the call language of what the customer said, or null when the words do not say clearly */
 export function detectSpokenLang(text: string, enabled: readonly LangCode[] = []): LangCode | null {
-  const t = String(text ?? '').normalize('NFC');
-  if (!t.trim()) return null;
+  const said = String(text ?? '').normalize('NFC');
+  if (!said.trim()) return null;
+  // English in Devanagari is read as the English words (and is then Roman text below)
+  const t = devanagariEnglish(said) ?? said;
   // another script decides at once, even for one word ("हाँ"), unless it is only a word or two among many in
   // Roman letters (a name). Devanagari mixed with Roman English words is how Hinglish is written by speech to
   // text in codemix mode and by people who type it so.
@@ -132,11 +149,15 @@ export function detectSpokenLang(text: string, enabled: readonly LangCode[] = []
   return null;
 }
 
-/** Whether a switch the words point to is clear enough to follow. Hinglish speakers use short English phrases
-    all the time ("yes, correct", "okay fine"), so a Hinglish call goes back to English only on a longer English
-    reply (four words or more). Every other switch the detector reports is clear enough. */
+/** Whether a switch the words point to is clear enough to follow. Hindi and Hinglish speakers use short English
+    phrases all the time ("yes, correct", "SMS please"), so a Hindi or Hinglish call moves to English only on an
+    answer of three English words or more with no Hindi word in it ("yes I am speaking", "यस प्लीज़ रिन्यू इट").
+    Every other switch the detector reports is clear enough. */
 export function clearSwitch(from: LangCode, to: LangCode, text: string): boolean {
-  if (from === 'hg' && to === 'en') return wordsOf(text).length >= 4;
+  if (HINDI_FAMILY.has(from) && to === 'en') {
+    const r = readRoman(devanagariEnglish(text) ?? text);
+    return r.english >= 3 && r.hindiScore === 0;
+  }
   return true;
 }
 
