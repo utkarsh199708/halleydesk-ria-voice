@@ -50,7 +50,7 @@ Ria must still: say she is an AI assistant, say the call may be recorded, never 
 | `wrongNum` | त्रासाबद्दल माफ करा. धन्यवाद. | Sorry for the trouble. Thank you. _(Wrong number, closing)_ |  |
 | `voicemail` | नमस्कार, मी {{agent}}, {{broker}} यांची AI असिस्टंट. गाडीच्या इन्शुरन्स रिन्यूअलबद्दल कॉल करतेय. कृपया आम्हाला याच नंबरवर परत कॉल करा. धन्यवाद. | Hello, I am {{agent}}, the AI assistant of {{broker}}. I am calling about a vehicle insurance renewal. Please call us back on this same number. Thank you. _(Voicemail message, no policy detail)_ |  |
 | `unclear1` | माफ करा, पुन्हा एकदा सांगाल का? | Sorry, will you say that once more? _(Did not understand: asks once more)_ |  |
-| `unclear2` | माफ करा, मला नीट समजत नाहीये. मी तुम्हाला एखाद्या व्यक्तीशी जोडते. | Sorry, I am not understanding properly. I will connect you to a person. _(Did not understand twice: connects to a person)_ |  |
+| `unclear2` | माफ करा, मला नीट समजत नाहीये. मी तुम्हाला एखाद्या व्यक्तीशी जोडते. | Sorry, I am not understanding properly. I will connect you to a person. _(Did not understand three times in a row: connects to a person)_ |  |
 | `silence1` | माफ करा, मला तुमचा आवाज येत नाहीये. तुम्ही लाइनवर आहात का? | Sorry, I cannot hear your voice. Are you on the line? _(Heard nothing: asks whether the customer is there)_ |  |
 | `silenceEnd` | मला अजूनही तुमचा आवाज येत नाहीये, म्हणून मी नंतर पुन्हा कॉल करेन. धन्यवाद. नमस्कार. | I still cannot hear your voice, so I will call again later. Thank you. Goodbye. _(Heard nothing again: will call later, closing)_ |  |
 

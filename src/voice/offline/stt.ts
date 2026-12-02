@@ -1,7 +1,9 @@
 /* The customer's words for a demo without a speech-provider key: the customer's browser recognises the
    speech (or the person types or clicks a reply) and sends the words over LiveKit; the carrier puts them on
    the HeardTextBus. When the session has cut an utterance from the call audio, this waits briefly for those
-   words. No words means an empty result, which the session treats as not understood and asks again.
+   words (2.5 s by default after the utterance ended: a spoken final result can lag behind the audio). No words means an
+   empty result, which the session does not take as an answer: it listens on (most often the utterance was noise, or
+   Ria's own voice from the customer's speakers, which the browser recognised as nothing or dropped as her echo).
 
    The browser recognises in the language it was set to and does not translate, so for a customer speaking
    Tamil, Hindi or Hinglish `english` holds the same words; the understanding rules read Hinglish and Hindi
@@ -22,7 +24,9 @@
    - typed words make their own short stretch of audio when they arrive (see the LiveKit carrier), but may wait
      while Ria finishes a line that cannot be interrupted, so they are kept for TYPED_GRACE_MS before it. That
      line may be one the browser speaks itself (not in the voice pack), which lasts up to 20 seconds.
-   The utterance began about its own length ago: the session asks for its words as soon as it ends. */
+   The utterance began about its own length ago (the session asks for its words as soon as it ends), or at `spokenAt`
+   when the session says so: an utterance heard during a line Ria does not let the customer interrupt is transcribed
+   only after that line. */
 import type { LangCode } from '../../core/kernel.js';
 import type { AudioFormat, Heard, SpeechToText } from '../contracts.js';
 import type { HeardMessage, HeardTextBus } from '../livekit/contracts.js';
@@ -59,7 +63,7 @@ export class BrowserHeardStt implements SpeechToText {
     this.waitMs = Number.isFinite(w) ? Math.max(0, Math.min(10_000, Math.round(w))) : 2500;
   }
 
-  async transcribe(audio: Buffer, format: AudioFormat, opts: { langHint?: LangCode; callId?: string; langs?: LangCode[] }): Promise<Heard> {
+  async transcribe(audio: Buffer, format: AudioFormat, opts: { langHint?: LangCode; callId?: string; langs?: LangCode[]; spokenAt?: number }): Promise<Heard> {
     const t0 = performance.now();
     const audioSec = audio.length ? durationMs(audio.length, format) / 1000 : 0;
     const result = (text: string, lang: LangCode | undefined): Heard => ({
@@ -69,7 +73,10 @@ export class BrowserHeardStt implements SpeechToText {
 
     const got: HeardMessage[] = [];
     const now = this.clock.now();
-    const began = now - (audio.length ? durationMs(audio.length, format) : 0);
+    /* the utterance began about its own length ago, or earlier when the session says so (one heard while Ria could not
+       be interrupted waits for the end of her line) */
+    const sinceLength = now - (audio.length ? durationMs(audio.length, format) : 0);
+    const began = typeof opts.spokenAt === 'number' && Number.isFinite(opts.spokenAt) ? Math.min(sinceLength, opts.spokenAt) : sinceLength;
     // a message without a time (another bus) is taken as before
     const fresh = (m: HeardMessage): boolean => typeof m.at !== 'number'
       || m.at >= began - (m.source === 'typed' ? TYPED_GRACE_MS : SPEECH_LEAD_MS);
@@ -84,7 +91,7 @@ export class BrowserHeardStt implements SpeechToText {
         if (got.length >= MAX_JOIN) break;
       }
     } catch {
-      // a failing bus is the same as not hearing anything: the session asks again
+      // a failing bus is the same as not hearing anything: the session listens on
       return result('', opts.langHint);
     }
 

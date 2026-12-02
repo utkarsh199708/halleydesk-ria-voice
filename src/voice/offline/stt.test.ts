@@ -166,6 +166,25 @@ describe('BrowserHeardStt', () => {
     expect(text).toBe('renew');
   });
 
+  it('an utterance heard during a line that could not be interrupted keeps the words said with it', async () => {
+    const clock = new VirtualClock();
+    const bus = new MemoryHeardBus({ clock });
+    const stt = new BrowserHeardStt(bus, { waitMs: 500, clock });
+    const spokenAt = clock.now();
+    await clock.advance(1_000);
+    bus.publish('C1', { text: 'haan ji', source: 'speech' });
+    // Ria's line goes on for 6 s more before the session asks for the words
+    await clock.advance(6_000);
+    const h = await stt.transcribe(utterance, LIVEKIT, { langHint: 'hg', callId: 'C1', spokenAt });
+    expect(h.text).toBe('haan ji');
+    // without the time it was said, the same words are taken as too old
+    bus.publish('C1', { text: 'haan ji', source: 'speech' });
+    await clock.advance(7_000);
+    const p = stt.transcribe(utterance, LIVEKIT, { langHint: 'hg', callId: 'C1' });
+    await clock.advance(500);
+    expect((await p).text).toBe('');
+  });
+
   it('treats a failing bus as hearing nothing', async () => {
     const bus: HeardTextBus = { publish: () => undefined, next: () => Promise.reject(new Error('gone')), clear: () => undefined };
     const h = await new BrowserHeardStt(bus).transcribe(utterance, LIVEKIT, { langHint: 'en', callId: 'C1' });
@@ -176,13 +195,14 @@ describe('BrowserHeardStt', () => {
 describe('a call whose customer words come from the browser', () => {
   const script = { steps: [{ say: 800 }, { say: 900 }, { say: 700 }] };
 
-  it('understands what the browser sent, and asks again when nothing came', async () => {
+  it('understands what the browser sent, and does not take an utterance with no words for an answer', async () => {
     const bus = new TinyBus();
     bus.publish('CALL-1', { text: 'yes', source: 'speech', lang: 'en' });
     const rig = loopbackRig({ script, runtime: { stt: new BrowserHeardStt(bus, { waitMs: 0 }) } });
     const r = await rig.call();
     expect(r.status).toBe('completed');
-    expect(rig.dialogues[0] && (rig.dialogues[0] as unknown as { calls: string[] }).calls).toEqual(['start', 'handle:me', 'unclear', 'unclear']);
-    expect(r.result?.outcome).toBe('human_followup_needed');
+    expect(rig.dialogues[0] && (rig.dialogues[0] as unknown as { calls: string[] }).calls).toEqual(['start', 'handle:me', 'silence', 'silence']);
+    // the customer said something but no words came for it: that is not a misunderstanding
+    expect(r.result?.outcome).toBe('person_unavailable');
   });
 });

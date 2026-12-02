@@ -350,11 +350,34 @@ describe('what understanding is given', () => {
     expect(r.result?.outcome).toBe('renewal_agreed');
   });
 
-  it('still treats a reply with no words at all as unclear without asking understanding', async () => {
-    const rig = loopbackRig({ script: { steps: [{ say: 600 }, { say: 600 }] }, heard: [{ text: '', english: '' }, { text: '', english: ' ' }] });
+  it('does not take a reply with no words, or only "hmm", as an answer: Ria listens on, and the silence that follows is a silence', async () => {
+    const rig = loopbackRig({ script: { steps: [{ say: 600 }, { say: 600 }, { say: 600 }] }, heard: [{ text: '', english: '' }, { text: '', english: ' ' }, { text: 'hmm...', english: 'umm' }] });
     const r = await rig.call();
     expect(rig.nlu.inputs).toHaveLength(0);
-    expect(r.result?.outcome).toBe('human_followup_needed');
+    const calls = (rig.dialogues[0] as unknown as { calls: string[] }).calls;
+    expect(calls).not.toContain('unclear');
+    expect(calls).toContain('silence');
+    expect(rig.events.filter((e) => e.type === 'heard')).toHaveLength(0);
+    expect(r.transcript.some((t) => t.t === 'line' && t.who === 'cust')).toBe(false);
+  });
+
+  it('the wait for an answer runs on through utterances with no words', async () => {
+    // three wordless sounds 1.2 s apart inside the 6 s wait, then nothing: Ria checks the customer is there 6 s after
+    // she began to listen, not 6 s after the last sound
+    const fmt = PHONE_AUDIO;
+    const sounds = Buffer.concat([speechClip(600, fmt), silence(1_200, fmt), speechClip(600, fmt), silence(1_200, fmt), speechClip(600, fmt)]);
+    const rig = loopbackRig({ script: { steps: [{ say: sounds, afterMs: 500 }, { silence: true }, { silence: true }] }, heard: [{ text: '' }, { text: '' }, { text: '' }] });
+    let listenAt = -1;
+    let stillAt = -1;
+    rig.runtime.onEvent((e) => {
+      if (listenAt < 0 && e.type === 'state' && (e.data as { state: string }).state === 'listening') listenAt = rig.clock.now();
+      if (stillAt < 0 && e.type === 'line' && (e.data as { key: string }).key === 'still') stillAt = rig.clock.now();
+    });
+    await rig.call();
+    expect(rig.stt.received).toHaveLength(3);
+    expect((rig.dialogues[0] as unknown as { calls: string[] }).calls.slice(0, 2)).toEqual(['start', 'silence']);
+    expect(stillAt - listenAt).toBeGreaterThanOrEqual(6_000);
+    expect(stillAt - listenAt).toBeLessThan(6_500);
   });
 });
 

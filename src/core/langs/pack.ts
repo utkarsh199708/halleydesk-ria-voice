@@ -64,7 +64,7 @@ export const LINES = {
   wrongNum:          { personal: false, detail: false, about: 'Wrong number, closing' },
   voicemail:         { personal: false, detail: false, about: 'Voicemail message, no policy detail' },
   unclear1:          { personal: false, detail: false, about: 'Did not understand: asks once more' },
-  unclear2:          { personal: false, detail: false, about: 'Did not understand twice: connects to a person' },
+  unclear2:          { personal: false, detail: false, about: 'Did not understand three times in a row: connects to a person' },
   silence1:          { personal: false, detail: false, about: 'Heard nothing: asks whether the customer is there' },
   silenceEnd:        { personal: false, detail: false, about: 'Heard nothing again: will call later, closing' },
   endEarly:          { personal: false, detail: false, about: 'The call must end at once (a speech or voice service failed mid-call): apologises, says we will call again, closing. No policy detail' },
@@ -77,11 +77,11 @@ export const LINES = {
   rephraseChannel:   { personal: false, detail: false, about: 'Not understood at "WhatsApp or SMS?": asks again naming both' },
   rephraseTime:      { personal: false, detail: false, about: 'Not understood when asking a time to call: asks again with examples' },
   rephraseQuote:     { personal: false, detail: false, about: 'Not understood after the quotes: first or second, or the details on WhatsApp' },
-  choicesYesNo:      { personal: false, detail: false, about: 'Not understood twice at a yes-or-no question: the choices alone' },
-  choicesChannel:    { personal: false, detail: false, about: 'Not understood twice at "WhatsApp or SMS?": the choices alone' },
-  choicesTime:       { personal: false, detail: false, about: 'Not understood twice when asking a time: the choices alone' },
-  choicesQuote:      { personal: false, detail: false, about: 'Not understood twice after the quotes: the choices alone' },
-  choicesSkip:       { personal: false, detail: false, about: 'Not understood twice at a question that may be skipped: says it can be skipped' },
+  choicesYesNo:      { personal: false, detail: false, about: 'Not understood a second time in a row at a yes-or-no question: the choices alone' },
+  choicesChannel:    { personal: false, detail: false, about: 'Not understood a second time in a row at "WhatsApp or SMS?": the choices alone' },
+  choicesTime:       { personal: false, detail: false, about: 'Not understood a second time in a row when asking a time: the choices alone' },
+  choicesQuote:      { personal: false, detail: false, about: 'Not understood a second time in a row after the quotes: the choices alone' },
+  choicesSkip:       { personal: false, detail: false, about: 'Not understood a second time in a row at a question that may be skipped: says it can be skipped' },
 } as const satisfies Record<string, LineInfo>;
 export type LineKey = keyof typeof LINES;
 export const LINE_KEYS = Object.keys(LINES) as LineKey[];

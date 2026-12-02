@@ -45,6 +45,27 @@ export interface SessionTuning extends ListenerTuning {
   /** the agent's silence before Ria checks the customer is there, ms; replaces the script's usual wait (a
       turn that waits longer, such as asking for a time, keeps its own). Unset: the script decides. */
   silenceMs?: number;
+  /** a line the far end speaks itself (FarEndVoice): after the estimated silence, how long to wait for the far end
+      to start speaking it before going on, ms */
+  farEndStartMs: number;
+  /** and how long to wait, after the estimate, for the far end to finish a line it has started, ms */
+  farEndMaxMs: number;
+}
+
+/** where the last line the far end was asked to speak itself is */
+export type FarEndLine = 'none' | 'queued' | 'speaking' | 'done';
+
+/** A far end that speaks some of Ria's lines itself, found on the call's MediaStream as `farEnd`: a browser call with
+    offline speech, where the customer's browser says a line the voice pack has no recording of while the session
+    plays a silence of estimated length (the LiveKit carrier, browser mode; see livekit/browser-voice.ts). Its
+    presence also says the far end is a person's browser, never an answering machine. */
+export interface FarEndVoice {
+  /** the far end has said at least once in this call when it speaks (a page of an older build never does) */
+  readonly reports: boolean;
+  /** the last line sent to be spoken there: none yet, sent but not started, being spoken, or done */
+  lastLine(): FarEndLine;
+  /** cb is called on every change; the function returned stops the calls */
+  onChange(cb: () => void): () => void;
 }
 
 export const SESSION_DEFAULTS: SessionTuning = {
@@ -71,6 +92,8 @@ export const SESSION_DEFAULTS: SessionTuning = {
   prepareSecondMaxChars: 80,
   allowBargeIn: true,
   respondTimeoutMs: 12_000,
+  farEndStartMs: 3_000,
+  farEndMaxMs: 15_000,
 };
 
 export type SessionEventType = 'line' | 'heard' | 'state';

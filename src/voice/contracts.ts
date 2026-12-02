@@ -48,6 +48,9 @@ export interface SpeechToText {
     callId?: string;
     /** the languages enabled for the call, to tell which one the customer spoke (Hindi or Hinglish) */
     langs?: LangCode[];
+    /** when the customer began the utterance, on the session's clock (ms): an utterance heard while Ria could not
+        be interrupted is transcribed only after her line, long after it was said */
+    spokenAt?: number;
   }): Promise<Heard>;
 }
 

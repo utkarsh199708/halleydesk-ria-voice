@@ -1,6 +1,7 @@
-/* Calls over LiveKit: the carrier, its SDK seam and the browser's words. */
+/* Calls over LiveKit: the carrier, its SDK seam, the browser's words and its own voice. */
 export * from './contracts.js';
-export { LiveKitCarrier, LIVEKIT_AUDIO, HEARD_MAX_CHARS, parseHeard, sipFailureProgress } from './carrier.js';
+export { LiveKitCarrier, LIVEKIT_AUDIO, HEARD_MAX_CHARS, parseHeard, parseVoice, sipFailureProgress } from './carrier.js';
+export { BrowserVoice, ECHO_TAIL_MS, SPEAKING_MAX_MS } from './browser-voice.js';
 export type { LiveKitCarrierOptions } from './carrier.js';
 export { lineMessage } from './line.js';
 export type { SaidLine } from './line.js';

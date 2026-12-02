@@ -29,6 +29,10 @@ export const CUSTOMER_IDENTITY = 'customer';
 export const HEARD_TOPIC = 'ria.heard';
 /** the data topic on which Ria's side tells the browser what she is saying (for captions) */
 export const LINE_TOPIC = 'ria.line';
+/** the data topic on which the customer's browser says when it starts and stops speaking one of Ria's lines itself
+    (offline speech: a line with no recording). The server waits for 'done' before it listens, and does not hear the
+    customer's microphone while the browser speaks (it would hear Ria's voice from the speakers). */
+export const VOICE_TOPIC = 'ria.voice';
 /** LiveKit room names allow letters, digits, '-' and '_' */
 export const roomName = (callId: string): string => 'ria-' + callId.replace(/[^A-Za-z0-9_-]/g, '_');
 
@@ -48,7 +52,16 @@ export interface HeardMessage {
     `text` is the caption (the transcript's words). `speak`, when present, is what the browser's voice should say
     instead (Hinglish: the line in Devanagari, plain words with digits spaced out), in the voice of `speakLang`
     (a BCP-47 locale such as 'hi-IN'); absent means the caption is spoken. */
-export interface LineMessage { text: string; lang: LangCode; voiced?: boolean; speak?: string; speakLang?: string }
+export interface LineMessage {
+  text: string; lang: LangCode; voiced?: boolean; speak?: string; speakLang?: string;
+  /** set by the carrier on every line it sends, unique in the call: the browser names the line by it on VOICE_TOPIC */
+  key?: string;
+}
+
+/** what the customer's browser sends on VOICE_TOPIC, JSON-encoded: it started ('speaking') or finished ('done')
+    speaking a line itself. `key` is the LineMessage's key when the browser has it; `at` is the browser's own clock
+    (ms since the epoch), for diagnostics only. */
+export interface VoiceMessage { state: 'speaking' | 'done'; key?: string; at?: number }
 
 /** what the browser needs to join a call */
 export interface LiveKitJoin {

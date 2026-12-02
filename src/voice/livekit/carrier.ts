@@ -3,6 +3,10 @@
    joined through a SIP trunk (mode 'sip'). The customer's audio and Ria's audio are bridged into a MediaStream
    of 16 kHz PCM16 in 20 ms frames, so the call session runs exactly as it does on any other carrier.
 
+   Browser calls with offline speech: the browser speaks the lines Ria's side has no recording of, and says on
+   VOICE_TOPIC when it starts and finishes each; the stream offers that to the call session as `farEnd` and gives the
+   session silence instead of the customer's microphone while the browser speaks (see browser-voice.ts).
+
    The number to dial is handed to LiveKit in SIP mode and is otherwise ignored; it is never logged, and neither
    is a token. Log entries carry the call id and the room name only. */
 import { z } from 'zod';
@@ -14,9 +18,11 @@ import { errorText, silentLog, type VoiceLog } from '../runtime/log.js';
 import { speechClip } from '../telephony/loopback.js';
 import { CarrierError, type CarrierInfo, type InProcessCarrier } from '../telephony/types.js';
 import {
-  CUSTOMER_IDENTITY, HEARD_TOPIC, LINE_TOPIC, RIA_IDENTITY, roomName,
+  CUSTOMER_IDENTITY, HEARD_TOPIC, LINE_TOPIC, RIA_IDENTITY, roomName, VOICE_TOPIC,
   type HeardMessage, type HeardTextBus, type LineMessage, type LiveKitCalls, type LiveKitJoin, type LiveKitMode, type LiveKitSettings,
+  type VoiceMessage,
 } from './contracts.js';
+import { BrowserVoice } from './browser-voice.js';
 import { MemoryHeardBus } from './heard-bus.js';
 import { safeText, SipDialError, type AudioOut, type JoinedRoom, type LiveKitSdk, type RoomEvents } from './sdk.js';
 
@@ -75,6 +81,23 @@ export function parseHeard(payload: Uint8Array): HeardMessage | null {
   return { text: r.data.text, source: r.data.source, ...(r.data.lang ? { lang: r.data.lang } : {}) };
 }
 
+const VOICE_MAX_BYTES = 1024;
+const voiceSchema = z.object({
+  state: z.enum(['speaking', 'done']),
+  key: z.string().max(64).optional(),
+  at: z.number().finite().optional(),
+});
+
+/** a VOICE_TOPIC payload as a VoiceMessage, or null when it is not one */
+export function parseVoice(payload: Uint8Array): VoiceMessage | null {
+  if (payload.length === 0 || payload.length > VOICE_MAX_BYTES) return null;
+  let raw: unknown;
+  try { raw = JSON.parse(new TextDecoder().decode(payload)); } catch { return null; }
+  const r = voiceSchema.safeParse(raw);
+  if (!r.success) return null;
+  return { state: r.data.state, ...(r.data.key ? { key: r.data.key } : {}), ...(r.data.at !== undefined ? { at: r.data.at } : {}) };
+}
+
 /* ---------- SIP outcomes ---------- */
 
 /** a SIP final response for a call that did not connect, as CallProgress */
@@ -105,7 +128,12 @@ class LiveKitStream implements MediaStream {
   private inject: { audio: Buffer; off: number; t0: number; timer: TimerId | null } | null = null;
   closed = false;
 
-  constructor(private out: AudioOut, private clock: Clock, private log: VoiceLog, private callId: string, private onClosed: () => void) {}
+  /** browser calls: when the customer's browser speaks Ria's lines itself (the call session reads it) */
+  readonly farEnd?: BrowserVoice;
+
+  constructor(private out: AudioOut, private clock: Clock, private log: VoiceLog, private callId: string, private onClosed: () => void, farEnd?: BrowserVoice) {
+    if (farEnd) this.farEnd = farEnd;
+  }
 
   onAudio(cb: (frame: Buffer) => void): void { this.audioCbs.push(cb); }
   onClose(cb: () => void): void { if (this.closed) cb(); else this.closeCbs.push(cb); }
@@ -160,6 +188,9 @@ class LiveKitStream implements MediaStream {
       }
     }
     if (sampleRate !== LIVEKIT_AUDIO.sampleRate) mono = resampleSamples(mono, sampleRate, LIVEKIT_AUDIO.sampleRate);
+    /* while the browser speaks one of Ria's lines, its microphone hears her voice from the speakers: the session gets
+       silence of the same length instead, so its timing goes on and nothing it hears is taken for the customer */
+    if (this.farEnd?.speaking) mono = new Int16Array(mono.length);
     const all = new Int16Array(this.pending.length + mono.length);
     all.set(this.pending, 0);
     all.set(mono, this.pending.length);
@@ -261,6 +292,8 @@ interface LkCall {
   sipAnswered: boolean;
   ringingSent: boolean;
   stream: LiveKitStream | null;
+  /** the lines the customer's browser speaks itself, and when it speaks them */
+  voice: BrowserVoice;
   timers: TimerId[];
   closing: Promise<void> | null;
 }
@@ -298,7 +331,7 @@ export class LiveKitCarrier implements TelephonyProvider, InProcessCarrier, Carr
     const room = roomName(req.callId);
     const call: LkCall = {
       callId: req.callId, room, ringSec: req.ringSec, state: 'starting', placed: false, joined: null,
-      customerIn: false, customerAudio: false, sipAnswered: false, ringingSent: false, stream: null, timers: [], closing: null,
+      customerIn: false, customerAudio: false, sipAnswered: false, ringingSent: false, stream: null, voice: new BrowserVoice(this.clock), timers: [], closing: null,
     };
     this.calls.set(call.callId, call);
     this.byRoom.set(room, call);
@@ -367,12 +400,13 @@ export class LiveKitCarrier implements TelephonyProvider, InProcessCarrier, Carr
     return { url: this.o.settings.publicUrl, token, room: call.room, identity: CUSTOMER_IDENTITY, ttlSec };
   }
 
-  /** tell the customer's browser what Ria is saying (captions); nothing is sent unless the call is live */
+  /** tell the customer's browser what Ria is saying (captions); nothing is sent unless the call is live. Each line gets
+      a key the browser names it by on VOICE_TOPIC when it speaks the line itself (voiced: false). */
   sendLine(callId: string, line: LineMessage): void {
     const call = this.calls.get(callId);
     if (!call || call.state !== 'live' || !call.joined) return;
     const msg: LineMessage = {
-      text: line.text, lang: line.lang,
+      text: line.text, lang: line.lang, key: call.voice.sent(line.voiced !== false),
       ...(typeof line.voiced === 'boolean' ? { voiced: line.voiced } : {}),
       ...(typeof line.speak === 'string' && line.speak ? { speak: line.speak, ...(line.speakLang ? { speakLang: line.speakLang } : {}) } : {}),
     };
@@ -422,8 +456,9 @@ export class LiveKitCarrier implements TelephonyProvider, InProcessCarrier, Carr
         if (customer(id) && call.state === 'live') call.stream?.pushInbound(samples, rate, channels);
       },
       data: (id, topic, payload) => {
-        if (!customer(id) || topic !== HEARD_TOPIC || call.state !== 'live') return;
-        this.onHeard(call, payload);
+        if (!customer(id) || call.state !== 'live') return;
+        if (topic === HEARD_TOPIC) this.onHeard(call, payload);
+        else if (topic === VOICE_TOPIC) this.onVoice(call, payload);
       },
       disconnected: (reason) => {
         if (call.state === 'ended') return;
@@ -452,6 +487,15 @@ export class LiveKitCarrier implements TelephonyProvider, InProcessCarrier, Carr
     }
   }
 
+  private onVoice(call: LkCall, payload: Uint8Array): void {
+    const msg = parseVoice(payload);
+    if (!msg) {
+      this.log.warn({ callId: call.callId, room: call.room, bytes: payload.length }, 'a voice message from the browser was not understood and was dropped');
+      return;
+    }
+    call.voice.message(msg);
+  }
+
   private ringing(call: LkCall): void {
     if (call.ringingSent || call.state !== 'waiting') return;
     call.ringingSent = true;
@@ -466,7 +510,8 @@ export class LiveKitCarrier implements TelephonyProvider, InProcessCarrier, Carr
     if (this.mode === 'sip' && !call.sipAnswered) return;
     call.state = 'live';
     for (const t of call.timers.splice(0)) this.clock.clearTimeout(t);
-    const stream = new LiveKitStream(call.joined.out, this.clock, this.log, call.callId, () => { void this.end(call); });
+    // only a browser speaks lines itself; a phone line never does
+    const stream = new LiveKitStream(call.joined.out, this.clock, this.log, call.callId, () => { void this.end(call); }, this.mode === 'browser' ? call.voice : undefined);
     call.stream = stream;
     this.log.info({ callId: call.callId, room: call.room }, 'LiveKit call answered');
     this.report(call, { type: 'answered' });

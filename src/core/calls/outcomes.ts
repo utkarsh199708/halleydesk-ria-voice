@@ -148,7 +148,7 @@ export function summaryText(o: OutcomeCode, w: Wording): string {
       return 'Said the price was high and asked for a discount' + (p.quotes && p.quotes.length > 1 ? ' after hearing two other quotes' : '') + '. ' + w.ria +
         ' did not offer a discount or any figure outside the call data. Advisor callback booked ' + (sl || 'within 1 working day') + '.';
     case 'transferred_to_human':
-      return (r?.handover === 'unclear' ? w.ria + ' could not understand the answers twice and offered a person' : 'Asked to speak to a person') + (r?.objection ? ' after saying the price was high' : '') +
+      return (r?.handover === 'unclear' ? w.ria + ' could not understand the answers three times in a row and offered a person' : 'Asked to speak to a person') + (r?.objection ? ' after saying the price was high' : '') +
         '. Handover offered to ' + (w.handover?.to ?? 'the team') + ' with the identity check, policy details and what was said so far.';
     case 'person_unavailable':
       return 'A family member answered. No policy details shared. Asked ' + w.ria + ' to call ' + (sl || 'later') + '.';

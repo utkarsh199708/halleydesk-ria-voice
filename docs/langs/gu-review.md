@@ -50,7 +50,7 @@ Ria must still: say she is an AI assistant, say the call may be recorded, never 
 | `wrongNum` | તકલીફ બદલ માફ કરશો. આભાર. | Sorry for the trouble. Thank you. _(Wrong number, closing)_ |  |
 | `voicemail` | નમસ્તે, હું {{agent}}, {{broker}} તરફથી AI આસિસ્ટન્ટ. ગાડીના વીમાના રિન્યૂઅલ વિશે કૉલ કરી રહી છું. કૃપા કરીને આ જ નંબર પર અમને પાછો કૉલ કરશો. આભાર. | Hello, I am {{agent}}, an AI assistant from {{broker}}. I am calling about a vehicle insurance renewal. Please call us back on this same number. Thank you. _(Voicemail message, no policy detail)_ |  |
 | `unclear1` | માફ કરશો, ફરી એક વાર કહેશો? | Sorry, will you say it once more? _(Did not understand: asks once more)_ |  |
-| `unclear2` | માફ કરશો, મને બરાબર સમજાતું નથી. હું આપને કોઈ વ્યક્તિ સાથે જોડું છું. | Sorry, I am not understanding properly. I am connecting you with a person. _(Did not understand twice: connects to a person)_ |  |
+| `unclear2` | માફ કરશો, મને બરાબર સમજાતું નથી. હું આપને કોઈ વ્યક્તિ સાથે જોડું છું. | Sorry, I am not understanding properly. I am connecting you with a person. _(Did not understand three times in a row: connects to a person)_ |  |
 | `silence1` | માફ કરશો, મને આપનો અવાજ સંભળાતો નથી. શું આપ લાઇન પર છો? | Sorry, I cannot hear your voice. Are you on the line? _(Heard nothing: asks whether the customer is there)_ |  |
 | `silenceEnd` | મને હજુ પણ આપનો અવાજ સંભળાતો નથી, એટલે હું પછી ફરી કૉલ કરીશ. આભાર. આવજો. | I still cannot hear your voice, so I will call again later. Thank you. Goodbye. _(Heard nothing again: will call later, closing)_ |  |
 

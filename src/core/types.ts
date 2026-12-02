@@ -479,7 +479,7 @@ export interface CallResult {
   channel: Channel | null;
   doNotCall: boolean;
   humanAsked: boolean;
-  /** why the call went to a person: asked for one, or Ria could not understand twice */
+  /** why the call went to a person: asked for one, or Ria could not understand three answers in a row */
   handover: 'asked' | 'unclear' | null;
   /** said the price was high */
   objection: boolean;
