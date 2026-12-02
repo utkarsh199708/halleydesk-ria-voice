@@ -1,6 +1,6 @@
 /* The language packs. Adding a language is adding its file (copy en.ts, translate) and one line below. */
 import type { LangCode, SpokenLine } from '../kernel.js';
-import { fill, type LangPack } from './pack.js';
+import { fillSpoken, type LangPack } from './pack.js';
 import { en } from './en.js';
 import { ta } from './ta.js';
 import { hi } from './hi.js';
@@ -46,7 +46,7 @@ export function getPack(lang: LangCode): LangPack {
 export function closingLine(lang: LangCode): SpokenLine | undefined {
   const pack = BY_CODE.get(String(lang ?? '').toLowerCase());
   if (!pack) return undefined;
-  const r = fill(pack.lines.endEarly, {});
+  const r = fillSpoken(pack.lines.endEarly, pack.speech?.speakLines.endEarly ?? pack.lines.endEarly, {});
   return { key: 'endEarly', lang: pack.meta.code, text: r.text, speak: r.speak, personal: false };
 }
 

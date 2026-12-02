@@ -196,7 +196,7 @@ export class CallSession {
       const at = this.sinceAnswer();
       const slot = slots[i];
       if (slot !== undefined) this.times.set(slot, at);
-      this.emit('line', { key: line.key, lang: line.lang, text: line.text, personal: line.personal, at, prepared: fetched[i].prepared, ...voicedOf(la) });
+      this.emit('line', { key: line.key, lang: line.lang, text: line.text, speak: line.speak, personal: line.personal, at, prepared: fetched[i].prepared, ...voicedOf(la) });
       const r = await this.ender.race(this.player.play(audio, this.o.stream.format));
       if (r.kind === 'interrupted') {
         if (slot !== undefined) this.cutShort.set(slot, this.machinePending ? 'machine' : 'customer');
@@ -431,7 +431,7 @@ export class CallSession {
         this.setState('speaking');
         const at = this.sinceAnswer();
         if (slot !== undefined) this.times.set(slot, at);
-        this.emit('line', { key: line.key, lang: line.lang, text: line.text, personal: line.personal, at, prepared: f.prepared, ...voicedOf(la) });
+        this.emit('line', { key: line.key, lang: line.lang, text: line.text, speak: line.speak, personal: line.personal, at, prepared: f.prepared, ...voicedOf(la) });
         await this.ender.race(this.player.play(audio, this.o.stream.format));
         this.setState('thinking');
       } catch (e) {
@@ -649,7 +649,7 @@ export class CallSession {
       this.setState('ending');
       const line = this.closing.line;
       const at = Math.round(this.sinceAnswer() * 10) / 10;
-      this.emit('line', { key: line.key, lang: line.lang, text: line.text, personal: line.personal, at });
+      this.emit('line', { key: line.key, lang: line.lang, text: line.text, speak: line.speak, personal: line.personal, at });
       // a fresh player: the session's own one was stopped when the call ended
       const p = new Player({ stream: this.o.stream, clock: this.clock, frameMs: this.o.frameMs, leadMs: this.t.leadMs, drainGraceMs: this.t.drainGraceMs, onFrame: (f, at) => this.recorder?.add(f, at) });
       const closed = new Promise<void>((r) => this.o.stream.onClose(r));

@@ -9,9 +9,27 @@
    December"), times the spoken way ("kal subah 11 baje", "saadhe 4 baje").
 
    The speech provider speaks and transcribes it as Hindi (providerCode hi-IN, speech-to-text in code-mixed
-   mode). */
+   mode).
+
+   Spoken form (`speech`): the transcript and captions show the Roman lines, but the voice is given the same
+   lines in Devanagari, because every Hindi voice (Sarvam Bulbul hi-IN, Edge's Microsoft Swara, Chrome's Google
+   हिन्दी, Windows' Kalpana) is made for Devanagari and reads Roman Hindi with English spelling rules ("main" as
+   the English word, "hai" as "high"). How the English words are written there:
+   - English words Hindi speakers use every day (policy, premium, renew, link, details, thank you, sorry, please)
+     are written in Devanagari, as the Hindi pack writes them (पॉलिसी, प्रीमियम, रिन्यू, लिंक, थैंक यू): every
+     Hindi voice, the old local ones too, reads them correctly with the Indian pronunciation the customer uses.
+     Sarvam's guidance (Bulbul v3/v4 best practices: "Write Indic words in native script and English words in
+     Latin script"; "Romanised Indic input degrades quality") is about not sending Roman Hindi; loanwords in
+     Devanagari are ordinary written Hindi and avoid the switch into an English reading mid-sentence that the
+     browser voices make on Latin words.
+   - Letters said as letters and names stay in Latin letters: AI, OTP, SMS, SUV, MPV, WhatsApp, and the broker's
+     and insurers' names, which come from the broker's settings. Hindi voices spell Latin capitals out letter by
+     letter, which is how these are said.
+   - Amounts are spoken "16,600 रुपये" (the transcript keeps ₹16,600), times "कल सुबह 11 बजे", dates "5 दिसंबर",
+     and the customer's name in Devanagari when the policy has it (nameByLang.hi). */
 import { LINE_KEYS, MESSAGE_KEYS, REPLY_KEYS, type LangPack } from './pack.js';
-import { inr } from '../format.js';
+import { grp, inr } from '../format.js';
+import { hi } from './hi.js';
 import { diffDays, istDate } from '../time.js';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -157,6 +175,69 @@ export const hg: LangPack = {
     renewed: 'Namaste {{customer_name}}, thank you. Aapki gaadi ({{vehicle}}, number ending {{registration_last4}}) ka renewal humein mil gaya hai. Aapka policy document jald hi bheja jayega. Kisi bhi help ke liye is message ka reply kijiye. - {{broker_name}}',
     quotes: 'Namaste {{customer_name}}, baat ke mutabik, aapki gaadi ({{vehicle}}, number ending {{registration_last4}}) ke renewal options: abhi wala {{insurer}} ₹{{premium}}; {{quote_1}}; {{quote_2}}. Option number reply kijiye, ya tay time pe hum aapko call karenge. - {{broker_name}}',
     reminder: 'Namaste {{customer_name}}, yeh message {{broker_name}} ki taraf se hai. Ek reminder: aapki gaadi ({{vehicle}}, number ending {{registration_last4}}) ke insurance renewal ka payment abhi baaki hai, {{insurer}}, premium ₹{{premium}}. Aapka secure link: {{payment_link}}. Agar payment ho chuka hai, toh is message ko ignore kar dijiye. Hum call ya chat pe kabhi bhi card details, OTP ya password nahi maangte.',
+  },
+  speech: {
+    voiceLang: 'hi',
+    words: {
+      greeting: { morning: 'नमस्ते', afternoon: 'नमस्ते', evening: 'नमस्ते' },
+      due: { today: 'आज खत्म हो रहा है', tomorrow: 'कल खत्म हो रहा है', days: '{{n}} दिन में खत्म हो रहा है' },
+      ordinals: ['पहला', 'दूसरा'],
+      vehicles: { Sedan: 'सेडान', Hatchback: 'हैचबैक', Motorcycle: 'बाइक', Scooter: 'स्कूटर', 'Compact SUV': 'कॉम्पैक्ट SUV', MPV: 'MPV' },
+    },
+    grammar: {
+      customerName: p => (p.nameByLang?.hi ?? p.nameByLang?.hg ?? p.name) + ' जी',
+      money: n => grp(n) + ' रुपये',
+      date: d => hi.grammar.date(d),
+      slot: (sl, now) => hi.grammar.slot(sl, now),
+      highlight: (q, written) => q.hlByLang?.hi ?? written,
+    },
+    speakLines: {
+      open1: '{{greeting}}, मैं {{agent}} बोल रही हूँ, {{broker}} की तरफ़ से एक AI असिस्टेंट।',
+      open2: 'यह कॉल रिकॉर्ड हो सकती है। क्या मेरी बात {{customer}} से हो रही है?',
+      robot: 'जी हाँ, मैं {{agent}} हूँ, {{broker}} की AI असिस्टेंट। आप चाहें तो मैं हमारी टीम में किसी से आपकी बात करवा सकती हूँ। क्या मेरी बात {{customer}} से हो रही है?',
+      confirmed: 'थैंक यू जी। मैं आपकी गाड़ी के इंश्योरेंस रिन्यूअल के लिए कॉल कर रही हूँ। एक मिनट बात कर सकते हैं?',
+      confirmedCallback: 'थैंक यू जी। जैसा तय हुआ था, मैं आपकी गाड़ी के इंश्योरेंस रिन्यूअल के लिए दोबारा कॉल कर रही हूँ। एक मिनट बात कर सकते हैं?',
+      offer1: 'आपका {{vehicle}} इंश्योरेंस {{insurer}} के साथ है, और यह {{due}}। गाड़ी का नंबर {{reg_last4}} पे एंड होता है।',
+      offer2Premium: 'रिन्यूअल प्रीमियम {{premium}} है।',
+      offer2Ncb: 'और आपका {{ncb}} परसेंट नो-क्लेम बोनस इस प्रीमियम में बना रहेगा।',
+      offer2Ask: 'तो क्या रिन्यू कर दें?',
+      renew1: 'बढ़िया। मैं इसी नंबर पे WhatsApp पर एक सिक्योर पेमेंट लिंक भेज देती हूँ।',
+      renew2: 'एक ज़रूरी बात: इस कॉल पे कार्ड डिटेल्स, OTP या पासवर्ड प्लीज़ मत बताइए। WhatsApp ठीक रहेगा, या SMS पे भेज दूँ?',
+      cardStop: 'एक सेकंड, प्लीज़ यह इस कॉल पे मत बताइए। यह सेफ नहीं है। मैं आपको एक सिक्योर पेमेंट लिंक भेज देती हूँ। WhatsApp ठीक रहेगा, या SMS पे भेज दूँ?',
+      linkDone: 'हो गया। एक मिनट में लिंक आ जाएगा। थैंक यू, आपका दिन अच्छा रहे।',
+      price1: 'जी, समझ सकती हूँ। आपके लिए कुछ और ऑप्शंस भी हैं।',
+      quote: '{{ordinal}} ऑप्शन है {{insurer}}, {{premium}} में, {{highlight}}।',
+      quoteNote: '{{ordinal}} ऑप्शन है {{insurer}}, {{premium}} में। {{highlight}}।',
+      quotePlain: '{{ordinal}} ऑप्शन है {{insurer}}, {{premium}} में।',
+      priceAsk: 'इनमें से कोई ठीक लगा? या मैं डिटेल्स WhatsApp पे भेज दूँ?',
+      quoteChosen: 'ठीक है। मैं {{insurer}} के {{premium}} वाले ऑप्शन का पेमेंट लिंक WhatsApp पे भेज देती हूँ। बस इस कॉल पे कार्ड डिटेल्स या OTP मत बताइए।',
+      discount: 'इस कॉल पे मैं कोई डिस्काउंट नहीं दे सकती, और जो पक्का नहीं है उसका प्रॉमिस नहीं करना चाहती। मैं हमारे एडवाइज़र से आपको कॉल करवा सकती हूँ। करवा दूँ?',
+      askTime: 'आपके लिए कौन-सा टाइम ठीक रहेगा?',
+      advisorBooked: 'ठीक है, तो हमारे एडवाइज़र आपको {{slot}} कॉल करेंगे। थैंक यू, आपका दिन अच्छा रहे।',
+      sendDetails: 'ज़रूर। मैं रिन्यूअल डिटेल्स और सारे कोट्स WhatsApp पे भेज देती हूँ। आपको दोबारा कब कॉल करूँ?',
+      later1: 'कोई बात नहीं। आपके लिए कौन-सा टाइम ठीक रहेगा?',
+      laterConfirm: 'तो मैं आपको {{slot}} कॉल करूँगी। ठीक है?',
+      laterClose: 'थैंक यू जी। तब बात करते हैं।',
+      else1: 'अच्छा, बताने के लिए थैंक यू। मैं रिकॉर्ड्स में अपडेट कर देती हूँ। किस इंश्योरेंस कंपनी से रिन्यू करवाया, बता सकते हैं? न बताना चाहें तो कोई बात नहीं।',
+      else2: 'थैंक यू। और नई पॉलिसी कब खत्म होगी, पता है? यह भी न बताना चाहें तो कोई बात नहीं।',
+      elseClose: 'थैंक यू। गाड़ी ध्यान से चलाइएगा।',
+      sold1: 'बताने के लिए थैंक यू, मैं रिकॉर्ड्स में अपडेट कर देती हूँ। अगर आपने कोई नई गाड़ी ली है, तो क्या {{broker}} उसके इंश्योरेंस के लिए आपको कॉल करे?',
+      soldYes: 'थैंक यू। हमारी टीम एक वर्किंग डे के अंदर आपको कॉल करेगी। नमस्ते।',
+      soldNo: 'कोई बात नहीं। थैंक यू, गाड़ी ध्यान से चलाइएगा।',
+      human1: 'ज़रूर। मैं अभी आपको {{broker}} की टीम से कनेक्ट कर रही हूँ। बस लाइन पे बने रहिए।',
+      notInt: 'जी, समझ गई। आपके टाइम के लिए थैंक यू। नमस्ते।',
+      dnc: 'जी, बिल्कुल। मैंने आपकी रिक्वेस्ट नोट कर ली है। परेशानी के लिए सॉरी। नमस्ते।',
+      wrong1: 'थैंक यू। उनसे बात करने के लिए कौन-सा टाइम ठीक रहेगा? मैं कोई डिटेल्स शेयर नहीं करूँगी।',
+      unavailClose: 'थैंक यू। हम {{slot}} फिर से कॉल करेंगे। नमस्ते।',
+      wrongNum: 'सॉरी, आपको डिस्टर्ब किया। थैंक यू।',
+      voicemail: 'नमस्ते, मैं {{agent}} बोल रही हूँ, {{broker}} की AI असिस्टेंट। गाड़ी के इंश्योरेंस रिन्यूअल के बारे में कॉल किया था। प्लीज़ इसी नंबर पे हमें कॉल बैक कीजिए। थैंक यू।',
+      unclear1: 'सॉरी, एक बार फिर से बोलेंगे?',
+      unclear2: 'सॉरी, मुझे ठीक से समझ नहीं आ रहा। मैं आपको हमारी टीम में किसी से कनेक्ट कर देती हूँ।',
+      silence1: 'हेलो? मुझे आपकी आवाज़ नहीं आ रही। क्या आप लाइन पे हैं?',
+      silenceEnd: 'मुझे अभी भी आपकी आवाज़ नहीं आ रही, तो मैं बाद में फिर कॉल करूँगी। थैंक यू। नमस्ते।',
+      endEarly: 'सॉरी, मुझे यह कॉल अभी एंड करनी पड़ेगी। हम आपको फिर से कॉल करेंगे। थैंक यू।',
+      switched: 'हाँ जी, बिल्कुल, हिंदी में बात करते हैं।',
+    },
   },
   grammar: {
     customerName: named,

@@ -66,6 +66,20 @@ export function checkPack(pack: LangPack): PackCheck {
   for (const k of ['customerName', 'vehicle', 'money', 'date', 'slot', 'slotLabel', 'quote'] as const) {
     if (typeof pack.grammar?.[k] !== 'function') missing.push('grammar.' + k);
   }
+  // a spoken form (Hinglish spoken from Devanagari) has every line, with the same placeholders as the written one
+  const sp = pack.speech;
+  if (sp) {
+    if (!sp.voiceLang || !/^[a-z]{2,3}$/.test(sp.voiceLang)) problems.push('speech.voiceLang must be an ISO 639 base code, e.g. "hi"');
+    const spoken = sp.speakLines ?? {};
+    for (const k of LINE_KEYS) {
+      const t = spoken[k];
+      if (typeof t !== 'string' || !t.trim()) { missing.push('speech.speakLines.' + k); continue; }
+      if (typeof lines[k] !== 'string') continue;
+      const want = placeholders(lines[k]), got = placeholders(t);
+      if (!same(want, got)) ph.push({ key: 'speech.speakLines.' + k, expected: want, found: got });
+    }
+    for (const k of Object.keys(spoken)) if (!(k in LINES)) extra.push('speech.speakLines.' + k);
+  }
   const known = new Set<string>([...LINE_KEYS, ...REPLY_KEYS.map(k => 'reply.' + k), ...MESSAGE_KEYS.map(k => 'message.' + k)]);
   for (const k of m?.unreviewed ?? []) if (!known.has(k)) problems.push('meta.unreviewed names "' + k + '", which is not a line, reply or message');
 

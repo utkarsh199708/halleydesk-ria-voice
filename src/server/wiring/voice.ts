@@ -45,7 +45,7 @@ import type { SpeechToText, Voice } from '../../voice/contracts.js';
 import type { ToolChat, ToolRunner } from '../../voice/prompted/contracts.js';
 import type { AppConfig, ServerDeps } from '../contracts.js';
 import type { LiveKitCalls } from '../../voice/livekit/contracts.js';
-import { createLiveKitSdk, LiveKitCarrier, type LiveKitSdk } from '../../voice/livekit/index.js';
+import { createLiveKitSdk, LiveKitCarrier, lineMessage, type LiveKitSdk } from '../../voice/livekit/index.js';
 import { browserSpeechMs, createOfflineSpeech, loadPack, offlineLineText, packCoverage, withVoicedFlag, type MissingLine } from '../../voice/offline/index.js';
 import { MemoryAudioCache } from '../../voice/cache/memory-cache.js';
 import type { CallTracker } from '../scheduler/context.js';
@@ -154,9 +154,14 @@ export function buildNative(config: AppConfig, log: ServerDeps['log'], o: Native
     // the customer's browser shows what Ria says (captions, and the lines the voice pack has no recording of)
     native.runtime.onEvent((e) => {
       if (e.type !== 'line') return;
-      const line = e.data as { text?: unknown; lang?: unknown; voiced?: unknown };
+      const line = e.data as { text?: unknown; lang?: unknown; voiced?: unknown; speak?: unknown };
       if (typeof line.text === 'string' && typeof line.lang === 'string') {
-        livekit.sendLine(e.callId, { text: displayText(line.text), lang: line.lang, ...(typeof line.voiced === 'boolean' ? { voiced: line.voiced } : {}) });
+        // the caption, and (Hinglish) the Devanagari words a browser speaking the line must say
+        livekit.sendLine(e.callId, lineMessage({
+          text: line.text, lang: line.lang,
+          ...(typeof line.voiced === 'boolean' ? { voiced: line.voiced } : {}),
+          ...(typeof line.speak === 'string' ? { speak: line.speak } : {}),
+        }));
       }
     });
   }

@@ -5,6 +5,12 @@ import { PHONE_AUDIO } from '../../contracts.js';
 import { silence } from '../../audio/index.js';
 import { noSleep, scriptedFetch, toneWav, ttsOk } from '../fixtures.js';
 import { SarvamSpeechToText, SarvamVoice } from '../index.js';
+import { MemoryAudioCache } from '../../cache/memory-cache.js';
+import { createVoice } from '../../voice.js';
+import { defaultRules } from '../../../core/types.js';
+import { istMoment } from '../../../core/time.js';
+import { hindiSamplePolicies } from '../../../core/sample/index.js';
+import { getPack, renderOffer2 } from '../../../core/langs/index.js';
 import { fromSarvamCode, SARVAM_STT_LANGS, SARVAM_TTS_LANGS, toSarvamCode } from './languages.js';
 
 const KEY = 'sk_test_hg';
@@ -25,7 +31,7 @@ describe('Sarvam language codes for Hinglish', () => {
 });
 
 describe('SarvamVoice speaking Hinglish', () => {
-  it('sends the Roman Hinglish line unchanged as hi-IN', async () => {
+  it('sends a Hinglish line as it is given, as hi-IN (script lines come with their Devanagari spoken form; a prompted agent\'s Roman words go as written)', async () => {
     const line = 'Namaste, main Ria bol rahi hoon, SSG Insurance Brokers ki taraf se ek AI assistant.';
     const { fetch, calls } = scriptedFetch([{ status: 200, body: ttsOk(toneWav(8000, 300)) }]);
     const v = new SarvamVoice({ apiKey: KEY, fetch, sleep: noSleep });
@@ -33,6 +39,21 @@ describe('SarvamVoice speaking Hinglish', () => {
     await v.synthesize({ text: line, lang: 'hg', format: PHONE_AUDIO });
     expect(JSON.parse(String(calls[0].init.body))).toMatchObject({ text: line, language_code: 'hi-IN' });
     expect(v.voiceId('hg')).toMatch(/\|hi-IN$/);
+  });
+});
+
+describe('a Hinglish script line through the voice facade to Sarvam', () => {
+  it('sends the Devanagari spoken form (not the Roman caption) as hi-IN, with Ishita at pace 1.0', async () => {
+    const now = istMoment('2026-11-22', 14 * 60);
+    const neha = hindiSamplePolicies(now).find(p => p.name === 'Neha Gupta')!;
+    const line = renderOffer2(getPack('hg'), { policy: neha, rules: defaultRules(), now });
+    expect(line.text).toContain('₹9,870');
+    const { fetch, calls } = scriptedFetch([{ status: 200, body: ttsOk(toneWav(8000, 300)) }]);
+    const voice = createVoice({ tts: new SarvamVoice({ apiKey: KEY, fetch, sleep: noSleep }), cache: new MemoryAudioCache() });
+    await voice.lineAudio(line, 'policy:' + neha.no);
+    const body = JSON.parse(String(calls[0].init.body)) as Record<string, unknown>;
+    expect(body).toMatchObject({ language_code: 'hi-IN', speaker: 'ishita', pace: 1, model: 'bulbul:v3', enable_preprocessing: true });
+    expect(body.text).toBe('रिन्यूअल प्रीमियम 9,870 रुपये है। और आपका 25 परसेंट नो-क्लेम बोनस इस प्रीमियम में बना रहेगा। तो क्या रिन्यू कर दें?');
   });
 });
 

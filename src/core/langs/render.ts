@@ -3,7 +3,7 @@ import type { SpokenLine, LangCode } from '../kernel.js';
 import type { CallbackSlot, Policy, Quote, Rules } from '../types.js';
 import { daysUntil, istParts } from '../time.js';
 import { fmtShort, grp } from '../format.js';
-import { digits, fill, LINES, type LangPack, type LineKey, type MessageKey, type ReplyKey, type Vars } from './pack.js';
+import { digits, fill, fillSpoken, LINES, type LangPack, type LineKey, type MessageKey, type ReplyKey, type Var, type Vars } from './pack.js';
 
 /** what a line may need besides the customer: one quote, one slot */
 export interface LineArgs { quote?: Quote; quoteIndex?: number; slot?: CallbackSlot }
@@ -14,8 +14,23 @@ export function agentName(rules: Rules, lang: LangCode): string {
 }
 export function insurerName(rules: Rules, key: string): string { return rules.insurers[key] ?? key; }
 
-/** the values every line of this customer can use */
+/** the values every line of this customer can use. With a spoken form (pack.speech) each value carries both:
+    its text for the transcript and its spoken form for the voice. */
 export function lineVars(pack: LangPack, c: LineCtx, args: LineArgs = {}): Vars {
+  const shown = writtenVars(pack, c, args);
+  const sp = pack.speech;
+  if (!sp) return shown;
+  const spoken = spokenVars(pack, c, args, shown);
+  const out: Vars = {};
+  for (const [k, v] of Object.entries(shown)) {
+    const text = typeof v === 'object' ? v.text : String(v);
+    const said = spoken[k] ?? v;
+    out[k] = { text, speak: typeof said === 'object' ? said.speak : String(said) };
+  }
+  return out;
+}
+
+function writtenVars(pack: LangPack, c: LineCtx, args: LineArgs): Vars {
   const p = c.policy, w = pack.words, g = pack.grammar;
   const h = istParts(c.now).h;
   const left = daysUntil(c.now, p.expiry);
@@ -42,8 +57,37 @@ export function lineVars(pack: LangPack, c: LineCtx, args: LineArgs = {}): Vars 
   return vars;
 }
 
+/* the values whose spoken form differs from the written one; names (broker, insurer) and digits are spoken as
+   written */
+function spokenVars(pack: LangPack, c: LineCtx, args: LineArgs, shown: Vars): Record<string, Var> {
+  const sp = pack.speech!, w = { ...pack.words, ...sp.words }, g = sp.grammar ?? {};
+  const p = c.policy, h = istParts(c.now).h, left = daysUntil(c.now, p.expiry);
+  const vars: Record<string, Var> = {
+    greeting: h < 12 ? w.greeting.morning : h < 17 ? w.greeting.afternoon : w.greeting.evening,
+    agent: c.rules.agentNameByLang?.[sp.voiceLang] ?? shown.agent!,
+    due: left <= 0 ? w.due.today : left === 1 ? w.due.tomorrow : fill(w.due.days, { n: left }).text,
+  };
+  if (g.customerName) vars.customer = g.customerName(p);
+  if (sp.words?.vehicles) vars.vehicle = w.vehicles[p.vtype] ?? pack.grammar.vehicle(p.vtype);
+  if (g.money) vars.premium = g.money(args.quote ? args.quote.premium : p.renewal);
+  if (args.quote) {
+    const qi = args.quoteIndex ?? Math.max(0, p.quotes.indexOf(args.quote));
+    vars.ordinal = w.ordinals[qi] ?? String(qi + 1);
+    if (g.highlight) vars.highlight = g.highlight(args.quote, String(shown.highlight ?? ''));
+  }
+  if (args.slot && g.slot) vars.slot = g.slot(args.slot, c.now);
+  return vars;
+}
+
+/** a line's written template and its spoken one (the same template when the pack has no spoken form of it) */
+function templates(pack: LangPack, key: LineKey): { written: string; spoken: string } {
+  const written = pack.lines[key];
+  return { written, spoken: pack.speech?.speakLines[key] ?? written };
+}
+
 export function renderLine(pack: LangPack, key: LineKey, c: LineCtx, args: LineArgs = {}): SpokenLine {
-  const r = fill(pack.lines[key], lineVars(pack, c, args));
+  const t = templates(pack, key);
+  const r = fillSpoken(t.written, t.spoken, lineVars(pack, c, args));
   return { key, lang: pack.meta.code, text: r.text, speak: r.speak, personal: LINES[key].personal };
 }
 
@@ -51,7 +95,7 @@ export function renderLine(pack: LangPack, key: LineKey, c: LineCtx, args: LineA
 export function renderOffer2(pack: LangPack, c: LineCtx): SpokenLine {
   const parts: LineKey[] = c.policy.ncb ? ['offer2Premium', 'offer2Ncb', 'offer2Ask'] : ['offer2Premium', 'offer2Ask'];
   const vars = lineVars(pack, c);
-  const done = parts.map(k => fill(pack.lines[k], vars));
+  const done = parts.map(k => { const t = templates(pack, k); return fillSpoken(t.written, t.spoken, vars); });
   return { key: 'offer2', lang: pack.meta.code, text: done.map(x => x.text).join(' '), speak: done.map(x => x.speak).join(' '), personal: true };
 }
 

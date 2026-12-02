@@ -48,6 +48,23 @@ describe('offline voice with the voiced mark', () => {
     expect((await voice.lineAudio({ ...line(recorded(), 'open1'), lang: 'hg' }, 'shared') as VoicedLineAudio).voiced).toBe(false);
   });
 
+  it('looks a Hinglish line up, keys its audio and sizes its silence by the Devanagari spoken form, not the Roman caption', async () => {
+    const tts = new RecordedPackVoice({ packDir: REAL_PACK, silenceFor: browserSpeechMs });
+    opened.push(tts);
+    const asked: string[] = [];
+    const spy: typeof tts = Object.assign(Object.create(tts), { synthesize: (req: Parameters<typeof tts.synthesize>[0]) => { asked.push(req.text); return tts.synthesize(req); } });
+    const facade = createVoice({ tts: spy, cache: new MemoryAudioCache(), prepare: offlineLineText });
+    const voice = withVoicedFlag(facade, tts);
+    const said: SpokenLine = { key: 'offer2Ask', lang: 'hg', text: 'Toh kya renew kar dein?', speak: 'तो क्या रिन्यू कर दें?', personal: false };
+    const out = await voice.lineAudio(said, 'shared') as VoicedLineAudio;
+    expect(out.voiced).toBe(false);
+    expect(asked).toEqual(['तो क्या रिन्यू कर दें?']);
+    expect(facade.textFor(said)).toBe('तो क्या रिन्यू कर दें?');
+    // the same caption with another spoken form is other audio
+    expect(facade.keyFor(said)).not.toBe(facade.keyFor({ ...said, speak: said.text }));
+    expect(Math.abs(durationMs(out.audio.length, out.format) - browserSpeechMs('तो क्या रिन्यू कर दें?'))).toBeLessThan(30);
+  });
+
   it('keeps the short silence when no length is asked for', async () => {
     const tts = new RecordedPackVoice({ packDir: REAL_PACK });
     opened.push(tts);
