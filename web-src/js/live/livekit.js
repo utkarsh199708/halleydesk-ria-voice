@@ -245,7 +245,8 @@ async function lkJoin(s) {
     if (typeof m.lang === 'string' && m.lang) lkFollowLang(s, m.lang);
     /* a new line ends whatever the browser was still saying of the one before */
     lkSpeakStop(s);
-    if (m.voiced === false) lkSpeak(s, m.text, typeof m.lang === 'string' ? m.lang : s.lang);
+    /* Hinglish comes with its spoken form in Devanagari (m.speak), said by the Hindi voice; the caption stays Roman */
+    if (m.voiced === false) lkSpeak(s, m.text, typeof m.lang === 'string' ? m.lang : s.lang, typeof m.speak === 'string' ? m.speak : '');
   });
   try {
     await room.connect(join.url, join.token, { autoSubscribe: true });
@@ -376,21 +377,23 @@ function lkSpeakStop(s) {
   if (!lkTtsApi()) return;
   vhStop();
 }
-function lkSpeak(s, text, lang) {
+function lkSpeak(s, text, lang, speak) {
   if (!lkTtsApi() || s.ended) return;
   const words = displayText(String(text || '')).trim(); if (!words) return;
+  const said = displayText(String(speak || '')).trim();
   const code = lang || 'en';
-  const h = vhSpeak(words, code, {
-    onvoice: (x) => { if (!s.ended) lkVoiceUsed(s, code, x.voice); },
+  const h = vhSpeak(said || words, code, {
+    ...(said && said !== words ? { caption: words } : {}),
+    onvoice: (x) => { if (!s.ended) lkVoiceUsed(s, code, x.voice, x.caption); },
     onend: (x) => { if (s.tts === x) { s.tts = null; s.lastRia = Date.now(); } },
   });
   if (h && !h.done) s.tts = h;
 }
 /* which browser voice says her lines without a recording, and how to get a more natural one (offline only) */
-function lkVoiceUsed(s, lang, voice) {
+function lkVoiceUsed(s, lang, voice, caption) {
   if (!lkOffline() || !s.bar) return;
   s.vh = s.vh || {};
-  s.vh[lang] = { lang, name: voice ? voice.name : '', quality: voice ? vhQuality(voice) : 0 };
+  s.vh[lang] = { lang, name: voice ? voice.name : '', quality: voice ? vhQuality(voice) : 0, caption: !!caption };
   s.vhLast = lang;
   lkVoiceNote(s);
 }
@@ -592,7 +595,13 @@ document.addEventListener('click', e => {
 document.addEventListener('change', e => {
   const t = e.target; if (!t || t.id !== 'lkVoiceSel') return;
   const lang = t.dataset.lang; vhSetChoice(lang, t.value);
-  const s = LK.s; if (s && s.vh && s.vh[lang]) { const v = vhPickVoice(lang); s.vh[lang] = { lang, name: v ? v.name : '', quality: v ? vhQuality(v) : 0 }; lkVoiceNote(s); }
+  /* Hindi and Hinglish share one voice: the choice applies to both */
+  const s = LK.s; if (!s || !s.vh) return;
+  Object.keys(s.vh).filter(k => vhVoiceLang(k) === vhVoiceLang(lang)).forEach(k => {
+    const own = vhPickVoice(k), v = own || vhFallbackVoice(k);
+    s.vh[k] = { lang: k, name: v ? v.name : '', quality: v ? vhQuality(v) : 0, caption: !own && !!v };
+  });
+  lkVoiceNote(s);
 });
 document.addEventListener('keydown', e => {
   if (e.key === 'Enter' && e.target && e.target.id === 'lkText' && LK.s) { e.preventDefault(); lkSendTyped(LK.s); }

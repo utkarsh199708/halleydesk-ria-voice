@@ -10,16 +10,17 @@ interface FakeVoice { name: string; lang: string; localService?: boolean; defaul
 interface Utt { text: string; lang: string; voice: FakeVoice | null; rate: number; pitch: number; volume: number;
   onstart?: (e: unknown) => void; onend?: (e: unknown) => void; onerror?: (e: { error: string }) => void }
 interface Chunk { text: string; pause: number }
-interface Handle { cancel(): void; voice: FakeVoice | null; done: boolean; error: string }
+interface Handle { cancel(): void; voice: FakeVoice | null; done: boolean; error: string; caption: boolean }
 interface Vh {
   vhSpeechText(t: string, lang: string): string;
   vhChunks(t: string, lang: string, max?: number): Chunk[];
   vhRank(v: FakeVoice[], lang: string): Array<{ voice: FakeVoice; score: number }>;
   vhPickVoice(lang: string, v?: FakeVoice[]): FakeVoice | null;
+  vhVoiceLang(lang: string): string;
   vhSetChoice(lang: string, name: string): void;
   vhTune(v: FakeVoice | null): { rate: number; pitch: number };
-  vhNoteText(used: Array<{ lang: string; name: string; quality: number }>, edge: boolean): string;
-  vhSpeak(t: string, lang: string, o: { onstart?: (h: Handle) => void; onend?: (h: Handle) => void; onvoice?: (h: Handle) => void }): Handle | null;
+  vhNoteText(used: Array<{ lang: string; name: string; quality: number; caption?: boolean }>, edge: boolean): string;
+  vhSpeak(t: string, lang: string, o: { caption?: string; onstart?: (h: Handle) => void; onend?: (h: Handle) => void; onvoice?: (h: Handle) => void }): Handle | null;
   vhStop(): void;
 }
 
@@ -73,7 +74,7 @@ function load(tts: FakeTts | null = null, ua = 'Mozilla/5.0 Chrome/131.0'): Vh {
     localStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); }, removeItem: (k: string) => { store.delete(k); } },
     setTimeout, clearTimeout, setInterval, clearInterval, Date,
   });
-  runInContext(SRC + '\n;this.__vh = { vhSpeechText, vhChunks, vhRank, vhPickVoice, vhSetChoice, vhTune, vhNoteText, vhSpeak, vhStop };', ctx);
+  runInContext(SRC + '\n;this.__vh = { vhSpeechText, vhChunks, vhRank, vhPickVoice, vhVoiceLang, vhSetChoice, vhTune, vhNoteText, vhSpeak, vhStop };', ctx);
   return (ctx as unknown as { __vh: Vh }).__vh;
 }
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
@@ -104,6 +105,17 @@ const CHROME: FakeVoice[] = [
   { name: 'Google UK English Male', lang: 'en-GB', localService: false },
   { name: 'Google हिन्दी', lang: 'hi-IN', localService: false },
 ];
+/* Windows 11 with the Hindi and English (India) language packs, offline: only the computer's own voices */
+const WINDOWS_LOCAL: FakeVoice[] = [
+  { name: 'Microsoft David - English (United States)', lang: 'en-US', localService: true, default: true },
+  { name: 'Microsoft Zira - English (United States)', lang: 'en-US', localService: true },
+  { name: 'Microsoft Ravi - English (India)', lang: 'en-IN', localService: true },
+  { name: 'Microsoft Heera - English (India)', lang: 'en-IN', localService: true },
+  { name: 'Microsoft Hemant - Hindi (India)', lang: 'hi-IN', localService: true },
+  { name: 'Microsoft Kalpana - Hindi (India)', lang: 'hi-IN', localService: true },
+];
+/* Chrome on Windows with the Indian language packs: Google's network voices and the computer's own */
+const CHROME_IN: FakeVoice[] = [...WINDOWS_LOCAL, ...CHROME.filter(v => !v.localService)];
 
 describe('the words as Ria says them', () => {
   const vh = load();
@@ -127,6 +139,11 @@ describe('the words as Ria says them', () => {
     expect(vh.vhSpeechText('नंबर के आखिरी अंक 2291 हैं', 'hi')).toBe('नंबर के आखिरी अंक 2 2 9 1 हैं');
     expect(vh.vhSpeechText('registration [[d:2291]]', 'en')).toBe('registration 2 2 9 1');
     expect(vh.vhSpeechText('Policy 3001234567 is due', 'en')).toBe('Policy 3 0 0 1 2 3 4 5 6 7 is due');
+  });
+  it('reads a Hinglish line\'s Devanagari spoken form as Hindi (rupee word, AI)', () => {
+    expect(vh.vhSpeechText('रिन्यूअल प्रीमियम 9,870 रुपये है।', 'hg')).toBe('रिन्यूअल प्रीमियम 9,870 रुपये है।');
+    expect(vh.vhSpeechText('प्रीमियम ₹16,600 है।', 'hg')).toBe('प्रीमियम 16,600 रुपये है।');
+    expect(vh.vhSpeechText('एक AI असिस्टेंट।', 'hg')).toBe('एक ए.आई. असिस्टेंट।');
   });
   it('says AI as the letters, and leaves words that only contain them alone', () => {
     expect(vh.vhSpeechText('I\'m an AI assistant calling on behalf of SSG.', 'en')).toBe('I\'m an A.I. assistant calling on behalf of SSG.');
@@ -174,9 +191,9 @@ describe('pieces and pauses', () => {
 describe('choosing the voice', () => {
   const vh = load();
   const top = (v: FakeVoice[], lang: string) => vh.vhRank(v, lang)[0]?.voice.name ?? null;
-  it('in Edge: the natural Indian women\'s voices', () => {
+  it('in Edge: the natural Indian women\'s voices; Hinglish with the Hindi one (it is spoken from Devanagari)', () => {
     expect(top(EDGE, 'en')).toBe('Microsoft Neerja Online (Natural) - English (India)');
-    expect(top(EDGE, 'hg')).toBe('Microsoft Neerja Online (Natural) - English (India)');
+    expect(top(EDGE, 'hg')).toBe('Microsoft Swara Online (Natural) - Hindi (India)');
     expect(top(EDGE, 'hi')).toBe('Microsoft Swara Online (Natural) - Hindi (India)');
     expect(top(EDGE, 'ta')).toBe('Microsoft Pallavi Online (Natural) - Tamil (India)');
   });
@@ -185,6 +202,23 @@ describe('choosing the voice', () => {
     expect(top(CHROME, 'hg')).toBe('Google हिन्दी');
     expect(top(CHROME, 'hi')).toBe('Google हिन्दी');
     expect(top(CHROME, 'ta')).toBe(null);
+  });
+  it('Hindi and Hinglish: natural hi-IN, then Google हिन्दी, then Kalpana, Hemant last; never an English voice', () => {
+    const names = (v: FakeVoice[], lang: string) => vh.vhRank(v, lang).map(r => r.voice.name);
+    expect(names([...EDGE, ...CHROME_IN], 'hi')).toEqual([
+      'Microsoft Swara Online (Natural) - Hindi (India)', 'Google हिन्दी', 'Microsoft Kalpana - Hindi (India)',
+      'Microsoft Madhur Online (Natural) - Hindi (India)', 'Microsoft Hemant - Hindi (India)',
+    ]);
+    expect(names([...EDGE, ...CHROME_IN], 'hg')).toEqual(names([...EDGE, ...CHROME_IN], 'hi'));
+    expect(top(WINDOWS_LOCAL, 'hg')).toBe('Microsoft Kalpana - Hindi (India)');
+    expect(top(CHROME.filter(v => !/हिन्दी/.test(v.name)), 'hg')).toBe(null);
+    expect(vh.vhVoiceLang('hg')).toBe('hi');
+  });
+  it('English: Neerja, then Google UK English Female, Google US English, then Heera, Ravi only after the women\'s voices', () => {
+    const names = vh.vhRank([...EDGE.filter(v => !/Sonia/.test(v.name)), ...CHROME_IN], 'en').map(r => r.voice.name);
+    expect(names.slice(0, 4)).toEqual(['Microsoft Neerja Online (Natural) - English (India)', 'Google UK English Female', 'Google US English', 'Microsoft Heera - English (India)']);
+    expect(names.indexOf('Microsoft Ravi - English (India)')).toBeGreaterThan(names.indexOf('Microsoft Zira - English (United States)'));
+    expect(top(WINDOWS_LOCAL, 'en')).toBe('Microsoft Heera - English (India)');
   });
   it('only voices that speak the language, a man\'s voice only when there is no other', () => {
     const v = vh.vhRank(CHROME, 'en').map(r => r.voice.name);
@@ -195,18 +229,22 @@ describe('choosing the voice', () => {
   it('reads Android-style locales', () => {
     expect(top([{ name: 'English India', lang: 'en_IN' }, { name: 'English US', lang: 'en_US' }], 'en')).toBe('English India');
   });
-  it('keeps the person\'s own choice, when it can speak the language', () => {
+  it('keeps the person\'s own choice, when it can speak the language, one choice for Hindi and Hinglish', () => {
     const vh2 = load();
-    vh2.vhSetChoice('hg', 'Microsoft Swara Online (Natural) - Hindi (India)');
-    expect(vh2.vhPickVoice('hg', EDGE)?.name).toBe('Microsoft Swara Online (Natural) - Hindi (India)');
+    vh2.vhSetChoice('hg', 'Microsoft Madhur Online (Natural) - Hindi (India)');
+    expect(vh2.vhPickVoice('hg', EDGE)?.name).toBe('Microsoft Madhur Online (Natural) - Hindi (India)');
+    expect(vh2.vhPickVoice('hi', EDGE)?.name).toBe('Microsoft Madhur Online (Natural) - Hindi (India)');
+    // a voice that cannot speak Hindi is not taken
     vh2.vhSetChoice('hi', 'Microsoft Neerja Online (Natural) - English (India)');
     expect(vh2.vhPickVoice('hi', EDGE)?.name).toBe('Microsoft Swara Online (Natural) - Hindi (India)');
     vh2.vhSetChoice('hg', '');
-    expect(vh2.vhPickVoice('hg', EDGE)?.name).toBe('Microsoft Neerja Online (Natural) - English (India)');
+    expect(vh2.vhPickVoice('hg', EDGE)?.name).toBe('Microsoft Swara Online (Natural) - Hindi (India)');
   });
-  it('natural voices at their own pace, older voices a little slower', () => {
+  it('natural and Google voices at their own pace and pitch, the computer\'s own voices a little slower', () => {
     expect(vh.vhTune(EDGE[3])).toEqual({ rate: 1, pitch: 1 });
-    expect(vh.vhTune(CHROME[4]).rate).toBeLessThan(1);
+    expect(vh.vhTune(EDGE[5])).toEqual({ rate: 1, pitch: 1 });
+    expect(vh.vhTune(CHROME[4])).toEqual({ rate: 1, pitch: 1 });
+    expect(vh.vhTune(CHROME[6])).toEqual({ rate: 1, pitch: 1 });
     const zira = vh.vhTune(EDGE[1]);
     expect(zira.rate).toBeGreaterThanOrEqual(0.9); expect(zira.rate).toBeLessThan(0.96);
     expect(zira.pitch).toBeGreaterThanOrEqual(1); expect(zira.pitch).toBeLessThanOrEqual(1.05);
@@ -217,10 +255,20 @@ describe('the note on the call stage', () => {
   const vh = load();
   it('names the voice and points to Edge or Sarvam', () => {
     const t = vh.vhNoteText([{ lang: 'hg', name: 'Google हिन्दी', quality: 2 }, { lang: 'hi', name: 'Google हिन्दी', quality: 2 }], false);
-    expect(t).toBe('Ria\'s voice for Hinglish and Hindi lines: Google हिन्दी. For the most natural voice open this page in Microsoft Edge (it has natural Indian voices), or connect Sarvam.');
+    expect(t).toBe('Ria\'s voice for Hinglish and Hindi lines: Google हिन्दी. Google\'s voices need the internet. For the most natural voice open this page in Microsoft Edge (it has natural Indian voices), or connect Sarvam.');
+  });
+  it('says plainly when the voice is a robotic one of the computer, and how to get a natural one', () => {
+    const t = vh.vhNoteText([{ lang: 'hg', name: 'Microsoft Kalpana - Hindi (India)', quality: 1 }], false);
+    expect(t).toBe('Ria\'s voice for Hinglish lines: Microsoft Kalpana - Hindi (India). This is a voice installed on this computer and it sounds robotic. For a natural voice open this page in Microsoft Edge (natural voices: Swara for Hindi, Neerja for English), or Chrome with an internet connection (Google हिन्दी), or connect Sarvam.');
+    expect(vh.vhNoteText([{ lang: 'en', name: 'Microsoft Heera - English (India)', quality: 1 }], false)).toMatch(/robotic\. For a natural voice open this page in Microsoft Edge \(natural voices: Neerja/);
+    // Edge showing only the computer's voices is offline
+    expect(vh.vhNoteText([{ lang: 'hi', name: 'Microsoft Kalpana - Hindi (India)', quality: 1 }], true)).toMatch(/robotic\. For a natural voice make sure this computer is online/);
+  });
+  it('says when Hinglish is read from its English letters because the browser has no Hindi voice', () => {
+    expect(vh.vhNoteText([{ lang: 'hg', name: 'Google UK English Female', quality: 2, caption: true }], false)).toMatch(/no Hindi voice, so Hinglish is read from its English letters\./);
   });
   it('does not send an Edge user to Edge, and says when the voice is already a natural one', () => {
-    expect(vh.vhNoteText([{ lang: 'hi', name: 'Microsoft Kalpana - Hindi (India)', quality: 1 }], true)).toMatch(/For a more natural voice, connect Sarvam\.$/);
+    expect(vh.vhNoteText([{ lang: 'hi', name: 'Google हिन्दी', quality: 2 }], true)).toMatch(/For a more natural voice, connect Sarvam\.$/);
     expect(vh.vhNoteText([{ lang: 'hi', name: 'Microsoft Swara Online (Natural) - Hindi (India)', quality: 3 }], true)).not.toMatch(/Edge/);
   });
   it('says plainly when the browser has no voice for a language', () => {
@@ -233,12 +281,39 @@ describe('speaking a line', () => {
     const tts = new FakeTts(EDGE);
     const vh = load(tts);
     const ev: string[] = [];
-    const h = vh.vhSpeak('Haan ji. Aapka premium ₹16,600 hai.', 'hg', { onvoice: x => ev.push('voice:' + x.voice?.name), onstart: () => ev.push('start'), onend: () => ev.push('end') });
+    const h = vh.vhSpeak('हाँ जी। आपका प्रीमियम 16,600 रुपये है।', 'hg', { caption: 'Haan ji. Aapka premium ₹16,600 hai.', onvoice: x => ev.push('voice:' + x.voice?.name), onstart: () => ev.push('start'), onend: () => ev.push('end') });
     expect(h).not.toBeNull();
     await until(() => !!h && h.done);
-    expect(tts.spoken.map(u => u.text)).toEqual(['Haan ji.', 'Aapka premium 16,600 rupaye hai.']);
-    expect(tts.spoken.every(u => u.voice?.name === 'Microsoft Neerja Online (Natural) - English (India)' && u.lang === 'en-IN' && u.rate === 1)).toBe(true);
-    expect(ev).toEqual(['voice:Microsoft Neerja Online (Natural) - English (India)', 'start', 'end']);
+    expect(tts.spoken.map(u => u.text)).toEqual(['हाँ जी।', 'आपका प्रीमियम 16,600 रुपये है।']);
+    expect(tts.spoken.every(u => u.voice?.name === 'Microsoft Swara Online (Natural) - Hindi (India)' && u.lang === 'hi-IN' && u.rate === 1 && u.pitch === 1)).toBe(true);
+    expect(ev).toEqual(['voice:Microsoft Swara Online (Natural) - Hindi (India)', 'start', 'end']);
+  });
+  it('reads the Roman caption with the English voice when the browser has no Hindi voice', async () => {
+    const tts = new FakeTts(CHROME.filter(v => !/हिन्दी/.test(v.name)));
+    const vh = load(tts);
+    const h = vh.vhSpeak('आपका प्रीमियम 16,600 रुपये है।', 'hg', { caption: 'Aapka premium ₹16,600 hai.' })!;
+    await until(() => h.done);
+    expect(h.caption).toBe(true);
+    expect(tts.spoken.map(u => u.text)).toEqual(['Aapka premium 16,600 rupaye hai.']);
+    expect(tts.spoken[0].voice?.name).toBe('Google UK English Female');
+  });
+  it('keeps one voice per language on the page, even when a better one is listed later', async () => {
+    const tts = new FakeTts(WINDOWS_LOCAL);
+    const vh = load(tts);
+    const a = vh.vhSpeak('नमस्ते।', 'hg', {})!;
+    await until(() => a.done);
+    tts.voices = [...EDGE, ...WINDOWS_LOCAL];
+    const b = vh.vhSpeak('जी।', 'hi', {})!;
+    await until(() => b.done);
+    expect(tts.spoken.map(u => u.voice?.name)).toEqual(['Microsoft Kalpana - Hindi (India)', 'Microsoft Kalpana - Hindi (India)']);
+    // English has its own voice; the person's choice starts a new one
+    const c = vh.vhSpeak('Hello.', 'en', {})!;
+    await until(() => c.done);
+    expect(tts.spoken[2].voice?.name).toBe('Microsoft Neerja Online (Natural) - English (India)');
+    vh.vhSetChoice('hi', '');
+    const d = vh.vhSpeak('जी।', 'hg', {})!;
+    await until(() => d.done);
+    expect(tts.spoken[3].voice?.name).toBe('Microsoft Swara Online (Natural) - Hindi (India)');
   });
   it('waits for a voice list that comes late (Chrome)', async () => {
     const tts = new FakeTts([]);

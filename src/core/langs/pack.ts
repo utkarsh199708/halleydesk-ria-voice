@@ -149,6 +149,28 @@ export interface PackMeta {
   /** lines, replies ('reply.<key>') and messages ('message.<key>') added since the last review */
   unreviewed: string[];
 }
+/**
+ * How the lines of a pack written in another script are spoken (Hinglish: shown in Roman letters, spoken from
+ * Devanagari so a Hindi voice pronounces it natively). The transcript and captions keep `lines`; the voice gets
+ * SpokenLine.speak built from `speakLines` with values from `words` and `grammar` below. Only what differs from
+ * the written form is given here; anything left out is taken from the written pack.
+ */
+export interface PackSpeech {
+  /** the language whose voice speaks these forms: 'hi' (a Hindi voice, Sarvam hi-IN); also the language whose
+      spelling of the assistant's name (rules.agentNameByLang) is spoken */
+  voiceLang: LangCode;
+  /** every line in its spoken form, with the same placeholders as `lines`; a line left out is spoken as written */
+  speakLines: Partial<Record<LineKey, string>>;
+  words?: Partial<Pick<PackWords, 'greeting' | 'due' | 'ordinals' | 'vehicles'>>;
+  grammar?: {
+    customerName?(p: Policy): string;
+    money?(n: number): string;
+    date?(date: string): string;
+    slot?(sl: CallbackSlot, now: Date): string;
+    /** a quote's highlight as spoken (the line form stays the one grammar.quote picks for the written line) */
+    highlight?(q: Quote, written: string): string;
+  };
+}
 export interface LangPack {
   meta: PackMeta;
   words: PackWords;
@@ -156,6 +178,8 @@ export interface LangPack {
   replies: Record<ReplyKey, Reply>;
   messages: Record<MessageKey, string>;
   grammar: PackGrammar;
+  /** optional: the lines spoken in another script than they are shown in (see PackSpeech) */
+  speech?: PackSpeech;
 }
 
 /* ---------- Templates ---------- */
@@ -175,6 +199,11 @@ export function fill(template: string, vars: Vars, strict = true): { text: strin
     return typeof v === 'object' ? (asSpeak ? v.speak : v.text) : String(v);
   });
   return { text: one(false), speak: one(true) };
+}
+/** Fill a line whose spoken form has its own template: `text` from the written template with each value's
+    text, `speak` from the spoken template with each value's spoken form. */
+export function fillSpoken(written: string, spoken: string, vars: Vars): { text: string; speak: string } {
+  return { text: fill(written, vars).text, speak: fill(spoken, vars).speak };
 }
 /** digits to be read one by one */
 export function digits(s: string): Var { return { text: s, speak: '[[d:' + s + ']]' }; }

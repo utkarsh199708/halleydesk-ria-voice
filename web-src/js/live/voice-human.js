@@ -6,7 +6,13 @@
    1. The voice. vhPickVoice ranks speechSynthesis.getVoices() for the language: natural (neural) voices first
       (Microsoft Edge's "Online (Natural)" voices such as Neerja, Swara, Pallavi; macOS "Premium"/"Enhanced"),
       then Google's network voices in Chrome, then the computer's own voices; a female voice for Ria; an Indian
-      locale first. A man's voice is used only when there is no other.
+      locale first. A man's voice is used only when there is no other. In practice:
+        Hindi and Hinglish: Microsoft Swara Online (Natural) (Edge), other hi-IN natural voices, Google हिन्दी
+          (Chrome, needs the internet), then Microsoft Kalpana (Windows, robotic), Microsoft Hemant last.
+        English: Microsoft Neerja Online (Natural) (Edge, en-IN), Google UK English Female, Google US English,
+          then Microsoft Heera (Windows, en-IN), Microsoft Ravi last.
+      Once a voice has spoken for a language, Ria keeps it for that language on this page (a voice list that
+      changes later does not change her voice mid-call); the person's own choice on the call stage wins.
    2. The words. Amounts are said the way a person says them ("16,600 rupees", "1 lakh 44 thousand 170 rupees"),
       a registration number or the last digits of one are read digit by digit, "AI" is read as the letters A.I.
    3. The rhythm. The line is spoken a sentence at a time with a short pause between sentences (a long sentence
@@ -14,13 +20,14 @@
       voices a little slower. Short pieces also avoid Chrome's habit of stopping a long utterance after about
       15 seconds; speechSynthesis.resume() is called while she speaks for the same reason.
 
-   Hinglish (hg, Hindi and English in Roman letters): every browser voice reads Roman letters with English
-   spelling rules, a Hindi voice too (Hindi voices are made for Devanagari and treat Roman words as English
-   loan words). So the choice is about accent and about Ria keeping one voice: an Indian English voice comes
-   first (Edge: Neerja, the same voice as her English lines), then a Hindi voice (Chrome without Indian English
-   voices: Google हिन्दी, whose Indian accent suits Hindi words better than Google UK English), then British and
-   American English. Not listened to in this workspace (its headless browser has no voices); the person can pick
-   another voice on the call stage, and the choice is kept in this browser (localStorage 'ria.voice.<lang>').
+   Hinglish (hg): the caption is in Roman letters, but the server sends each script line's spoken form in
+   Devanagari (ria.line `speak`, `speakLang` hi-IN), so Hinglish is spoken by the same Hindi voice as Hindi:
+   Hindi and Hinglish are one voice family here (vhVoiceLang), with one choice of voice kept for both
+   (localStorage 'ria.voice.hi'). Every browser voice reads Roman letters with English spelling rules, a Hindi
+   voice too, which is why Roman Hinglish sounded wrong. Only when the browser has no Hindi voice at all is a
+   Hinglish line read from its Roman caption by the English voice (vhSpeak's `caption`), and the call-stage note
+   says so. Not listened to in this workspace (its headless browser has no voices); the person can pick another
+   voice on the call stage.
 
    Everything above the "speaking" section is pure (no page, no speech), so test/web/voice-human.test.ts runs it
    in Node.
@@ -46,7 +53,9 @@ function vhLangName(lang) {
   try { if (typeof langName === 'function') return langName(lang); } catch (e) { /* not loaded */ }
   return String(lang || '');
 }
-function vhLocale(lang) { return lang === 'hg' ? 'en-IN' : (lang ? lang + '-IN' : 'en-IN'); }
+/* the language whose voices speak a language's lines: Hinglish is spoken from Devanagari by a Hindi voice */
+function vhVoiceLang(lang) { return lang === 'hg' ? 'hi' : (lang || 'en'); }
+function vhLocale(lang) { return vhVoiceLang(lang) + '-IN'; }
 function vhNormLocale(l) { return String(l || '').toLowerCase().replace(/_/g, '-'); }
 
 /* 3 natural (neural), 2 a network voice (Google's in Chrome), 1 a voice of the computer, 0 eSpeak */
@@ -67,10 +76,9 @@ function vhGender(v) {
 }
 /* how well the voice's locale fits the language; -1 when it cannot speak it */
 function vhLocaleScore(voiceLang, lang) {
-  const l = vhNormLocale(voiceLang), base = l.split('-')[0];
-  if (lang === 'en' || !lang) return l === 'en-in' ? 40 : l === 'en-gb' ? 25 : l === 'en-us' ? 20 : base === 'en' ? 10 : -1;
-  if (lang === 'hg') return l === 'en-in' ? 40 : l === 'hi-in' ? 35 : base === 'hi' ? 33 : l === 'en-gb' ? 15 : l === 'en-us' ? 12 : base === 'en' ? 8 : -1;
-  return l === lang + '-in' ? 40 : base === lang ? 35 : -1;
+  const l = vhNormLocale(voiceLang), base = l.split('-')[0], vl = vhVoiceLang(lang);
+  if (vl === 'en') return l === 'en-in' ? 40 : l === 'en-gb' ? 25 : l === 'en-us' ? 20 : base === 'en' ? 10 : -1;
+  return l === vl + '-in' ? 40 : base === vl ? 35 : -1;
 }
 /* the voices that can speak the language, best first; each { voice, score, quality, gender } */
 function vhRank(voices, lang) {
@@ -88,8 +96,8 @@ function vhRank(voices, lang) {
 function vhTune(v) {
   if (!v) return { rate: 0.95, pitch: 1 };
   const q = vhQuality(v), f = vhGender(v) > 0;
-  if (q >= 3) return { rate: 1, pitch: 1 };
-  if (q === 2) return { rate: 0.95, pitch: 1 };
+  /* natural and Google's voices at their own pace and pitch: changing either is what makes them sound synthetic */
+  if (q >= 2) return { rate: 1, pitch: 1 };
   if (q === 1) return { rate: 0.93, pitch: f ? 1.03 : 1 };
   return { rate: 0.9, pitch: 1 };
 }
@@ -126,6 +134,8 @@ function vhRupees(n, lang) {
 /* the line as this browser should say it: markers resolved, amounts, numbers to read digit by digit, "AI" */
 function vhSpeechText(text, lang) {
   let t = String(text == null ? '' : text);
+  /* a Hinglish line's spoken form is Devanagari: its words are Hindi words for the Hindi voice */
+  if (lang === 'hg' && /[\u0900-\u097F]/.test(t)) lang = 'hi';
   t = t.replace(/\[\[d:([^\]]+)\]\]/g, (_m, d) => vhSpaceDigits(d));
   t = t.replace(/\[\[[a-z]+:([^\]]*)\]\]/gi, '$1');
   t = t.replace(/\[([^\]]+)\]\(\/[^)]*\/\)/g, '$1');
@@ -200,8 +210,9 @@ function vhChunks(text, lang, max) {
   if (out.length) out[out.length - 1].pause = 0;
   return out;
 }
-/* the one-line note on the call stage. used: [{ lang, name, quality }] (name '' when the browser has no voice for
-   the language); edge: the page is open in Microsoft Edge; who: the assistant's name */
+/* the one-line note on the call stage. used: [{ lang, name, quality, caption }] (name '' when the browser has no
+   voice for the language; caption true when a Hinglish line was read from its Roman letters because the browser
+   has no Hindi voice); edge: the page is open in Microsoft Edge; who: the assistant's name */
 function vhNoteText(used, edge, who) {
   const n = who || 'Ria';
   if (!used || !used.length) return '';
@@ -211,9 +222,21 @@ function vhNoteText(used, edge, who) {
   const nameOf = u => u.name || 'none in this browser, so these lines may be silent';
   const head = same ? n + '\'s voice for ' + list + ' lines: ' + nameOf(used[0]) + '.'
     : n + '\'s voice for lines without a recording: ' + used.map(u => vhLangName(u.lang) + ', ' + nameOf(u)).join('; ') + '.';
-  const natural = used.every(u => u.name && u.quality >= 3);
-  if (natural) return head + ' This is one of the browser\'s natural voices; connect Sarvam to hear the same voice as her recorded lines.';
-  return head + (edge ? ' For a more natural voice, connect Sarvam.' : ' For the most natural voice open this page in Microsoft Edge (it has natural Indian voices), or connect Sarvam.');
+  const hindi = used.some(u => vhVoiceLang(u.lang) === 'hi');
+  const caption = used.some(u => u.caption) ? ' This browser has no Hindi voice, so Hinglish is read from its English letters.' : '';
+  const voiced = used.filter(u => u.name);
+  if (voiced.length && voiced.every(u => u.quality >= 3) && !caption) return head + ' This is one of the browser\'s natural voices; connect Sarvam to hear the same voice as her recorded lines.';
+  const where = hindi
+    ? 'Microsoft Edge (natural voices: Swara for Hindi, Neerja for English), or Chrome with an internet connection (Google हिन्दी)'
+    : 'Microsoft Edge (natural voices: Neerja for English, Pallavi for Tamil)';
+  /* the computer's own voices (Windows: Kalpana, Hemant, Heera, Ravi) are the robotic ones */
+  const robotic = voiced.some(u => u.quality <= 1);
+  if (robotic) {
+    return head + caption + ' This is a voice installed on this computer and it sounds robotic. For a natural voice ' +
+      (edge ? 'make sure this computer is online (Edge\'s natural voices need the internet), or connect Sarvam.' : 'open this page in ' + where + ', or connect Sarvam.');
+  }
+  const google = voiced.some(u => u.quality === 2) ? ' Google\'s voices need the internet.' : '';
+  return head + caption + google + (edge ? ' For a more natural voice, connect Sarvam.' : ' For the most natural voice open this page in Microsoft Edge (it has natural Indian voices), or connect Sarvam.');
 }
 
 /* ---------- speaking (needs the page) ---------- */
@@ -221,20 +244,30 @@ const VH = { current: null, cancelledAt: 0, waiting: [] };
 function vhApi() { return typeof window !== 'undefined' && window.speechSynthesis && window.SpeechSynthesisUtterance ? window.speechSynthesis : null; }
 function vhVoices() { const t = vhApi(); try { return (t && t.getVoices()) || []; } catch (e) { return []; } }
 function vhIsEdge() { return typeof navigator !== 'undefined' && /\bEdg\//.test(navigator.userAgent || ''); }
-function vhChoice(lang) { try { return localStorage.getItem('ria.voice.' + lang) || ''; } catch (e) { return ''; } }
+/* the choice is kept per voice family: one for Hindi and Hinglish, so both are said in the same voice */
+function vhChoice(lang) { try { return localStorage.getItem('ria.voice.' + vhVoiceLang(lang)) || ''; } catch (e) { return ''; } }
 function vhSetChoice(lang, name) {
-  try { if (name) localStorage.setItem('ria.voice.' + lang, name); else localStorage.removeItem('ria.voice.' + lang); } catch (e) { /* kept for this page only */ }
-  VH['pick:' + lang] = name || '';
+  const vl = vhVoiceLang(lang);
+  try { if (name) localStorage.setItem('ria.voice.' + vl, name); else localStorage.removeItem('ria.voice.' + vl); } catch (e) { /* kept for this page only */ }
+  VH['pick:' + vl] = name || '';
+  /* a new choice (or "most natural available") is used from her next line */
+  delete VH['lock:' + vl];
 }
 /* the voice Ria uses for the language in this browser: the person's own choice when it is still there, else the
    best ranked; null when the browser has no voice for it */
 function vhPickVoice(lang, voices) {
-  const list = voices || vhVoices();
+  const list = voices || vhVoices(), vl = vhVoiceLang(lang);
+  const fits = (name) => { const v = name ? list.find(x => x.name === name) : null; return v && vhLocaleScore(v.lang, lang) >= 0 ? v : null; };
+  const own = fits(VH['pick:' + vl] !== undefined ? VH['pick:' + vl] : vhChoice(lang));
+  if (own) return own;
+  /* the voice she has already spoken this language in on this page */
+  const kept = fits(VH['lock:' + vl]);
+  if (kept) return kept;
   const ranked = vhRank(list, lang);
-  const own = VH['pick:' + lang] !== undefined ? VH['pick:' + lang] : vhChoice(lang);
-  if (own) { const v = list.find(x => x.name === own); if (v && vhLocaleScore(v.lang, lang) >= 0) return v; }
   return ranked.length ? ranked[0].voice : null;
 }
+/* the voice for a Hinglish line when the browser has no Hindi voice: the English one, reading the Roman caption */
+function vhFallbackVoice(lang, voices) { return lang === 'hg' ? vhPickVoice('en', voices) : null; }
 /* Chrome fills its list of voices after the page loads and says so with 'voiceschanged' */
 function vhWhenVoices(cb) {
   const t = vhApi();
@@ -253,14 +286,16 @@ function vhStop() {
 }
 /* Speaks the line a piece at a time. Returns a handle { cancel(), voice, done } at once (null without speech
    synthesis); onvoice(handle) once the voice is chosen (handle.voice, null when the browser has none for the
-   language), onstart(handle) when the first piece starts, onend(handle) when the last one ends or speaking fails
-   (handle.error), never after cancel(). */
+   language; handle.caption true when the caption is read instead, see below), onstart(handle) when the first
+   piece starts, onend(handle) when the last one ends or speaking fails (handle.error), never after cancel().
+   o.caption: the line as shown (Hinglish in Roman letters), read by the English voice when the browser has no
+   voice for the spoken form's language. */
 function vhSpeak(text, lang, o) {
   const tts = vhApi(); if (!tts) return null;
   const opts = o || {};
-  const chunks = vhChunks(text, lang); if (!chunks.length) return null;
+  let chunks = vhChunks(text, lang); if (!chunks.length) return null;
   if (VH.current) VH.current.cancel();
-  const h = { voice: null, done: false, cancelled: false, started: false, error: '', u: null, timer: 0, watch: 0, keep: 0, lang };
+  const h = { voice: null, done: false, cancelled: false, started: false, caption: false, error: '', u: null, timer: 0, watch: 0, keep: 0, lang };
   const clear = () => { clearTimeout(h.timer); clearTimeout(h.watch); clearInterval(h.keep); };
   const finish = () => {
     if (h.done || h.cancelled) return;
@@ -282,7 +317,7 @@ function vhSpeak(text, lang, o) {
     const c = chunks[i];
     const u = new window.SpeechSynthesisUtterance(c.text);
     const tune = vhTune(h.voice);
-    u.lang = h.voice ? h.voice.lang : vhLocale(lang);
+    u.lang = h.voice ? h.voice.lang : h.caption ? 'en-IN' : vhLocale(lang);
     if (h.voice) u.voice = h.voice;
     u.rate = tune.rate; u.pitch = tune.pitch; u.volume = 1;
     let settled = false;
@@ -310,6 +345,12 @@ function vhSpeak(text, lang, o) {
   vhWhenVoices(() => {
     if (h.cancelled) return;
     h.voice = vhPickVoice(lang);
+    if (!h.voice && opts.caption) {
+      const alt = vhFallbackVoice(lang), said = alt ? vhChunks(opts.caption, lang) : [];
+      if (alt && said.length) { h.voice = alt; h.caption = true; chunks = said; }
+    }
+    /* Ria keeps this voice for the language on this page */
+    if (h.voice && !h.caption) VH['lock:' + vhVoiceLang(lang)] = h.voice.name;
     if (opts.onvoice) opts.onvoice(h);
     h.keep = setInterval(() => { try { if (!h.cancelled && !h.done) tts.resume(); } catch (e) { /* nothing paused */ } }, VH_RESUME_MS);
     /* Chrome can drop an utterance given in the same moment as a cancel */

@@ -44,8 +44,11 @@ export interface HeardMessage {
 }
 
 /** what Ria's side sends on LINE_TOPIC, JSON-encoded. `voiced: false` (offline speech only): Ria's side had no
-    recording of the line and sends silence, so the browser speaks the words itself; absent means voiced. */
-export interface LineMessage { text: string; lang: LangCode; voiced?: boolean }
+    recording of the line and sends silence, so the browser speaks the words itself; absent means voiced.
+    `text` is the caption (the transcript's words). `speak`, when present, is what the browser's voice should say
+    instead (Hinglish: the line in Devanagari, plain words with digits spaced out), in the voice of `speakLang`
+    (a BCP-47 locale such as 'hi-IN'); absent means the caption is spoken. */
+export interface LineMessage { text: string; lang: LangCode; voiced?: boolean; speak?: string; speakLang?: string }
 
 /** what the browser needs to join a call */
 export interface LiveKitJoin {

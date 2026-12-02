@@ -4,9 +4,10 @@
    the language packs.
 
    Hinglish ('hg', Hindi and English mixed, written in Roman letters) is not a language of its own to Sarvam: it is
-   spoken and transcribed as Hindi (hi-IN). Bulbul reads Roman Hinglish as it is written, so its lines are sent
-   unchanged; speech to text uses the "codemix" mode for it (Hindi words in Devanagari, English words in Roman
-   letters), which is what tells Hinglish from Hindi (see ../../nlu/detect-lang.ts, hindiOrHinglish). */
+   spoken and transcribed as Hindi (hi-IN). Its script lines reach Bulbul in their Devanagari spoken form
+   (SpokenLine.speak, built from the pack's speech.speakLines; the transcript keeps the Roman text), as Sarvam's
+   guidance asks for Hindi words; a prompted agent's own Roman words are sent as written. Speech to text uses the
+   "codemix" mode for it (Hindi words in Devanagari, English words in Roman letters), which is what tells Hinglish from Hindi (see ../../nlu/detect-lang.ts, hindiOrHinglish). */
 import type { LangCode } from '../../../core/kernel.js';
 
 /** the product's codes Sarvam takes under another code */

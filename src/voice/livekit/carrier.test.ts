@@ -377,6 +377,18 @@ describe('LiveKit carrier, words from the browser', () => {
     expect(sent).toEqual([{ text: 'How can I help?', lang: 'en', voiced: false }, { text: 'Recorded line.', lang: 'ta', voiced: true }]);
   });
 
+  it('carries the spoken form of a Hinglish line and its voice locale next to the caption', async () => {
+    const r = rig();
+    await r.place();
+    await r.clock.advance(0);
+    r.sdk.customerJoins(ROOM);
+    r.sdk.customerPublishes(ROOM);
+    r.carrier.sendLine('C1', { text: 'Toh kya renew kar dein?', lang: 'hg', voiced: false, speak: 'तो क्या रिन्यू कर दें?', speakLang: 'hi-IN' });
+    await r.clock.advance(0);
+    const sent = r.sdk.room(ROOM).sent.map((m) => JSON.parse(m.text) as LineMessage);
+    expect(sent).toEqual([{ text: 'Toh kya renew kar dein?', lang: 'hg', voiced: false, speak: 'तो क्या रिन्यू कर दें?', speakLang: 'hi-IN' }]);
+  });
+
   it('parseHeard accepts only the agreed shape', () => {
     const enc = (v: unknown) => new TextEncoder().encode(typeof v === 'string' ? v : JSON.stringify(v));
     expect(parseHeard(enc({ text: 'ok', source: 'typed', lang: 'ta' }))).toEqual({ text: 'ok', source: 'typed', lang: 'ta' });
