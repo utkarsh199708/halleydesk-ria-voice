@@ -19,10 +19,17 @@
    sentence at a time), and stops when the next line comes or the call ends. A test call from the agent builder
    (S.ui.lkAgent: { agentId, useDraft, label }) starts with that agent and shows which one on the call stage.
 
+   On laptop speakers the microphone hears that voice. So while this browser speaks a line, the microphone sent to
+   the call is muted and speech recognition is paused (opened again LK_UNMUTE_MS after she finishes), and the server
+   is told on the data topic ria.voice when she starts and when she has finished ({ state: 'speaking' | 'done', key,
+   at }), so it waits for her real end instead of an estimate. Lines with a recording come over the call's audio,
+   which the browser's echo cancellation removes from the microphone: those keep barge-in.
+
    The names below are the same as in src/voice/livekit/contracts.ts.
    ===================================================================== */
 const LK_HEARD_TOPIC = 'ria.heard';
 const LK_LINE_TOPIC = 'ria.line';
+const LK_VOICE_TOPIC = 'ria.voice';
 const LK_RIA = 'ria';
 /* the locale speech recognition listens in, per call language. Hindi and Hinglish calls listen in hi-IN: Google's
    hi-IN recogniser hears Hindi and the English mixed into it (it often writes the English words in Devanagari,
@@ -34,8 +41,18 @@ const LK_POLL_MS = 500, LK_POLL_FOR_MS = 15000;
 /* recognised words that come in while Ria's voice plays, or this soon after, are her own voice heard back by the
    microphone (laptop speakers), not the customer */
 const LK_ECHO_MS = 500;
+/* the microphone opens again this long after this browser finished speaking her line (the room's echo dies away) */
+const LK_UNMUTE_MS = 500;
+/* recognised words count as her own line heard back when a run of at least this many words of one of her recent
+   lines makes up at least this share of the words (one misheard word does not let her line through) */
+const LK_ECHO_RUN = 3, LK_ECHO_SHARE = 0.7;
 /* speech recognition is started again after it stops; after this many failures in a row it is left off */
 const LK_SR_MAX_FAILS = 6;
+/* a recognition that ends this soon after it started, having heard nothing, this many times in a row, is a loop
+   (Microsoft Edge does this when its speech service fails): it is left off and the person is told */
+const LK_SR_QUICK_MS = 1000, LK_SR_QUICK_MAX = 5;
+/* "no-speech" this many times in a row: the person is told nothing is being heard */
+const LK_SR_NOSPEECH_NOTE = 2;
 /* words said or typed while the connection is being restored wait for it, up to this many */
 const LK_QUEUE_MAX = 10;
 /* Things a customer often says, for a quick test without speaking. Sent as typed words, so the server
@@ -44,6 +61,118 @@ const LK_QUICK = ['Yes, this is me', 'Yes, please renew it', 'The price is too h
 /* LK.settings: undefined until asked, null when calls on this server do not go over LiveKit. LK.s: the call
    taken in this browser (one at a time). */
 const LK = { settings: undefined, loading: null, s: null, starting: false, ctx: null };
+
+/* ---------- pure parts (no page needed; tested in test/web/livekit.test.ts) ---------- */
+/* Words compared as words: lower case, punctuation gone. Devanagari keeps its vowel signs and virama (they are marks,
+   \p{M}, not letters: dropping them splits नमस्ते into pieces), and spellings a recogniser varies freely are made one:
+   the nukta (ज़ = ज), chandrabindu as anusvara (हूँ = हूं). */
+function lkNorm(t) {
+  return String(t || '').normalize('NFC').toLowerCase()
+    .replace(/\u093C/g, '').replace(/\u0901/g, '\u0902')
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim();
+}
+function lkWords(t) { const n = lkNorm(t); return n ? n.split(' ') : []; }
+/* the longest run of words that a and b share in the same order, one after another */
+function lkRun(a, b) {
+  let best = 0;
+  const prev = new Array(b.length + 1).fill(0);
+  for (let i = 1; i <= a.length; i++) {
+    let diag = 0;
+    for (let j = 1; j <= b.length; j++) {
+      const up = prev[j];
+      prev[j] = a[i - 1] === b[j - 1] ? diag + 1 : 0;
+      if (prev[j] > best) best = prev[j];
+      diag = up;
+    }
+  }
+  return best;
+}
+/* Her own line heard back by the microphone: the same words as one of her recent lines, in its caption (Roman
+   Hinglish) or its spoken form (Devanagari, which is what a hi-IN recogniser writes down), or most of the words
+   being a run taken from one. A customer who repeats two or three of her words inside a longer answer is not echo. */
+function lkEchoOf(text, lines) {
+  const t = lkWords(text); if (!t.length) return true;
+  const joined = t.join(' ');
+  return (lines || []).some(l => {
+    const n = lkWords(l); if (!n.length) return false;
+    if (n.join(' ') === joined) return true;
+    if (t.length < LK_ECHO_RUN) return false;
+    const run = lkRun(t, n);
+    return run >= LK_ECHO_RUN && run >= LK_ECHO_SHARE * t.length;
+  });
+}
+/* The microphone while this browser speaks her line: 'open', 'held' (she is speaking: muted, recognition paused),
+   'releasing' (she finished: opens at g.until). lkGateStep(g, event, now, key) returns what to do now: 'mute',
+   'unmute' or ''. Events: 'speak' (a line starts), 'done' (that line ended or was stopped; a 'done' for another
+   line than the one held is late and changes nothing), 'tick' (time passes), 'open' (the call is over: open now). */
+function lkGate() { return { st: 'open', key: '', until: 0 }; }
+function lkGateStep(g, ev, now, key) {
+  if (ev === 'speak') {
+    const was = g.st; g.st = 'held'; g.key = key || ''; g.until = 0;
+    return was === 'open' ? 'mute' : '';
+  }
+  if (ev === 'done') {
+    if (g.st !== 'held' || (key || '') !== g.key) return '';
+    g.st = 'releasing'; g.until = now + LK_UNMUTE_MS;
+    return '';
+  }
+  if (ev === 'tick') {
+    if (g.st !== 'releasing' || now < g.until) return '';
+    g.st = 'open'; g.key = ''; g.until = 0;
+    return 'unmute';
+  }
+  if (ev === 'open') {
+    const was = g.st; g.st = 'open'; g.key = ''; g.until = 0;
+    return was === 'open' ? '' : 'unmute';
+  }
+  return '';
+}
+/* What to do about a speech recognition error, and the plain words for the person. o: { locale (the one that
+   failed), lang (the call's language name), edge (Microsoft Edge), fails / noSpeech (counted so far, before this
+   one) }. Returns { words, stop (leave recognition off), locale (listen in this one instead), count: 'fail' |
+   'nospeech' | '' }. 'aborted' is not judged here: a recogniser that keeps ending at once is caught by its ends.
+   Edge: its recognition runs on Microsoft's online service and has failed with "network" on every start in some
+   versions (Edge 147, 2026), and with "language-not-supported" for every language on macOS; its on-device model
+   has no Hindi. So hi-IN that is refused falls back to en-IN, and a refused en-IN means typing. */
+function lkSrErrorPlan(err, o) {
+  const type = ' Type your answer below.';
+  const fails = (o && o.fails) || 0, noSpeech = (o && o.noSpeech) || 0, edge = !!(o && o.edge);
+  const locale = (o && o.locale) || 'en-IN', lang = (o && o.lang) || locale;
+  const plan = { words: '', stop: false, locale: '', count: '' };
+  if (err === 'aborted') return plan;
+  if (err === 'no-speech') {
+    plan.count = 'nospeech';
+    if (noSpeech + 1 >= LK_SR_NOSPEECH_NOTE) plan.words = 'Speech recognition is not hearing any words. If you are speaking, check that the microphone meter moves, or type your answer below.';
+    return plan;
+  }
+  if (err === 'not-allowed' || err === 'service-not-allowed') {
+    plan.stop = true;
+    plan.words = (err === 'not-allowed' ? 'Speech recognition is not allowed for this page (the microphone is blocked in the site settings).' : 'This browser\'s speech recognition is turned off or not available here.') + type;
+    return plan;
+  }
+  if (err === 'language-not-supported') {
+    if (locale !== 'en-IN') {
+      plan.locale = 'en-IN';
+      plan.words = 'This browser cannot recognise ' + lang + ' speech (' + locale + '), so it now listens in English (en-IN). Hindi words may come out wrong: if they do, type your answer below.';
+    } else {
+      plan.stop = true;
+      plan.words = 'This browser cannot recognise speech in English (en-IN)' + (edge ? ' (Microsoft Edge says this for every language on some computers; Google Chrome can recognise speech for this page)' : '') + '.' + type;
+    }
+    return plan;
+  }
+  plan.count = 'fail';
+  const n = fails + 1;
+  plan.stop = n >= LK_SR_MAX_FAILS;
+  if (err === 'network') {
+    plan.words = (edge ? 'Microsoft Edge\'s speech service could not be reached (network error; some Edge versions fail like this every time, Google Chrome can recognise speech for this page).'
+      : 'The browser\'s speech service could not be reached (network error).') + type + (plan.stop ? ' Recognition is now off.' : ' It keeps trying.');
+  } else if (err === 'audio-capture') {
+    plan.words = 'Speech recognition could not use the microphone (another program may be using it).' + type + (plan.stop ? ' Recognition is now off.' : ' It keeps trying.');
+  } else if (plan.stop || n >= 3) {
+    plan.words = 'Speech recognition keeps failing (' + String(err || 'no reason given') + ').' + type + (plan.stop ? ' Recognition is now off.' : ' It keeps trying.');
+  }
+  return plan;
+}
 
 function lkBrowser() { return !!(LK.settings && LK.settings.livekit && LK.settings.livekit.mode === 'browser'); }
 function lkOffline() { return !!(LK.settings && LK.settings.speech === 'offline'); }
@@ -154,20 +283,30 @@ function lkSession(c, mic, micErr) {
   const name = lkName(), offline = lkOffline(), sr = !!lkSpeechApi();
   const s = { callId: c.id, policyNo: c.policyNo, lang: c.lang, mic, room: null, remote: null, ended: false, state: '', riaActive: false,
     level: { mic: 0, rem: 0 }, an: {}, timer: 0, sr: null, srBlocked: '', srFails: 0, sent: 0,
-    joined: false, reconnecting: false, queue: [], lastRia: 0, lines: [] };
+    joined: false, reconnecting: false, queue: [], lastRia: 0, lines: [],
+    /* the microphone while this browser speaks her line (lkGate), the line being spoken (its key, whether 'done'
+       is still owed to the server) */
+    gate: lkGate(), tts: null, ttsKey: '', ttsOpen: false,
+    /* recognition: a locale used instead of one the browser refused, "no-speech" and quick ends in a row */
+    srAlt: {}, srNoSpeech: 0, srQuick: 0, srAt: 0, srHeard: false, srPausing: false, srErrKeep: false };
   /* Ria's voice: one audio element outside the screens, so a re-drawn screen never cuts her off */
   let audio = $('#lkAudio');
   if (!audio) { audio = lkEl('audio', { id: 'lkAudio', autoplay: true, hidden: true }); document.body.appendChild(audio); }
   s.audio = audio;
   s.bar = lkEl('div', { class: 'lk-bar', id: 'lkBar' },
     '<span class="lk-state" id="lkState" role="status" aria-live="polite" data-state="connecting">Connecting</span>' +
-    '<span class="lk-mic"' + (mic ? '' : ' hidden') + '><span class="lk-mic-l">Your microphone</span><span class="lk-meter" id="lkMic" aria-hidden="true"><i></i></span></span>' +
+    '<span class="lk-mic"' + (mic ? '' : ' hidden') + '><span class="lk-mic-l" id="lkMicL">Your microphone</span><span class="lk-meter" id="lkMic" aria-hidden="true"><i></i></span></span>' +
     '<button type="button" class="btn btn-sm" id="lkPlay" hidden>Play ' + esc(name) + '\'s voice</button>' +
     '<button type="button" class="btn btn-sm lk-hang" id="lkHangup">Hang up</button>' +
+    /* what recognition is hearing now, the last words sent, and why it is not hearing (SPEECH=offline) */
+    (offline && mic && sr ? '<div class="lk-hear" id="lkHear">' +
+      '<p class="lk-hear-now" id="lkHearNow" aria-live="off"></p>' +
+      '<p class="lk-hear-sent" id="lkHearSent" aria-live="polite"></p>' +
+      '<p class="lk-hear-err" id="lkHearErr" role="alert" hidden></p></div>' : '') +
     '<p class="lk-note" id="lkNote" role="alert"' + (micErr ? '' : ' hidden') + '>' + (micErr ? esc(micErr) : '') + '</p>');
   if (offline) {
     const how = !mic ? 'Your words are not heard while the microphone is blocked. Type them and press Send.'
-      : sr ? 'This browser recognises what you say and sends the words to ' + name + ' (Chrome uses Google\'s speech service for this). You can also type them.'
+      : sr ? 'This browser recognises what you say and sends the words to ' + name + ' (Chrome uses Google\'s speech service for this, Edge uses Microsoft\'s). Your microphone pauses while this browser speaks her lines: answer after she finishes. You can also type your words.'
       : 'This browser cannot recognise speech. Type what you would say and press Send.';
     s.say = lkEl('div', { class: 'lk-say', id: 'lkSay', 'data-errhost': true },
       '<p class="lk-say-h"><b>What you say to ' + esc(name) + '</b><span>' + esc(how) + '</span></p>' +
@@ -182,6 +321,19 @@ function lkNote(s, words) {
   const n = s.bar && s.bar.querySelector('#lkNote'); if (!n) return;
   n.textContent = words || ''; n.hidden = !words;
 }
+function lkHearSet(s, id, words) {
+  const el = s.bar && s.bar.querySelector('#' + id); if (!el) return;
+  el.textContent = words || '';
+  if (id === 'lkHearErr') el.hidden = !words;
+}
+/* the microphone's own echo cancellation: asked for, but a device or browser can refuse it */
+function lkMicCheck(s) {
+  let st = null;
+  try { st = s.mic && s.mic.mediaStreamTrack && s.mic.mediaStreamTrack.getSettings ? s.mic.mediaStreamTrack.getSettings() : null; } catch (e) { st = null; }
+  if (st && st.echoCancellation === false) {
+    lkNote(s, 'This microphone does not cancel echo, so ' + lkName() + '\'s voice from the speakers may be heard as yours. Headphones avoid this.');
+  }
+}
 const LK_STATE_WORDS = { connecting: 'Connecting', reconnecting: 'Reconnecting', speaking: '', listening: 'Listening', ended: 'Call ended', failed: 'Not connected' };
 function lkSetState(s, st) {
   if (s.state === st) return;
@@ -193,6 +345,7 @@ function lkSetState(s, st) {
     if (s.say) s.say.querySelectorAll('input, button').forEach(b => { b.disabled = true; });
     const h = s.bar && s.bar.querySelector('#lkHangup'); if (h) h.hidden = true;
     const m = s.bar && s.bar.querySelector('.lk-mic'); if (m) m.hidden = true;
+    const hr = s.bar && s.bar.querySelector('#lkHearNow'); if (hr) hr.textContent = '';
     const pl = s.bar && s.bar.querySelector('#lkPlay'); if (pl) pl.hidden = true;
   }
 }
@@ -241,18 +394,26 @@ async function lkJoin(s) {
     let m = null;
     try { m = JSON.parse(new TextDecoder().decode(payload)); } catch (e) { /* not a caption */ }
     if (!m || typeof m.text !== 'string') return;
-    s.lines.push(m.text); if (s.lines.length > 3) s.lines.shift(); s.lastRia = Date.now();
+    /* her last three lines, as shown and as spoken, for the echo guard */
+    s.lines.push(m.text); if (typeof m.speak === 'string' && m.speak) s.lines.push(m.speak);
+    while (s.lines.length > 6) s.lines.shift();
+    s.lastRia = Date.now();
     /* Ria speaks in the language the customer switched to: recognition listens in it from now on */
     if (typeof m.lang === 'string' && m.lang) lkFollowLang(s, m.lang);
     /* a new line ends whatever the browser was still saying of the one before */
     lkSpeakStop(s);
     /* Hinglish comes with its spoken form in Devanagari (m.speak), said by the Hindi voice; the caption stays Roman */
-    if (m.voiced === false) lkSpeak(s, m.text, typeof m.lang === 'string' ? m.lang : s.lang, typeof m.speak === 'string' ? m.speak : '');
+    if (m.voiced === false) lkSpeak(s, m.text, typeof m.lang === 'string' ? m.lang : s.lang, typeof m.speak === 'string' ? m.speak : '', typeof m.key === 'string' ? m.key : '');
   });
   try {
     await room.connect(join.url, join.token, { autoSubscribe: true });
     if (s.ended) { room.disconnect(); return; }
-    if (s.mic) { await room.localParticipant.publishTrack(s.mic, { source: L.Track.Source.Microphone }); lkAnalyse(s, 'mic', s.mic.mediaStreamTrack); }
+    if (s.mic) {
+      await room.localParticipant.publishTrack(s.mic, { source: L.Track.Source.Microphone }); lkAnalyse(s, 'mic', s.mic.mediaStreamTrack);
+      lkMicCheck(s);
+      /* a line that began before the track was published: it starts muted */
+      if (s.gate.st !== 'open') lkMicOn(s, false);
+    }
   } catch (e) {
     lkFail(s, 'This browser could not join the call (' + (e && e.message ? e.message : 'no reason given') + '), so it was stopped. Check that the LiveKit server can be reached, then start it again.', true);
     return;
@@ -341,6 +502,7 @@ function lkTick(s) {
   /* her real audio decides, for the waveform too (call.js otherwise guesses from the length of each line); a line
      this browser speaks itself counts as her voice too, also for the echo guard */
   const now = Date.now();
+  lkGateTick(s, now);
   if (s.level.rem > 0.02 || s.riaActive || s.tts) { s.hold = now + 250; s.lastRia = now; }
   const c = LC.calls[s.callId]; if (c) c.speakUntil = s.hold || 0;
   const was = s.state;
@@ -353,6 +515,7 @@ function lkEnd(s, how) {
   s.ended = true;
   clearInterval(s.timer);
   lkSpeakStop(s);
+  lkGateStep(s.gate, 'open', Date.now());
   /* a test call from the builder is over: the next call is an ordinary one unless the builder asks again */
   if (typeof S !== 'undefined' && S && S.ui && S.ui.lkAgent) S.ui.lkAgent = null;
   if (s.sr) { try { s.sr.abort(); } catch (e) { /* stopped */ } s.sr = null; }
@@ -373,22 +536,67 @@ function lkEnd(s, how) {
    her as speaking and the echo guard holds. */
 function lkSpeakStop(s) {
   const h = s ? s.tts : null;
-  if (s) s.tts = null;
+  if (s) { s.tts = null; lkVoiceDone(s); }
   if (h && h.cancel) h.cancel();
   if (!lkTtsApi()) return;
   vhStop();
 }
-function lkSpeak(s, text, lang, speak) {
-  if (!lkTtsApi() || s.ended) return;
-  const words = displayText(String(text || '')).trim(); if (!words) return;
+/* tells the server where this browser is with her line (LK_VOICE_TOPIC, reliable): it waits for 'done' before it
+   listens again. Sent even while reconnecting: a lost message only means the server waits for its own timeout. */
+function lkVoiceSay(s, state, key) {
+  /* not s.joined: her first line can come while the microphone is still being published */
+  const room = s.room, lp = room && room.localParticipant;
+  if (!lp) return;
+  const body = { state, ...(key ? { key } : {}), at: Date.now() };
+  try {
+    const p = lp.publishData(new TextEncoder().encode(JSON.stringify(body)), { reliable: true, topic: LK_VOICE_TOPIC });
+    if (p && p.catch) p.catch(() => { /* the server stops waiting by itself */ });
+  } catch (e) { /* the server stops waiting by itself */ }
+}
+/* her line ended, failed or was stopped: 'done' once, and the microphone opens LK_UNMUTE_MS later */
+function lkVoiceDone(s) {
+  if (!s.ttsOpen) return;
+  s.ttsOpen = false; s.lastRia = Date.now();
+  lkVoiceSay(s, 'done', s.ttsKey);
+  lkGateStep(s.gate, 'done', Date.now(), s.ttsKey);
+  lkGateTick(s, Date.now());
+}
+/* the microphone sent to the call, and speech recognition, follow the gate */
+function lkGateTick(s, now) {
+  const act = lkGateStep(s.gate, 'tick', now);
+  if (act === 'unmute') lkMicOn(s, true);
+}
+function lkMicOn(s, on) {
+  if (s.mic) {
+    try { const p = on ? s.mic.unmute() : s.mic.mute(); if (p && p.catch) p.catch(() => { /* the track is gone */ }); } catch (e) { /* the track is gone */ }
+  }
+  const l = s.bar && s.bar.querySelector('#lkMicL');
+  if (l) l.textContent = on ? 'Your microphone' : 'Microphone paused while ' + lkName() + ' speaks';
+  if (s.bar) s.bar.classList.toggle('is-held', !on);
+  if (on) {
+    s.srPausing = false;
+    if (!s.ended && s.joined && lkOffline()) lkListen(s);
+    return;
+  }
+  lkHearSet(s, 'lkHearNow', '');
+  if (s.sr) { s.srPausing = true; try { s.sr.abort(); } catch (e) { /* stopped */ } }
+}
+function lkSpeak(s, text, lang, speak, key) {
+  if (s.ended) return;
+  const words = displayText(String(text || '')).trim();
   const said = displayText(String(speak || '')).trim();
   const code = lang || 'en';
-  const h = vhSpeak(said || words, code, {
+  s.ttsKey = key || ''; s.ttsOpen = true;
+  lkVoiceSay(s, 'speaking', s.ttsKey);
+  if (lkGateStep(s.gate, 'speak', Date.now(), s.ttsKey) === 'mute') lkMicOn(s, false);
+  const h = lkTtsApi() && words ? vhSpeak(said || words, code, {
     ...(said && said !== words ? { caption: words } : {}),
     onvoice: (x) => { if (!s.ended) lkVoiceUsed(s, code, x.voice, x.caption); },
-    onend: (x) => { if (s.tts === x) { s.tts = null; s.lastRia = Date.now(); } },
-  });
+    onend: (x) => { if (s.tts === x) { s.tts = null; lkVoiceDone(s); } },
+  }) : null;
   if (h && !h.done) s.tts = h;
+  /* nothing to say, or no voice in this browser: done at once, so the server does not wait */
+  else lkVoiceDone(s);
 }
 /* which browser voice says her lines without a recording, and how to get a more natural one (offline only) */
 function lkVoiceUsed(s, lang, voice, caption) {
@@ -440,17 +648,18 @@ function lkPublish(s, body) {
     .catch(() => lkNote(s, 'Your words could not be sent. Check the connection and try again.'));
   s.sent++;
   lkLast(s, (body.source === 'speech' ? 'Heard by this browser: ' : 'Sent: ') + body.text);
+  lkHearSet(s, 'lkHearSent', 'Sent to ' + lkName() + ': ' + body.text);
 }
 function lkFlush(s) {
   const q = s.queue; s.queue = [];
   q.forEach(b => { if (!s.ended) lkPublish(s, b); });
 }
-/* her own line heard back: the same words as a recent caption, or three or more words found inside one */
-function lkNorm(t) { return String(t || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim(); }
+/* her own line heard back: words that come while she is speaking or just after, or that match one of her recent
+   lines (caption or spoken form, lkEchoOf) */
 function lkEcho(s, text) {
-  if (Date.now() - s.lastRia < LK_ECHO_MS || (s.hold || 0) > Date.now()) return true;
-  const t = lkNorm(text); if (!t) return true;
-  return s.lines.some(l => { const n = lkNorm(l); return n === t || (t.split(' ').length >= 3 && n.indexOf(t) >= 0); });
+  const now = Date.now();
+  if (now - s.lastRia < LK_ECHO_MS || (s.hold || 0) > now || s.gate.st !== 'open') return true;
+  return lkEchoOf(text, s.lines);
 }
 function lkSendTyped(s) {
   const inp = s.say && s.say.querySelector('#lkText'); if (!inp) return;
@@ -458,38 +667,68 @@ function lkSendTyped(s) {
   if (lkSend(s, { text: inp.value, source: 'typed' })) inp.value = '';
   inp.focus();
 }
+/* the locale recognition listens in for a language: the call's own, unless this browser refused it (lkSrErrorPlan) */
+function lkSessLocale(s, lang) { const l = lkSrLocale(lang); return (s.srAlt && s.srAlt[l]) || l; }
+/* a plain line under the call's state when recognition cannot hear; '' clears it */
+function lkSrErr(s, words) { lkHearSet(s, 'lkHearErr', words); }
 /* Recognition runs for the whole call, in the call's language; it stops by itself after a silence or an error,
-   so it is started again each time until the call ends. */
+   so it is started again each time until the call ends. It is paused while this browser speaks her line (lkMicOn).
+   Interim results show as "Hearing: ..." while the person speaks; only final results are sent. */
 function lkListen(s) {
   const SR = lkSpeechApi();
-  if (!SR || !s.mic || s.ended || s.srBlocked || s.sr) return;
-  const rec = new SR();
-  rec.continuous = true; rec.interimResults = false; rec.maxAlternatives = 1;
-  rec.lang = lkSrLocale(s.lang); s.srLocale = rec.lang;
+  if (!SR || !s.mic || s.ended || s.srBlocked || s.sr || s.gate.st !== 'open') return;
+  let rec;
+  try { rec = new SR(); } catch (e) { s.srBlocked = 'failing'; lkSrErr(s, 'Speech recognition could not start in this browser. Type your answer below.'); return; }
+  rec.continuous = true; rec.interimResults = true; rec.maxAlternatives = 1;
+  rec.lang = lkSessLocale(s, s.lang); s.srLocale = rec.lang;
+  s.srAt = Date.now(); s.srHeard = false;
   rec.onresult = ev => {
-    s.srFails = 0;
+    if (s.sr !== rec || s.srPausing) return;
+    s.srFails = 0; s.srQuick = 0; s.srHeard = true; s.srNoSpeech = 0;
+    /* it hears again: the error line goes (a note that it listens in another language stays) */
+    if (!s.srErrKeep) lkSrErr(s, '');
+    let interim = '';
     for (let i = ev.resultIndex; i < ev.results.length; i++) {
       const r = ev.results[i];
-      const t = r.isFinal && r[0] ? String(r[0].transcript || '').trim() : '';
+      const t = r && r[0] ? String(r[0].transcript || '').trim() : '';
       if (!t) continue;
+      if (!r.isFinal) { interim += (interim ? ' ' : '') + t; continue; }
       if (lkEcho(s, t)) { lkLast(s, 'Not sent (it sounded like ' + lkName() + '\'s own voice): ' + t); continue; }
       lkSend(s, { text: t, lang: s.lang, source: 'speech' });
     }
+    lkHearSet(s, 'lkHearNow', interim && !lkEcho(s, interim) ? 'Hearing: ' + interim : '');
   };
   rec.onerror = ev => {
+    if (s.sr !== rec) return;
     const err = ev.error;
-    if (err === 'no-speech' || err === 'aborted') return;
-    if (err === 'not-allowed' || err === 'service-not-allowed') {
-      s.srBlocked = 'blocked'; lkNote(s, 'Speech recognition is not allowed in this browser. Type what you would say below.');
-    } else if (err === 'language-not-supported') {
-      s.srBlocked = 'lang:' + s.lang; lkNote(s, 'This browser cannot recognise ' + langName(s.lang) + ' speech. Type what you would say below.');
-    } else {
-      s.srFails++;
-      if (s.srFails >= LK_SR_MAX_FAILS) { s.srBlocked = 'failing'; lkNote(s, 'Speech recognition stopped after failing ' + s.srFails + ' times in a row (' + err + '). Type what you would say below.'); }
-      else if (s.srFails === 3) lkNote(s, 'Speech recognition keeps failing in this browser (' + err + '). Type what you would say below; it keeps trying.');
-    }
+    /* stopped by this page (her line started, the language changed, the call ended) */
+    if (s.srPausing || s.ended) return;
+    const plan = lkSrErrorPlan(err, { locale: rec.lang, lang: langName(s.lang), edge: vhIsEdge(), fails: s.srFails, noSpeech: s.srNoSpeech });
+    if (plan.count === 'fail') s.srFails++;
+    if (plan.count === 'nospeech') s.srNoSpeech++;
+    if (plan.locale) s.srAlt[rec.lang] = plan.locale;
+    if (plan.stop) s.srBlocked = err === 'language-not-supported' ? 'lang:' + rec.lang : err === 'not-allowed' || err === 'service-not-allowed' ? 'blocked' : 'failing';
+    if (plan.words) { lkSrErr(s, plan.words); s.srErrKeep = !!plan.locale; }
   };
-  rec.onend = () => { if (s.sr === rec) s.sr = null; if (!s.ended && !s.srBlocked) setTimeout(() => lkListen(s), s.srFails > 2 ? 3000 : 250); };
+  rec.onend = () => {
+    /* a recogniser stopped earlier, ending after a newer one started: nothing to do */
+    if (s.sr !== rec) return;
+    s.sr = null;
+    lkHearSet(s, 'lkHearNow', '');
+    if (s.ended || s.srBlocked) return;
+    if (s.srPausing) return;
+    /* ending at once, having heard nothing, again and again: a loop (Edge's speech service failing) */
+    if (!s.srHeard && Date.now() - s.srAt < LK_SR_QUICK_MS) {
+      s.srQuick++;
+      if (s.srQuick >= LK_SR_QUICK_MAX) {
+        s.srBlocked = 'failing';
+        lkSrErr(s, 'Speech recognition keeps stopping as soon as it starts' + (vhIsEdge() ? ' (Microsoft Edge\'s speech service may be failing; Google Chrome can recognise speech for this page)' : '') + '. Type your answer below.');
+        return;
+      }
+    } else s.srQuick = 0;
+    setTimeout(() => lkListen(s), s.srFails > 2 || s.srQuick > 1 ? 3000 : 250);
+  };
+  /* "recognition has already started" (Edge) or any other refusal: tried again shortly */
   try { rec.start(); s.sr = rec; } catch (e) { s.sr = null; setTimeout(() => lkListen(s), 1000); }
 }
 
@@ -509,12 +748,11 @@ liveCallEvent = function (e) {
 function lkFollowLang(s, lang) {
   if (!s || s.ended || !lang || lang === s.lang) return;
   s.lang = lang;
-  const locale = lkSrLocale(lang);
   if (s.sr) {
-    if (s.srLocale === locale) return;
+    if (s.srLocale === lkSessLocale(s, lang)) return;
     try { s.sr.stop(); } catch (err) { /* restarts on end */ }
-  } else if (s.srBlocked.indexOf('lang:') === 0) {
-    s.srBlocked = ''; lkNote(s, ''); if (s.joined && lkOffline()) lkListen(s);
+  } else if (s.srBlocked.indexOf('lang:') === 0 && s.srBlocked !== 'lang:' + lkSessLocale(s, lang)) {
+    s.srBlocked = ''; lkSrErr(s, ''); if (s.joined && lkOffline()) lkListen(s);
   }
 }
 
