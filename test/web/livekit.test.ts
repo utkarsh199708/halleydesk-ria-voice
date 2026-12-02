@@ -53,13 +53,13 @@ class FakeTts {
 class FakeRec {
   static all: FakeRec[] = [];
   lang = ''; continuous = false; interimResults = false; maxAlternatives = 1;
-  started = false; aborted = false;
+  started = false; aborted = false; stopped = false; endOnStop = true;
   onresult: ((e: unknown) => void) | null = null;
   onerror: ((e: { error: string }) => void) | null = null;
   onend: (() => void) | null = null;
   constructor() { FakeRec.all.push(this); }
   start(): void { this.started = true; }
-  stop(): void { this.onend?.(); }
+  stop(): void { this.stopped = true; if (this.endOnStop) this.onend?.(); }
   abort(): void { this.aborted = true; this.onerror?.({ error: 'aborted' }); this.onend?.(); }
   /* results as Chrome gives them: a list of results, each a list of alternatives with isFinal */
   hear(parts: Array<{ t: string; final: boolean }>): void {
@@ -193,7 +193,7 @@ describe('her line spoken by this browser', () => {
     expect(sent[0]).toMatchObject({ topic: 'ria.voice', body: { state: 'speaking', key: 'choicesYesNo' } });
     expect(typeof sent[0]!.body.at).toBe('number');
     expect(mic.muted).toBe(true);
-    expect(rec.aborted).toBe(true);
+    expect(rec.stopped).toBe(true);
     /* while she speaks, recognised words are hers */
     expect(lk.lkEcho(s, 'मैं नेहा बोल रही हूं')).toBe(true);
     await wait(150);
@@ -314,7 +314,7 @@ describe('recognition', () => {
     lk.LK.settings = { speech: 'offline', livekit: { mode: 'browser' } };
     const { s, rec, sent } = start(lk);
     lk.lkSpeak(s, 'Haan, ya nahi?', 'hg', 'हां, या नहीं?', 'k1');
-    expect(rec.aborted).toBe(true);
+    expect(rec.stopped).toBe(true);
     /* a result that arrives late from the stopped recogniser is not sent */
     rec.hear([{ t: 'हां या नहीं', final: true }]);
     expect(sent.filter(m => m.topic === 'ria.heard')).toEqual([]);
@@ -323,6 +323,28 @@ describe('recognition', () => {
     lk.lkGateTick(s, Date.now() + 600);
     expect(FakeRec.all).toHaveLength(2);
     expect(s.sr).toBe(FakeRec.all[1]);
+  });
+  describe('an answer the person began before her line', () => {
+  it('is still sent when its final words arrive after recognition was paused for her line', () => {
+    const { lk } = load();
+    lk.LK.settings = { speech: 'offline', livekit: { mode: 'browser' } };
+    const { s, rec, sent } = start(lk);
+    rec.endOnStop = false;
+    rec.hear([{ t: 'haan renew', final: false }]);
+    lk.lkSpeak(s, 'Toh kya renew kar dein?', 'hg', 'तो क्या रिन्यू कर दें?', 'k2');
+    expect(rec.stopped).toBe(true);
+    rec.hear([{ t: 'haan renew kar do', final: true }]);
+    expect(sent.filter(m => m.topic === 'ria.heard').map(m => m.body.text)).toEqual(['haan renew kar do']);
+  });
+  it('is not sent when it is her own line heard back', () => {
+    const { lk } = load();
+    lk.LK.settings = { speech: 'offline', livekit: { mode: 'browser' } };
+    const { s, rec, sent } = start(lk);
+    rec.endOnStop = false;
+    lk.lkSpeak(s, 'Toh kya renew kar dein?', 'hg', 'तो क्या रिन्यू कर दें?', 'k2');
+    rec.hear([{ t: 'तो क्या रिन्यू कर दें', final: true }]);
+    expect(sent.filter(m => m.topic === 'ria.heard')).toEqual([]);
+  });
   });
 });
 

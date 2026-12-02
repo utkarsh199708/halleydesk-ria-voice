@@ -397,7 +397,7 @@ async function lkJoin(s) {
     /* her last three lines, as shown and as spoken, for the echo guard */
     s.lines.push(m.text); if (typeof m.speak === 'string' && m.speak) s.lines.push(m.speak);
     while (s.lines.length > 6) s.lines.shift();
-    s.lastRia = Date.now();
+    s.lastRia = Date.now(); s.lastRiaStart = s.lastRia;
     /* Ria speaks in the language the customer switched to: recognition listens in it from now on */
     if (typeof m.lang === 'string' && m.lang) lkFollowLang(s, m.lang);
     /* a new line ends whatever the browser was still saying of the one before */
@@ -579,8 +579,12 @@ function lkMicOn(s, on) {
     return;
   }
   lkHearSet(s, 'lkHearNow', '');
-  if (s.sr) { s.srPausing = true; try { s.sr.abort(); } catch (e) { /* stopped */ } }
+  /* stop(), not abort(): words the person was already saying when her line began still arrive as a final result
+     (onresult keeps those, see lkSpokeBefore) */
+  if (s.sr) { s.srPausing = true; s.srPauseAt = Date.now(); try { s.sr.stop(); } catch (e) { /* stopped */ } }
 }
+/* the person started this answer before her line (or its echo) began: only its words decide whether it is echo */
+function lkSpokeBefore(s, since) { return !!(s.srSpeechAt && since && s.srSpeechAt <= since); }
 function lkSpeak(s, text, lang, speak, key) {
   if (s.ended) return;
   const words = displayText(String(text || '')).trim();
@@ -683,7 +687,19 @@ function lkListen(s) {
   rec.lang = lkSessLocale(s, s.lang); s.srLocale = rec.lang;
   s.srAt = Date.now(); s.srHeard = false;
   rec.onresult = ev => {
-    if (s.sr !== rec || s.srPausing) return;
+    if (s.sr !== rec) return;
+    /* paused for her line: keep only an answer the person had begun before the pause */
+    if (s.srPausing) {
+      for (let i = ev.resultIndex; i < ev.results.length; i++) {
+        const r = ev.results[i];
+        const t = r && r[0] ? String(r[0].transcript || '').trim() : '';
+        if (!t || !r.isFinal || !lkSpokeBefore(s, s.srPauseAt)) continue;
+        if (lkEchoOf(t, s.lines)) continue;
+        s.srSpeechAt = 0;
+        lkSend(s, { text: t, lang: s.lang, source: 'speech' });
+      }
+      return;
+    }
     s.srFails = 0; s.srQuick = 0; s.srHeard = true; s.srNoSpeech = 0;
     /* it hears again: the error line goes (a note that it listens in another language stays) */
     if (!s.srErrKeep) lkSrErr(s, '');
@@ -692,8 +708,11 @@ function lkListen(s) {
       const r = ev.results[i];
       const t = r && r[0] ? String(r[0].transcript || '').trim() : '';
       if (!t) continue;
-      if (!r.isFinal) { interim += (interim ? ' ' : '') + t; continue; }
-      if (lkEcho(s, t)) { lkLast(s, 'Not sent (it sounded like ' + lkName() + '\'s own voice): ' + t); continue; }
+      if (!r.isFinal) { interim += (interim ? ' ' : '') + t; if (!s.srSpeechAt) s.srSpeechAt = Date.now(); continue; }
+      const began = s.srSpeechAt || Date.now(); s.srSpeechAt = 0;
+      /* an answer begun before her latest line: judged by its words only, not by when it ended */
+      const echo = began <= (s.lastRiaStart || 0) ? lkEchoOf(t, s.lines) : lkEcho(s, t);
+      if (echo) { lkLast(s, 'Not sent (it sounded like ' + lkName() + '\'s own voice): ' + t); continue; }
       lkSend(s, { text: t, lang: s.lang, source: 'speech' });
     }
     lkHearSet(s, 'lkHearNow', interim && !lkEcho(s, interim) ? 'Hearing: ' + interim : '');
