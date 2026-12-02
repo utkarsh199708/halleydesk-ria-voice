@@ -67,6 +67,72 @@ gets the signing key from `POST /api/connections/signing-key`.
 A language-model connection (kind Language model) takes an OpenAI-compatible base URL (for example Sarvam's
 `https://api.sarvam.ai/v1`), the model name and the key.
 
+## Writing a good prompt
+
+A prompted agent says what the language model writes, on a phone line, to a customer who cannot scroll back. The
+sample "Customer support" prompt (`SUPPORT_PROMPT` in `src/core/agents/sample.ts`) follows the points below; read
+it next to this section. Its simulated evaluation, with 20 example calls, is in
+`docs/prompt-evals/support-v2.md`.
+
+**What the model receives.** Your prompt with the `{{variables}}` filled, then "Call details" (every built-in
+variable that has a value: `customer_name`, `first_name`, `policy_no`, `vehicle_no`, `insurer`, `premium`,
+`expiry_date`, `agent_name`, `company`, and your inputs), then "Languages you may speak on this call", then the
+fixed rules shown read only in the Prompt section. The fixed rules come first when they disagree with your prompt,
+so do not write against them: they already say to connect a colleague when asked, to say a short goodbye before
+ending, and never to read out a phone number.
+
+**Order the prompt like this.**
+
+1. **Who and why**, in two or three sentences: who Ria is on this call, who the customer is, what she can and cannot
+   do ("you cannot change a policy, send a message or take a payment during the call: the team does it after").
+2. **How she speaks**: one to three short sentences a turn, one question a turn, an acknowledgement that changes
+   ("Sure.", "Got it.", "जी, बिल्कुल।"), read details back before noting a request, amounts as ₹14,250 and dates as
+   15 January 2027.
+3. **Language**: reply in the call's language. The call moves into Hindi, Hinglish or Tamil when the customer
+   speaks it, and the model is then told "(The call now continues in the language with code hg ...)". Tell the
+   model what each code means. Ask for Hindi and Hinglish in Devanagari script: Ria speaks the model's words as
+   written, and the Hindi voices read Roman Hindi badly. Add the languages to the agent in Voice and models; the
+   call can move only into those.
+4. **Identity**: no policy detail before the person says they are the customer; what to do with a family member
+   or a wrong number; a second check (the customer says the vehicle number) before noting a change or a
+   cancellation.
+5. **Tools**: when to use each connection, the one short line to say while it runs (the model's words with a tool
+   call are said at once as the filler), what to say when it fails, and how often to retry.
+6. **Flows**: one short paragraph per reason for calling, as steps ("ask X; then Y; read back; end with
+   callback"). Write what the team does after the call, and that the insurer decides claims and refunds.
+7. **Never**: the things that are wrong for this process beyond the fixed rules (saying a change is done,
+   inventing timelines or charges).
+8. **Hand over and ending**: when to call `transfer_to_person`, which `end_call` outcome fits which ending
+   (`resolved` makes no follow-up; `callback` gives the team a follow-up), and what to put in the after-call
+   fields. Name the fields by their keys.
+9. **Four to six short examples** of single exchanges, in the languages the agent speaks. The model copies them,
+   so every example line must be something Ria may say.
+
+**Words the sentence check blocks.** Every sentence is checked before it is said, and a sentence is dropped,
+whatever it means, when it names an OTP, PIN, password, CVV, card number or card details, a debit or credit card,
+net banking, a bank account number, a discount, "cheaper", cashback, a waiver, a lower or reduced premium, or a
+claim with "approved" or "guaranteed" near it, or holds 10 or more digits in a row. "Please don't share your OTP"
+is dropped; when nothing of the answer is left, Ria says "Let me connect you with a colleague" and the call is
+handed over. Give the model words that pass: "Please don't share that with anyone on a call, including me. We
+never need it."; "The premium is set by the insurer and I can't change it."; "The insurer decides on the claim
+after the surveyor's check."; "pincode" written as one word. The check reads English only: a Hindi sentence that
+offers a lower price is not caught, so the prompt must forbid it in every language.
+
+**Opening and closing.** The opening is said as written, before the model speaks: the AI disclosure in the first
+sentence, the recording notice next, then the customer's name. The closing line is said after the model's own
+last words when the call ends normally, in English on every call; leave it empty when the model says goodbye
+itself (the fixed rules ask it to), so the customer does not hear two goodbyes. The line before a transfer follows
+the model's "I'll connect you with a colleague", so make it "Please stay on the line." and not a second
+announcement.
+
+**Keep it within the limits.** The prompt may be 12,000 characters. The model's most tokens for one answer
+(Voice and models) must leave room for the goodbye and the `end_call` arguments: with six after-call fields, 400
+rather than 200.
+
+**Test it.** Run test calls in the builder with the real model before publishing, in each language the agent
+speaks, and try the hard cases: a customer who offers an OTP, asks for a lower price, presses for a claim
+decision, gets angry, talks about something else, or when the connection does not answer.
+
 ## Prompted agents need a language model
 
 Either add an API connection of kind Language model and choose it in Voice and models, or set `LLM_BASE_URL`,

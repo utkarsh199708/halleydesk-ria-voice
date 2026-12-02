@@ -13,7 +13,7 @@ import { fmtShort } from '../format.js';
 import { BASE_LANG, getPack, hasPack } from '../langs/index.js';
 import { LINES, type LangPack, type LineKey, type ReplyKey, type Vars } from '../langs/pack.js';
 import { insurerName, renderLine, renderOffer2, renderQuote, replyLabel, replyText, type LineArgs, type LineCtx } from '../langs/render.js';
-import { INTENT_META } from './intents.js';
+import { FAQ_INTENTS, IDENTITY_SAFE_FAQ, INTENT_META, isSideIntent, SOFT_OBJECTIONS } from './intents.js';
 
 /** how long Ria waits for an answer before treating it as silence */
 export const LISTEN_MS = 7000;
@@ -31,7 +31,11 @@ interface Opt {
   hint?: string;
   run: (data?: IntentData) => Turn;
 }
-interface Point { name: string; prompt: Step[]; opts: Opt[]; listenMs: number; bargeIn: boolean }
+interface Point {
+  name: string; prompt: Step[]; opts: Opt[]; listenMs: number; bargeIn: boolean;
+  /** what Ria says to come back to this question after answering one of the customer's (default: BACK) */
+  back?: Step[];
+}
 /** one call into the engine from outside, kept so a copy of the conversation can be rebuilt for peek() */
 type Op =
   | { op: 'start' }
@@ -88,6 +92,20 @@ const ASK_AGAIN: Readonly<Record<string, readonly [LineKey, LineKey]>> = {
   advisorTime: ['rephraseTime', 'choicesTime'],
 };
 const ASK_AGAIN_OTHER: readonly [LineKey, LineKey] = ['unclear1', 'choicesSkip'];
+
+/* Back to the pending question after answering one of the customer's (a FAQ): a short line that asks it again */
+const BACK: Readonly<Record<string, LineKey>> = {
+  identity: 'backIdentity', identityAgain: 'backIdentity', goAhead: 'backGoAhead', offer: 'backOffer',
+  channel: 'backChannel', channelAfterCard: 'backChannel', quotes: 'backQuote', quoteOk: 'backLink', advisorAsk: 'backAdvisor',
+  callbackTime: 'backTime', advisorTime: 'backTime', family: 'backTime', elseIns: 'backElseIns', elseExp: 'backElseExp',
+  sold: 'backSold', compareAsk: 'backCompare',
+};
+/** the points where a soft objection ("let me think", "my agent handles it") is on offer: where a decision is pending */
+const OBJECTION_POINTS: ReadonlySet<string> = new Set(['goAhead', 'offer', 'quotes', 'quoteOk', 'channel', 'channelAfterCard']);
+/** the acknowledgements, said in turn so the same one is never said twice in a row */
+const ACKS: readonly LineKey[] = ['ack1', 'ack2', 'ack3'];
+/** answers that name a time to call (as the second answer in the same words: "too high, call me tomorrow") */
+const TIME_ANSWERS: ReadonlySet<string> = new Set(['time', 'later', 'busy']);
 /** misses in a row at one point before Ria hands over to a person */
 export const MISSES_BEFORE_HANDOVER = 3;
 
@@ -117,6 +135,10 @@ class ScriptDialogue implements SwitchingDialogue {
   private bridge = false;
   /** the language changed on the answer being handled: if it is still not understood, that is not a miss */
   private switchedNow = false;
+  /** acknowledgements said so far (the next one is ACKS[ackN % 3]) */
+  private ackN = 0;
+  /** the second answer in the customer's words was applied by the answer being handled */
+  private thenUsed = false;
   private readonly r = {
     identityConfirmed: false, quote: null as Quote | null, slot: null as CallbackSlot | null, channel: null as Channel | null,
     doNotCall: false, humanAsked: false, handover: null as CallResult['handover'], objection: false, detailsRequested: false,
@@ -242,7 +264,26 @@ class ScriptDialogue implements SwitchingDialogue {
     const opt = this.resolve(p, intentId, data);
     if (!opt) return this.doUnclear(data?.text);
     this.heard(opt, data);
-    return opt.run(data);
+    const next = data?.then;
+    /* a question asked together with another answer ("what is IDV? ok, renew it"; "yes renew, is the link safe?"):
+       the question is answered first, then the other answer is taken here, without coming back to the question */
+    if (next) {
+      const other = this.resolve(p, next.id, next.data);
+      const faqFirst = this.isFaq(opt.id) ? opt : other && this.isFaq(other.id) ? other : null;
+      const rest = faqFirst === opt ? other : opt;
+      if (faqFirst && rest && rest !== faqFirst) {
+        this.alsoHeard(other!);
+        const said = this.say(this.bridged([this.ack(), this.answer(faqFirst.id)]));
+        this.resetMisses();
+        if (this.isFaq(rest.id)) return this.turnSaid(said, [this.answer(rest.id), ...this.backSteps(p)], p);
+        const t = rest.run(rest === opt ? { ...data, then: undefined } : next.data);
+        return { ...t, say: [...said, ...t.say] };
+      }
+    }
+    this.thenUsed = false;
+    const t = opt.run(data);
+    if (next && !this.thenUsed) this.note('Also heard, not applied here: ' + next.id);
+    return t;
   }
 
   /** the answer on offer at this point that intentId (with its data) stands for, if any */
@@ -276,7 +317,9 @@ class ScriptDialogue implements SwitchingDialogue {
     // the simpler question once, then the choices alone (also after a switch, so the same line is not said twice)
     this.askN++;
     const [rephrase, choices] = ASK_AGAIN[p.name] ?? ASK_AGAIN_OTHER;
-    return this.turn([{ key: this.askN === 1 ? rephrase : choices }], p);
+    /* rephrase, choices, then "say that again" and the choices in turn: never the same line twice in a row */
+    const key: LineKey = this.askN === 1 ? rephrase : this.askN % 2 === 0 ? choices : 'unclear1';
+    return this.turn([{ key }], p);
   }
 
   private doSilence(): Turn {
@@ -361,7 +404,7 @@ class ScriptDialogue implements SwitchingDialogue {
   /* ---------- The flow ---------- */
   private identityOpts(withRobot: boolean): Opt[] {
     const o: Opt[] = [
-      { id: 'me', reply: 'me', run: () => this.confirmed() },
+      { id: 'me', reply: 'me', run: d => this.confirmed(d) },
       { id: 'family', reply: 'family', vars: () => ({ first: this.c.policy.first }), run: () => this.family() },
       { id: 'wrongnum', reply: 'wrongnum', run: () => { this.stageNow = 'WRONG_PERSON_UNAVAILABLE'; return this.end([{ key: 'wrongNum' }], 'wrong_person'); } },
     ];
@@ -369,30 +412,39 @@ class ScriptDialogue implements SwitchingDialogue {
     return o;
   }
 
-  private confirmed(): Turn {
+  private confirmed(d?: IntentData): Turn {
     this.r.identityConfirmed = true; this.f.id = true;
+    /* "yes speaking, go ahead": she does not ask whether they have a minute, she goes on to the offer */
+    if (d?.then?.id === 'go') { this.thenUsed = true; return this.offer([this.ack()]); }
     const line: LineKey = this.input.reason === 'callback' ? 'confirmedCallback' : 'confirmed';
     return this.enter({ name: 'goAhead', prompt: [{ key: line }], listenMs: LISTEN_MS, bargeIn: true, opts: [
       { id: 'go', reply: 'go', run: () => this.offer() },
-      { id: 'busy', reply: 'busy', run: () => this.later() },
+      { id: 'busy', reply: 'busy', run: d => this.later(d) },
     ] });
   }
 
-  private offer(): Turn {
+  private offer(pre: Step[] = []): Turn {
     this.stageNow = 'RENEWAL_OFFER';
-    return this.enter({ name: 'offer', prompt: [{ key: 'offer1' }, { key: 'offer2' }], listenMs: LISTEN_MS, bargeIn: true, opts: [
-      { id: 'renew', reply: 'renew', run: () => this.renew() },
-      { id: 'price', reply: 'price', run: () => this.price() },
-      { id: 'later', reply: 'later', run: () => this.later() },
-      { id: 'elsewhere', reply: 'elsewhere', run: () => this.elsewhere() },
+    return this.enter({ name: 'offer', prompt: [...pre, { key: 'offer1' }, { key: 'offer2' }], listenMs: LISTEN_MS, bargeIn: true, opts: [
+      { id: 'renew', reply: 'renew', run: d => this.renew(d) },
+      { id: 'price', reply: 'price', run: d => this.price(undefined, d) },
+      { id: 'later', reply: 'later', run: d => this.later(d) },
+      { id: 'elsewhere', reply: 'elsewhere', run: d => this.elsewhere(d) },
       { id: 'sold', reply: 'sold', run: () => this.sold() },
       { id: 'notint', reply: 'notint', run: () => this.notInterested() },
     ] });
   }
 
-  private renew(): Turn {
+  private renew(d?: IntentData): Turn {
     this.stageNow = 'RENEW_NOW';
     this.r.quote = null;
+    // "yes, renew it, send it on WhatsApp": the channel is not asked again, the payment warning is still said
+    const ch = d?.then?.id === 'wa' ? 'whatsapp' : d?.then?.id === 'sms' ? 'sms' : null;
+    if (ch) {
+      this.thenUsed = true;
+      const final: Channel = ch === 'whatsapp' && this.c.policy.wa ? 'whatsapp' : 'sms';
+      return this.link(ch, [{ key: final === 'sms' ? 'renewSms' : 'renew1' }, { key: 'payWarn' }]);
+    }
     return this.enter({ name: 'channel', prompt: [{ key: 'renew1' }, { key: 'renew2' }], listenMs: LISTEN_MS, bargeIn: true, opts: this.channelOpts(true) });
   }
 
@@ -411,35 +463,49 @@ class ScriptDialogue implements SwitchingDialogue {
     return this.enter({ name: 'channelAfterCard', prompt: [{ key: 'cardStop' }], listenMs: LISTEN_MS, bargeIn: true, opts: this.channelOpts(false) });
   }
 
-  private link(channel: Channel): Turn {
+  private link(channel: Channel, lead: Step[] = []): Turn {
     const ch: Channel = channel === 'whatsapp' && !this.c.policy.wa ? 'sms' : channel;
     if (!this.c.policy.wa) this.note('No WhatsApp consent on file: link goes by SMS.', 'warn');
     this.r.channel = ch;
     const q = this.r.quote;
     this.note('Payment link requested for ' + (q ? 'option ' + q.id.replace(/^Q/, '') : 'the renewal') + ' by ' + (ch === 'sms' ? 'SMS' : 'WhatsApp'), 'good');
-    return this.end([{ key: 'linkDone' }], q ? 'alternative_quote_chosen' : 'renewal_agreed');
+    return this.end([...lead, { key: 'linkDone' }], q ? 'alternative_quote_chosen' : 'renewal_agreed');
   }
 
-  private price(): Turn {
+  /** the price is too high: the alternative quotes (`lead` replaces the "I understand" line) */
+  private price(lead?: Step[], d?: IntentData): Turn {
     this.stageNow = 'PRICE_OBJECTION';
     this.r.objection = true;
     const qs = this.c.policy.quotes;
+    // "it's too high, call me tomorrow": the details go by message and the call back is booked, no quotes read now
+    if (d?.then && (TIME_ANSWERS.has(d.then.id) || d.then.id === 'think' || d.then.id === 'details')) {
+      this.thenUsed = true;
+      this.r.detailsRequested = true;
+      const known = [this.ack(), { key: 'objThink' as const }];
+      return this.askCallback([...known, { key: 'whenBack' }], d, known);
+    }
     // no quotes supplied with the call data: Ria has nothing to read and offers an advisor instead
     if (!qs || qs.length < 2) return this.discount();
     return this.enter({ name: 'quotes', listenMs: LISTEN_MS, bargeIn: true,
-      prompt: [{ key: 'price1' }, { key: 'quote', args: { quote: qs[0], quoteIndex: 0 } }, { key: 'quote', args: { quote: qs[1], quoteIndex: 1 } }, { key: 'priceAsk' }],
+      prompt: [...(lead ?? [{ key: 'price1' as const }]), { key: 'quote', args: { quote: qs[0], quoteIndex: 0 } }, { key: 'quote', args: { quote: qs[1], quoteIndex: 1 } }, { key: 'priceAsk' }],
       opts: [
-        { id: 'q1', reply: 'q1', run: () => this.pickQuote(0) },
-        { id: 'q2', reply: 'q2', run: () => this.pickQuote(1) },
-        { id: 'details', reply: 'details', run: () => { this.r.detailsRequested = true; return this.askCallback('sendDetails'); } },
+        { id: 'q1', reply: 'q1', run: d2 => this.pickQuote(0, d2) },
+        { id: 'q2', reply: 'q2', run: d2 => this.pickQuote(1, d2) },
+        { id: 'details', reply: 'details', run: d2 => { this.r.detailsRequested = true; return this.askCallback([{ key: 'sendDetails' }], d2, () => [this.ack()]); } },
         { id: 'discount', reply: 'discount', run: () => this.discount() },
         { id: 'notint', reply: 'notint', run: () => this.notInterested() },
       ] });
   }
 
-  private pickQuote(i: number): Turn {
+  private pickQuote(i: number, d?: IntentData): Turn {
     const q = this.c.policy.quotes[i];
     this.r.quote = q;
+    // "option one, send it on WhatsApp": the link goes at once (the chosen line already warns about card and OTP)
+    const then = d?.then?.id;
+    if (this.c.policy.wa && (then === 'wa' || then === 'ok' || then === 'renew')) {
+      this.thenUsed = true;
+      return this.link('whatsapp', [{ key: 'quoteChosen', args: { quote: q, quoteIndex: i } }]);
+    }
     return this.enter({ name: 'quoteOk', prompt: [{ key: 'quoteChosen', args: { quote: q, quoteIndex: i } }], listenMs: LISTEN_MS, bargeIn: true, opts: [
       { id: 'ok', reply: 'ok', run: () => this.link(this.c.policy.wa ? 'whatsapp' : 'sms') },
       { id: 'card', reply: 'card', run: () => this.cardStop() },
@@ -454,33 +520,63 @@ class ScriptDialogue implements SwitchingDialogue {
     ] });
   }
 
-  private later(): Turn {
+  private later(d?: IntentData): Turn {
     this.stageNow = 'CALL_BACK_LATER';
-    return this.askCallback('later1');
+    return this.askCallback([{ key: 'later1' }], d, () => [this.ack()]);
   }
 
-  /** asks for a callback time, repeats it back, confirms */
-  private askCallback(line: LineKey): Turn {
-    return this.askSlot('callbackTime', line, s => this.enter({ name: 'callbackConfirm', prompt: [{ key: 'laterConfirm', args: { slot: s } }], listenMs: LISTEN_MS, bargeIn: true, opts: [
+  /** Asks for a callback time, repeats it back, confirms. When the customer already named a time in the same words
+      ("call me tomorrow at 5"), it is not asked: Ria says `known` and repeats the time back. */
+  private askCallback(ask: Step[], d?: IntentData, known: Step[] | (() => Step[]) = []): Turn {
+    const given = this.timeIn(d);
+    // `known` may be built only when used, so an acknowledgement is taken from the rotation only when it is said
+    if (given) { this.r.slot = given; return this.confirmCallback(given, typeof known === 'function' ? known() : known); }
+    return this.askSlot('callbackTime', ask, s => this.confirmCallback(s));
+  }
+
+  private confirmCallback(s: CallbackSlot, lead: Step[] = []): Turn {
+    const confirm: Step = { key: 'laterConfirm', args: { slot: s } };
+    return this.enter({ name: 'callbackConfirm', prompt: [...lead, confirm], back: [confirm], listenMs: LISTEN_MS, bargeIn: true, opts: [
       { id: 'right', reply: 'right', run: () => this.end([{ key: 'laterClose' }], 'callback_requested') },
-      { id: 'no', reply: 'notRight', hint: 'The time Ria repeated is not right; wants another time', run: () => { this.r.slot = null; return this.askCallback('later1'); } },
-    ] }));
+      { id: 'no', reply: 'notRight', hint: 'The time Ria repeated is not right; wants another time', run: () => { this.r.slot = null; return this.askCallback([{ key: 'later1' }]); } },
+    ] });
+  }
+
+  /** a time to call the customer named with the answer (its own time, or a second answer that names one) */
+  private timeIn(d?: IntentData): CallbackSlot | null {
+    const at = (t?: string): CallbackSlot | null => t ? slotFromTime(this.c.now, t, this.c.rules) ?? null : null;
+    const own = at(d?.time);
+    if (own) return own;
+    const n = d?.then;
+    if (!n) return null;
+    const idx = n.id === 'slot' ? n.data?.slotIndex : /^slot\d+$/.test(n.id) ? Number(n.id.slice(4)) : undefined;
+    if (idx != null && this.input.slots[idx]) { this.thenUsed = true; return this.input.slots[idx]; }
+    const s = TIME_ANSWERS.has(n.id) ? at(n.data?.time) : null;
+    if (s) this.thenUsed = true;
+    return s;
   }
 
   /** offers the callback slots and any other time inside calling hours */
-  private askSlot(name: string, line: LineKey, then: (s: CallbackSlot) => Turn): Turn {
+  private askSlot(name: string, prompt: LineKey | Step[], then: (s: CallbackSlot) => Turn): Turn {
     const pick = (s: CallbackSlot): Turn => { this.r.slot = s; return then(s); };
     const opts: Opt[] = this.input.slots.map((s, i) => ({
       id: 'slot' + i, reply: 'slot' as const, hint: 'Chooses ' + this.enPack.grammar.slotLabel(s, this.c.now),
       vars: (pack: LangPack) => ({ slot: pack.grammar.slotLabel(s, this.c.now) }), takes: 'callback_slot' as const, run: () => pick(s),
     }));
     opts.push({ id: 'time', reply: 'otherTime', takes: 'time', run: d => pick(slotFromTime(this.c.now, String(d?.time), this.c.rules) as CallbackSlot) });
-    return this.enter({ name, prompt: [{ key: line }], opts, listenMs: LISTEN_TIME_MS, bargeIn: true });
+    return this.enter({ name, prompt: typeof prompt === 'string' ? [{ key: prompt }] : prompt, opts, listenMs: LISTEN_TIME_MS, bargeIn: true });
   }
 
-  private elsewhere(): Turn {
+  private elsewhere(d?: IntentData): Turn {
     this.stageNow = 'ALREADY_RENEWED';
     const others = Object.keys(this.c.rules.insurers).filter(k => k !== this.c.policy.ins);
+    /* "already renewed with Insurer A": the insurer is not asked again */
+    const named = d?.then?.id === 'insother' ? String(d.then.data?.text ?? '').trim() : d?.then?.id?.startsWith('ins') ? d.then.id.slice(3) : '';
+    if (named) {
+      const key = Object.keys(this.c.rules.insurers).find(k => k === named || insurerName(this.c.rules, k).toLowerCase() === named.toLowerCase());
+      this.thenUsed = true;
+      return this.elseExpiry(key ? insurerName(this.c.rules, key) : named.slice(0, 60));
+    }
     const opts: Opt[] = others.map(k => {
       const name = insurerName(this.c.rules, k);
       return { id: 'ins' + k, reply: 'ins' as const, hint: 'Renewed with ' + name, vars: () => ({ insurer: name }), run: () => this.elseExpiry(name) };
@@ -540,6 +636,120 @@ class ScriptDialogue implements SwitchingDialogue {
     return this.end([{ key: why === 'asked' ? 'human1' : 'unclear2' }], 'transferred_to_human', 'transfer');
   }
 
+  /* ---------- Questions and soft objections ---------- */
+
+  private isFaq(id: string): boolean { return (FAQ_INTENTS as readonly string[]).includes(id); }
+
+  /** the FAQ and soft objections on offer at a point: before the identity check only the FAQ that say nothing
+      about the policy; objections only where a decision is pending */
+  private sideOpts(p: Point): Opt[] {
+    const has = (id: string): boolean => p.opts.some(o => o.id === id);
+    const out: Opt[] = [];
+    for (const id of FAQ_INTENTS) {
+      if (has(id) || (!this.r.identityConfirmed && !IDENTITY_SAFE_FAQ.includes(id))) continue;
+      out.push({ id, reply: id, run: () => this.faq(id) });
+    }
+    if (this.r.identityConfirmed && OBJECTION_POINTS.has(p.name)) {
+      for (const id of SOFT_OBJECTIONS) if (!has(id)) out.push({ id, reply: id, run: d => this.softObjection(id, d) });
+    }
+    return out;
+  }
+
+  /** the answer to a FAQ, then back to the same question. An understood question is not a miss, and it ends a run
+      of misses, as it would with a person. */
+  private faq(id: string): Turn {
+    const p = this.live();
+    this.resetMisses();
+    const t = this.turn([this.ack(), this.answer(id), ...this.backSteps(p)], p);
+    // the answer is not the disclosure: the customer may talk over it even at the opening
+    return { ...t, bargeIn: true };
+  }
+
+  /** the line that answers a FAQ: with this policy's own figure when the policy has it */
+  private answer(id: string): Step {
+    const p = this.c.policy;
+    switch (id) {
+      case 'faq_who': return { key: 'faqWho' };
+      case 'faq_number': return { key: 'faqNumber' };
+      case 'faq_fraud': return { key: 'faqFraud' };
+      case 'faq_idv': return { key: p.idv != null && p.idv > 0 ? 'faqIdv' : 'faqIdvNone' };
+      case 'faq_ncb': return { key: p.ncb > 0 ? 'faqNcb' : 'faqNcbNone' };
+      case 'faq_claim_ncb': return { key: 'faqClaimNcb' };
+      case 'faq_price_up': return { key: p.last != null && p.last > 0 ? 'faqPriceUp' : 'faqPriceUpNone' };
+      case 'faq_cover': return { key: 'faqCover' };
+      case 'faq_addons': return { key: 'faqAddons' };
+      case 'faq_pay': return { key: 'faqPay' };
+      case 'faq_docs': return { key: 'faqDocs' };
+      case 'faq_link': return { key: 'faqLink' };
+      case 'faq_lapse': return { key: 'faqLapse' };
+      case 'faq_switch': return { key: 'faqSwitch' };
+      default: throw new Error('No answer for "' + id + '"');
+    }
+  }
+
+  /** what brings the call back to the point's question */
+  private backSteps(p: Point): Step[] {
+    if (p.back) return p.back;
+    const k = BACK[p.name];
+    if (k) return [{ key: k }];
+    // a point without its own line asks its question again
+    return p.prompt.slice(-1);
+  }
+
+  /** Soft objections: not a no. Ria acknowledges, says what matters (the end date for "later"), and moves to a
+      clear next step: the details by message and a time to call back, or the quotes to compare. */
+  private softObjection(id: string, d?: IntentData): Turn {
+    const p = this.live();
+    const callback = (line: LineKey, details: boolean): Turn => {
+      this.stageNow = 'CALL_BACK_LATER';
+      if (details) this.r.detailsRequested = true;
+      const known: Step[] = [this.ack(), { key: line }];
+      return this.askCallback([...known, { key: 'whenBack' }], d, known);
+    };
+    switch (id) {
+      case 'think':
+        // after the quotes, the same as "send me the details"
+        if (p.name === 'quotes') { this.r.detailsRequested = true; this.stageNow = 'CALL_BACK_LATER'; return this.askCallback([{ key: 'sendDetails' }], d, () => [this.ack()]); }
+        return callback('objThink', true);
+      case 'ask_family': return callback('objFamily', true);
+      case 'salary': return callback('objSalary', false);
+      case 'lastdate': return callback('objLastDate', false);
+      case 'dealer': {
+        const qs = this.c.policy.quotes;
+        // cheaper elsewhere: Ria's own alternatives first, when she has them and has not read them yet
+        if (qs && qs.length >= 2 && p.name !== 'quotes' && p.name !== 'quoteOk') return this.price([this.ack(), { key: 'objDealerQuotes' }]);
+        this.stageNow = 'PRICE_OBJECTION';
+        this.r.objection = true;
+        return this.compareAsk([this.ack(), { key: 'objCompare' }]);
+      }
+      case 'agent': return this.compareAsk([this.ack(), { key: 'objAgent' }]);
+      default: throw new Error('No objection "' + id + '"');
+    }
+  }
+
+  /** offers the renewal details by message to compare; no closes politely */
+  private compareAsk(prompt: Step[]): Turn {
+    return this.enter({ name: 'compareAsk', prompt, listenMs: LISTEN_MS, bargeIn: true, opts: [
+      { id: 'yes', reply: 'yesSend', hint: 'Wants the renewal details by message to compare', run: d => {
+        this.r.detailsRequested = true;
+        this.stageNow = 'CALL_BACK_LATER';
+        const known: Step[] = [this.ack(), { key: 'compareYes' }];
+        return this.askCallback([...known, { key: 'whenBack' }], d, known);
+      } },
+      { id: 'no', reply: 'noThanks', hint: 'Does not want the details', run: () => this.notInterested() },
+    ] });
+  }
+
+  /** the next acknowledgement: the three in turn, so the same one is never said twice in a row */
+  private ack(): Step { return { key: ACKS[this.ackN++ % ACKS.length] }; }
+
+  private resetMisses(): void { this.unclearN = 0; this.askN = 0; this.silenceN = 0; }
+
+  /** the second answer in the same words, applied: kept with the call's answers */
+  private alsoHeard(o: Opt): void {
+    this.r.intents.push(replyLabel(this.enPack, o.reply, o.vars ? o.vars(this.enPack) : {}));
+  }
+
   /* ---------- Answers available everywhere ---------- */
   private globals(p: Point): Opt[] {
     const g: Opt[] = [];
@@ -552,6 +762,7 @@ class ScriptDialogue implements SwitchingDialogue {
         vars: (pack: LangPack) => ({ language: pack.words.languageNames[l] ?? target.meta.name }),
         run: () => this.switchTo(l) });
     }
+    g.push(...this.sideOpts(p));
     return g;
   }
 
@@ -559,7 +770,7 @@ class ScriptDialogue implements SwitchingDialogue {
     const p = this.live();
     if (!this.doSetLang(l, 'asked')) return this.doUnclear();
     // the same question again, in the new language
-    return this.enter({ ...p, opts: p.opts.filter(o => !o.id.startsWith('lang:') && o.id !== 'human' && o.id !== 'dnc') }, true);
+    return this.enter({ ...p, opts: p.opts.filter(o => !o.id.startsWith('lang:') && o.id !== 'human' && o.id !== 'dnc' && !isSideIntent(o.id)) }, true);
   }
 
   /* ---------- Turns ---------- */
@@ -572,12 +783,22 @@ class ScriptDialogue implements SwitchingDialogue {
   }
 
   private turn(steps: Step[], p: Point): Turn {
+    return { say: this.say(this.bridged(steps)), expect: p.opts.map(o => this.option(o)), listenMs: p.listenMs, bargeIn: p.bargeIn };
+  }
+
+  /** steps with the switched line first when the call just changed language */
+  private bridged(steps: Step[]): Step[] {
     // the bridge goes first, unless the turn repeats the opening: the AI disclosure must stay the first thing
     // said in the new language, and the greeting itself already shows the switch
-    const bridged = this.bridge && steps[0]?.key !== 'open1' ? [{ key: 'switched' as const }, ...steps] : steps;
+    const out = this.bridge && steps[0]?.key !== 'open1' ? [{ key: 'switched' as const }, ...steps] : steps;
     this.bridge = false;
     this.switchedNow = false;
-    return { say: this.say(bridged), expect: p.opts.map(o => this.option(o)), listenMs: p.listenMs, bargeIn: p.bargeIn };
+    return out;
+  }
+
+  /** a turn at the same point that starts with lines already said */
+  private turnSaid(said: SpokenLine[], steps: Step[], p: Point): Turn {
+    return { say: [...said, ...this.say(steps)], expect: p.opts.map(o => this.option(o)), listenMs: p.listenMs, bargeIn: true };
   }
 
   private end(steps: Step[], outcome: CallOutcomeCode, hangup: 'ria' | 'transfer' = 'ria', bargeIn = true): Turn {

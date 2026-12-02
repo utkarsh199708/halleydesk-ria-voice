@@ -46,6 +46,9 @@ function writtenVars(pack: LangPack, c: LineCtx, args: LineArgs): Vars {
     premium: g.money(p.renewal),
     ncb: p.ncb,
   };
+  // values a policy may not have: a line that needs one is said only when it is there (the script picks another)
+  if (p.idv != null && p.idv > 0) vars.idv = g.money(p.idv);
+  if (p.last != null && p.last > 0) vars.last_premium = g.money(p.last);
   if (args.quote) {
     const qi = args.quoteIndex ?? Math.max(0, p.quotes.indexOf(args.quote));
     vars.ordinal = w.ordinals[qi] ?? String(qi + 1);
@@ -69,7 +72,11 @@ function spokenVars(pack: LangPack, c: LineCtx, args: LineArgs, shown: Vars): Re
   };
   if (g.customerName) vars.customer = g.customerName(p);
   if (sp.words?.vehicles) vars.vehicle = w.vehicles[p.vtype] ?? pack.grammar.vehicle(p.vtype);
-  if (g.money) vars.premium = g.money(args.quote ? args.quote.premium : p.renewal);
+  if (g.money) {
+    vars.premium = g.money(args.quote ? args.quote.premium : p.renewal);
+    if (shown.idv != null && p.idv != null) vars.idv = g.money(p.idv);
+    if (shown.last_premium != null && p.last != null) vars.last_premium = g.money(p.last);
+  }
   if (args.quote) {
     const qi = args.quoteIndex ?? Math.max(0, p.quotes.indexOf(args.quote));
     vars.ordinal = w.ordinals[qi] ?? String(qi + 1);

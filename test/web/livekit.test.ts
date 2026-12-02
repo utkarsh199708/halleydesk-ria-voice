@@ -197,6 +197,8 @@ describe('echo guard', () => {
     expect(lk.lkEchoOf('हां मैं नेहा गुप्ता बोल रही हूं', lines)).toBe(false);
     expect(lk.lkEchoOf('haan ji main Neha Gupta hi bol rahi hoon', lines)).toBe(false);
     expect(lk.lkEchoOf('हां', lines)).toBe(false);
+    /* an answer that takes her words but says one of its own */
+    expect(lk.lkEchoOf('WhatsApp pe bhej do', ['Ek zaroori baat, please is call pe card details, OTP ya password mat batayiye. WhatsApp pe bhej doon, ya SMS pe?'])).toBe(false);
     expect(lk.lkEchoOf('yes', lines)).toBe(false);
     expect(lk.lkEchoOf('हां जी', ['हां, या नहीं?'])).toBe(false);
   });

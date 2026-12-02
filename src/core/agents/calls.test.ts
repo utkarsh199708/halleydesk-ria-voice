@@ -67,7 +67,8 @@ describe('the agent on a call', () => {
 
   it('a chosen agent: only its languages, its default language when the customer\'s is not one of them', async () => {
     const s = await seeded();
-    await publishSupport(s);
+    // the sample speaks the broker's call languages; here it is made an English-only agent
+    await publishSupport(s, c => ({ voice: { ...c.voice, langs: ['en'], defaultLang: 'en' } }));
     const t = s.as(DEEPA);
     const r = await exec(startCallCommand, t, { policyNo: ANITHA, agentId: 'ag-2' });
     expect(r.lang).toBe('en');
@@ -90,7 +91,7 @@ describe('the agent on a call', () => {
     expect(await s.store.get('callStart', r.callId)).toMatchObject({ agentId: 'ag-2', agentVersion: 'draft' });
     const input = await buildDialogueInput(t.ctx, s.w.policy('00107'), { callId: r.callId });
     expect(input.agent).toMatchObject({ id: 'ag-2', version: 'draft' });
-    expect(input.agent!.config.script.prompt).toMatch(/customer support line/);
+    expect(input.agent!.config.script.prompt).toMatch(/customer support desk/);
 
     let err = await exec(startCallCommand, s.as(DEEPA, true), { policyNo: ANITHA, agentId: 'ag-2', useDraft: true }).catch(e => e);
     expect(err.code).toBe('forbidden');

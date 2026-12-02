@@ -117,6 +117,11 @@ function lkEchoOf(text, lines) {
     const n = lkWords(l); if (!n.length) return false;
     if (n.join(' ') === joined) return true;
     if (t.length < LK_ECHO_RUN) return false;
+    /* her voice heard back repeats her words; a customer who answers with some of them ("WhatsApp pe bhej do" to
+       "WhatsApp pe bhej doon, ya SMS pe?") says at least one word she did not */
+    const has = new Set(n);
+    /* a long echo may come back with a word misheard: one new word per eight is allowed; a short answer must have none */
+    if (t.filter(w => !has.has(w)).length > Math.floor(t.length / 8)) return false;
     const run = lkRun(t, n);
     return run >= LK_ECHO_RUN && run >= LK_ECHO_SHARE * t.length;
   });

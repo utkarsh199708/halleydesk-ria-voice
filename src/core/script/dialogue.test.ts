@@ -7,6 +7,7 @@ import { LINES } from '../langs/index.js';
 import { grp } from '../format.js';
 import { walkDialogue } from '../testing/walk.js';
 import { createDialogue, type ScriptDialogue } from './index.js';
+import { isSideIntent } from './intents.js';
 
 const now = istMoment('2026-11-22', 10 * 60 + 30); // Sunday 10:30 AM India time
 const rules = defaultRules();
@@ -26,6 +27,8 @@ function play(d: ScriptDialogue, path: string[]): Turn {
   return t;
 }
 const ids = (t: Turn): string[] => t.expect.map(o => o.id);
+/** the point's own answers and the global ones, without the FAQ and soft objections on offer at every point (see conversation.test.ts) */
+const mainIds = (t: Turn): string[] => ids(t).filter(id => !isSideIntent(id));
 const keys = (t: Turn): string[] => t.say.map(l => l.key);
 const DETAIL = new Set(Object.entries(LINES).filter(([, v]) => v.detail).map(([k]) => k).concat(['offer2']));
 
@@ -39,7 +42,7 @@ describe('the opening', () => {
     expect(t.say[0].personal).toBe(false);
     expect(t.say[1].personal).toBe(true);
     expect(t.bargeIn).toBe(false);
-    expect(ids(t)).toEqual(['me', 'family', 'wrongnum', 'robot', 'human', 'dnc', 'lang:ta']);
+    expect(mainIds(t)).toEqual(['me', 'family', 'wrongnum', 'robot', 'human', 'dnc', 'lang:ta']);
     expect(d.flags()).toMatchObject({ dnc: true, window: true, ai: true, rec: true, id: false, nopay: true });
   });
 
@@ -198,7 +201,7 @@ describe('the rules that are not settings', () => {
     const d = dlg();
     const t = play(d, ['me', 'go', 'renew', 'card']);
     expect(keys(t)).toEqual(['cardStop']);
-    expect(ids(t)).toEqual(['wa', 'sms', 'human', 'dnc', 'lang:ta']);
+    expect(mainIds(t)).toEqual(['wa', 'sms', 'human', 'dnc', 'lang:ta']);
     expect(d.flags().cardRefused).toBe(true);
     expect(d.transcript().some(x => x.text === 'Guardrail: payment details refused on call. Link only.')).toBe(true);
     d.handle('wa');
@@ -238,7 +241,7 @@ describe('the rules that are not settings', () => {
     const p = { ...P('HD-MOT-2026-00101'), quotes: [] };
     const t = play(dlg({ policy: p }), ['me', 'go', 'price']);
     expect(keys(t)).toEqual(['discount']);
-    expect(ids(t)).toEqual(['yes', 'no', 'human', 'dnc', 'lang:ta']);
+    expect(mainIds(t)).toEqual(['yes', 'no', 'human', 'dnc', 'lang:ta']);
   });
 });
 
@@ -443,8 +446,8 @@ describe('asking again before handing over (rephrase, then the choices alone, th
       return [d.unclear('?'), d.unclear('?')].map(t => t.say[0].text);
     };
     expect(say('en')).toEqual(['Sorry, I didn\'t quite get that. Shall I renew it for you? Just say yes or no.', 'Yes, or no?']);
-    expect(say('hg')).toEqual(['Sorry, main theek se samajh nahi paayi. Kya main aapki policy renew kar doon? Bas haan ya nahi boliye.', 'Haan, ya nahi?']);
-    expect(say('hi')).toEqual(['माफ़ कीजिए, मैं ठीक से समझ नहीं पाई। क्या मैं आपकी पॉलिसी रिन्यू कर दूँ? बस हाँ या ना कहिए।', 'हाँ, या ना?']);
+    expect(say('hg')).toEqual(['Sorry, baat theek se samajh nahi aayi. Policy renew kar doon? Bas haan ya nahi bol dijiye.', 'Haan, ya nahi?']);
+    expect(say('hi')).toEqual(['माफ़ कीजिए, बात ठीक से समझ नहीं आई। पॉलिसी रिन्यू कर दूँ? बस हाँ या ना बोल दीजिए।', 'हाँ, या ना?']);
   });
 
   it('an answer on which the customer changed language is not a miss: the rephrase in the new language, after the bridge', () => {
@@ -453,7 +456,7 @@ describe('asking again before handing over (rephrase, then the choices alone, th
     expect(d.unclear('kya bola').say.map(l => l.key)).toEqual(['switched', 'rephraseYesNo']);
     // three real misses still to come before the handover; the line is not said twice in a row
     expect(d.unclear('?').say.map(l => l.key)).toEqual(['choicesYesNo']);
-    expect(d.unclear('?').say.map(l => l.key)).toEqual(['choicesYesNo']);
+    expect(d.unclear('?').say.map(l => l.key)).toEqual(['unclear1']);
     const t = d.unclear('?');
     expect(t.say.map(l => l.key)).toEqual(['unclear2']);
     expect(t.end?.outcome).toBe('transferred_to_human');

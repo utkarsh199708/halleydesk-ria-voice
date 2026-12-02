@@ -117,7 +117,7 @@ describe('the product owner\'s call: switching English and Hindi any time, never
     expect(c.switches).toEqual(['en:spoke']);
     expect(c.keys).toEqual([
       'open1@hg', 'open2@hg', 'confirmed@hg',
-      'switched@en', 'rephraseYesNo@en', 'choicesYesNo@en', 'choicesYesNo@en', 'unclear2@en',
+      'switched@en', 'rephraseYesNo@en', 'choicesYesNo@en', 'unclear1@en', 'unclear2@en',
     ]);
     expect(c.r.result?.handover).toBe('unclear');
   });

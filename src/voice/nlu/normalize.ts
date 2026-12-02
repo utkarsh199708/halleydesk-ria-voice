@@ -27,7 +27,24 @@ export const HAS_DEVANAGARI = /[\u0900-\u097F]/u;
 
 /** Hindi in Devanagari with the words of a renewal call in Roman letters, so the Hinglish phrases and words read it;
     other words, Roman words and punctuation stay as they were */
+/* A few Tamil-script words a customer says at the identity and callback questions, read through the Roman spellings
+   the rules already know ("அவங்க வீட்டில் இல்லை" -> "avanga veettil illai", "ஆறு மணிக்கு மேல" -> "6 baje ke baad") */
+const TAMIL_WORDS: Readonly<Record<string, string>> = {
+  'அவங்க': 'avanga', 'அவர்': 'avar', 'அவள்': 'aval', 'வீட்டில்': 'veettil', 'வீட்ல': 'veetla', 'வீட்டுல': 'veetla', 'இல்லை': 'illai', 'இல்ல': 'illa',
+  'இல்லைங்க': 'illainga', 'வெளியே': 'veliye', 'வெளியில': 'veliye', 'சாயங்காலம்': 'saayangalam', 'சாயந்திரம்': 'saayangalam', 'மாலை': 'maalai',
+  'காலை': 'morning', 'காலையில': 'morning', 'காலையில்': 'morning', 'மதியம்': 'afternoon', 'நாளைக்கு': 'tomorrow', 'நாளை': 'tomorrow', 'இன்னைக்கு': 'today',
+  'ஒன்று': '1', 'ஒரு': '1', 'இரண்டு': '2', 'ரெண்டு': '2', 'மூணு': '3', 'மூன்று': '3', 'நாலு': '4', 'நான்கு': '4', 'அஞ்சு': '5', 'ஐந்து': '5',
+  'ஆறு': '6', 'ஏழு': '7', 'எட்டு': '8', 'ஒன்பது': '9', 'பத்து': '10', 'மணிக்கு': 'baje', 'மணி': 'baje', 'மேல': 'ke baad', 'மேல்': 'ke baad',
+  'அப்புறம்': 'later', 'பிறகு': 'later', 'கூப்பிடுங்க': 'call', 'கால்': 'call', 'பண்ணுங்க': 'karo',
+};
+const HAS_TAMIL = /[\u0B80-\u0BFF]/u;
+function romanizeTamil(text: string): string {
+  if (!HAS_TAMIL.test(text)) return text;
+  return text.normalize('NFC').replace(/[\u0B80-\u0BFF]+/gu, (w) => TAMIL_WORDS[w] ?? w);
+}
+
 export function romanizeHindi(text: string): string {
+  text = romanizeTamil(text);
   if (!HAS_DEVANAGARI.test(text)) return text;
   return text.normalize('NFC')
     .replace(/[०-९]/gu, (d) => String(DEVA_DIGITS.indexOf(d)))

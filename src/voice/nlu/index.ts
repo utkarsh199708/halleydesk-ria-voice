@@ -66,6 +66,8 @@ export function createNlu(o: NluOptions = {}): Nlu {
 }
 
 export { classifyByRules } from './rules.js';
+export type { FollowUp, IntentDataThen } from './rules.js';
+export { cueText, findCues, CUES } from './cues.js';
 export { buildModelPrompt, parseModelReply, MODEL_SYSTEM_PROMPT } from './model.js';
 export { detectOverride, DEFAULT_OVERRIDE_IDS } from './overrides.js';
 export type { OverrideKind } from './overrides.js';

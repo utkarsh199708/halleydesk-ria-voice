@@ -56,8 +56,8 @@ describe('rendering a Hinglish line', () => {
     expect(l.speak).toBe('यह कॉल रिकॉर्ड हो सकती है। क्या मेरी बात नेहा गुप्ता जी से हो रही है?');
     expect(l.lang).toBe('hg');
     const open1 = renderLine(hg, 'open1', ctx(neha));
-    expect(open1.text).toBe('Namaste, main Ria bol rahi hoon, ' + rules.brokerName + ' ki taraf se ek AI assistant.');
-    expect(open1.speak).toBe('नमस्ते, मैं रिया बोल रही हूँ, ' + rules.brokerName + ' की तरफ़ से एक AI असिस्टेंट।');
+    expect(open1.text).toBe('Namaste, main Ria, ek AI assistant, ' + rules.brokerName + ' ki taraf se bol rahi hoon.');
+    expect(open1.speak).toBe('नमस्ते, मैं रिया, एक AI असिस्टेंट, ' + rules.brokerName + ' की तरफ़ से बोल रही हूँ।');
   });
 
   it('says amounts as "रुपये", the days left in Hindi, and the registration digits one by one', () => {

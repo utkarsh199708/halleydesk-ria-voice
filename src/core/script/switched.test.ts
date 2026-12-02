@@ -77,7 +77,7 @@ describe('the switched line', () => {
     early.setLang('hg', 'spoke');
     const t0 = early.start();
     expect(keys(t0)).toEqual(['open1', 'open2']);
-    expect(t0.say[0].text).toBe('Namaste, main Ria bol rahi hoon, SSG Insurance Brokers ki taraf se ek AI assistant.');
+    expect(t0.say[0].text).toBe('Namaste, main Ria, ek AI assistant, SSG Insurance Brokers ki taraf se bol rahi hoon.');
     expect(keys(early.handle('me'))).toEqual(['confirmed']);
     // asking for another language at the opening repeats the opening in it, disclosure first
     const asked = dlg(); asked.start();
@@ -164,14 +164,14 @@ describe('whole calls in Hindi and Hinglish', () => {
     for (const id of ['me', 'go', 'renew', 'wa']) { t = d.handle(id); said.push(...t.say.map(l => l.text)); }
     expect(t.end?.outcome).toBe('renewal_agreed');
     expect(said).toEqual([
-      'Namaste, main Ria bol rahi hoon, SSG Insurance Brokers ki taraf se ek AI assistant.',
+      'Namaste, main Ria, ek AI assistant, SSG Insurance Brokers ki taraf se bol rahi hoon.',
       'Yeh call record ho sakti hai. Kya meri baat Priya Devi ji se ho rahi hai?',
-      'Thank you ji. Main aapki gaadi ke insurance renewal ke liye call kar rahi hoon. Ek minute baat kar sakte hain?',
+      'Thank you ji. Main aapki gaadi ke insurance renewal ke baare mein call kar rahi hoon. Abhi ek minute baat ho sakti hai?',
       'Aapka sedan insurance Insurer B ke saath hai, aur yeh 3 din mein khatam ho raha hai. Gaadi ka number 2291 pe end hota hai.',
       expect.stringMatching(/^Renewal premium ₹16,600 hai\. (Aur aapka \d+ percent no-claim bonus is premium mein bana rahega\. )?Toh kya renew kar dein\?$/),
-      'Badhiya. Main isi number pe WhatsApp par ek secure payment link bhej deti hoon.',
-      'Ek zaroori baat: is call pe card details, OTP ya password please mat batayiye. WhatsApp theek rahega, ya SMS pe bhej doon?',
-      'Ho gaya. Ek minute mein link aa jayega. Thank you, aapka din achha rahe.',
+      'Badhiya. Main isi number ke WhatsApp pe ek secure payment link bhej deti hoon.',
+      'Ek zaroori baat, please is call pe card details, OTP ya password mat batayiye. WhatsApp pe bhej doon, ya SMS pe?',
+      'Ho gaya. Bas ek minute mein link aa jayega. Thank you, aapka din achha rahe.',
     ]);
     expect(d.result()).toMatchObject({ lang: 'hg', langsUsed: ['hg'], channel: expect.any(String) });
     expect(d.flags()).toMatchObject({ ai: true, rec: true, id: true, breaches: [] });

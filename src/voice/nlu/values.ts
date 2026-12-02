@@ -10,6 +10,8 @@ export interface TimeRef {
   minute?: number;
   part?: Part;
   relation?: 'at' | 'after' | 'before';
+  /** "in an hour", "aadhe ghante baad": minutes from now */
+  inMinutes?: number;
 }
 
 const NUM_WORD = '(?:' + Object.keys(NUMBER_WORDS).join('|') + ')';
@@ -46,8 +48,23 @@ const hindiHour = (w: string): string => String(/^\d+$/.test(w) ? Number(w) : HI
 
 /** Hinglish times in the order English puts them: "char baje" is "4 baje", "saadhe chaar" is "4:30",
     "5 baje ke baad" is "after 5 baje", "6 baje se pehle" is "before 6 baje" */
+const HINDI_DAYS: Array<[RegExp, string]> = [
+  [/\b(somvar|somvaar|somwar)\b/g, 'monday'], [/\b(mangalvar|mangalvaar|mangalwar)\b/g, 'tuesday'], [/\b(budhvar|budhvaar|budhwar)\b/g, 'wednesday'],
+  [/\b(guruvar|guruvaar|guruwar|brihaspativar|veervar|virvar)\b/g, 'thursday'], [/\b(shukravar|shukravaar|shukrawar)\b/g, 'friday'],
+  [/\b(shanivar|shanivaar|shaniwar)\b/g, 'saturday'], [/\b(ravivar|ravivaar|raviwar|itvar|itwar|itvaar|etwar)\b/g, 'sunday'],
+  [/\b(this |is |coming )?weekend\b/g, 'saturday'],
+];
+
+/** Hinglish ways of saying an hour and its fraction ("dedh" 1:30, "dhai" 2:30, "paune paanch" 4:45), and
+    "after lunch" / "office ke baad" as a part of the day */
 function hinglishTimes(t: string): string {
+  for (const [re, d] of HINDI_DAYS) t = t.replace(re, d);
   return t
+    .replace(/\b(?:dedh|derh|dedh)\b(\s+baje)?/g, '1:30 baje').replace(/\b(?:dhai|dhaai|adhai|dhayi)\b(\s+baje)?/g, '2:30 baje')
+    .replace(new RegExp('\\bpaune\\s+' + HINDI_HOUR + '\\b(\\s+baje)?', 'g'), (_m, h: string) => { const n = Number(hindiHour(h)); return (n === 1 ? 12 : n - 1) + ':45 baje'; })
+    .replace(/\b(lunch|khana|khane|dinner|breakfast|nashta|nashte|office|kaam|work|college|school|class|pooja|puja) (?:ke |k )?(?:baad|bad)\b/g, 'after $1')
+    .replace(/\b(\d{1,2}(?::\d{2})?) (?:ke |k )?(?:baad|bad)\b/g, 'after $1').replace(/\b(\d{1,2}(?::\d{2})?) se pehle\b/g, 'before $1')
+    .replace(/\b(\d{1,2}(?::\d{2})?) (?:baje )?(?:ke )?(?:aas ?paas|around)\b/g, 'around $1')
     .replace(new RegExp('\\b(?:saadhe|sadhe|sadhe|saade)\\s+' + HINDI_HOUR + '\\b(\\s+baje)?', 'g'), (_m, h: string) => hindiHour(h) + ':30 baje')
     .replace(new RegExp('\\bsawa\\s+' + HINDI_HOUR + '\\b(\\s+baje)?', 'g'), (_m, h: string) => hindiHour(h) + ':15 baje')
     .replace(new RegExp('\\b' + HINDI_HOUR + '\\s+baje\\b', 'g'), (_m, h: string) => hindiHour(h) + ' baje')
@@ -65,11 +82,13 @@ export function parseTime(english: string): TimeRef | undefined {
     for (const d of WEEKDAYS) if (new RegExp('\\b' + d + '\\b').test(t)) { ref.day = d; break; }
     if (!ref.day) for (const [s, d] of Object.entries(WEEKDAY_SHORT)) if (new RegExp('\\b' + s + '\\b').test(t)) { ref.day = d; break; }
   }
-  if (/\b(morning|subah|subha|kaalai|kalai)\b/.test(t)) ref.part = 'morning';
-  else if (/\b(afternoon|dopahar|madhiyam|lunch)\b/.test(t)) ref.part = 'afternoon';
-  else if (/\b(evening|shaam|sham|saayangalam|sayankalam|saayankaalam|maalai)\b/.test(t)) ref.part = 'evening';
-  else if (/\b(night|tonight|raat|iravu)\b/.test(t)) ref.part = 'night';
-  if (/\bnoon\b/.test(t) && !/\bafternoon\b/.test(t)) { ref.hour = 12; ref.minute = 0; }
+  if (/\b(morning|subah|subha|subeh|savere|savera|sawere|kaalai|kalai|first half|breakfast|nashta|nashte)\b/.test(t)) ref.part = 'morning';
+  else if (/\b(afternoon|dopahar|dopehar|dupahar|dupehar|madhiyam|lunch|second half)\b/.test(t)) ref.part = 'afternoon';
+  else if (/\b(evening|shaam|sham|saayangalam|sayankalam|saayankaalam|maalai)\b|\bafter (office|work|kaam|college)\b/.test(t)) ref.part = 'evening';
+  else if (/\b(night|tonight|raat|iravu|dinner)\b/.test(t)) ref.part = 'night';
+  if (/\b(noon|midday)\b/.test(t) && !/\bafternoon\b/.test(t)) { ref.hour = 12; ref.minute = 0; }
+  const rel = relativeMinutes(t);
+  if (rel !== undefined) { ref.inMinutes = rel; return ref; }
 
   let m = new RegExp('\\bhalf past ' + HOUR + AMPM, 'i').exec(t);
   if (m) { ref.hour = wordNum(m[1]); ref.minute = 30; ref.relation = 'at'; finishHour(ref, m[2]); }
@@ -95,6 +114,23 @@ export function parseTime(english: string): TimeRef | undefined {
   return ref.day || ref.part || ref.hour !== undefined ? ref : undefined;
 }
 
+/** "in an hour", "after 2 hours", "aadhe ghante baad", "20 minute mein" -> minutes from now */
+function relativeMinutes(t: string): number | undefined {
+  const n = (w: string): number | undefined => (/^\d+$/.test(w) ? Number(w) : NUMBER_WORDS[w] ?? HINDI_HOURS[w] ?? ({ an: 1, a: 1, ek: 1, half: 0.5, aadha: 0.5, aadhe: 0.5, aadhi: 0.5, dedh: 1.5, dhai: 2.5, couple: 2 } as Record<string, number>)[w]);
+  if (/\b(half an hour|half hour|aadhe ghante|aadha ghanta|adhe ghante|aadhe ghante mein)\b/.test(t)) return 30;
+  let m = /\b(?:in|after|within)\s+(?:about\s+)?(an|a|one|two|three|couple of|\d{1,2}|half)\s+(hours?|hrs?|minutes?|mins?)\b/.exec(t);
+  if (m) { const k = n(m[1].replace('couple of', 'couple')); if (k !== undefined) return Math.round(k * (/^h/.test(m[2]) ? 60 : 1)); }
+  m = /\b(\d{1,2}|ek|do|teen|char|chaar|paanch|das|pandrah|bees|tees|dedh|dhai)\s+(ghante|ghanta|ghanto|minute|minutes|min|mint)\s+(?:mein|me|main|baad|bad|ke baad|tak|later)\b/.exec(t);
+  if (m) {
+    const extra: Record<string, number> = { pandrah: 15, bees: 20, tees: 30 };
+    const k = n(m[1]) ?? extra[m[1]];
+    if (k !== undefined) return Math.round(k * (/^gh/.test(m[2]) ? 60 : 1));
+  }
+  m = /\b(\d{1,2}|an|a|one|two|half)\s+(hours?|minutes?|mins?)\s+(?:later|from now)\b/.exec(t);
+  if (m) { const k = n(m[1]); if (k !== undefined) return Math.round(k * (/^h/.test(m[2]) ? 60 : 1)); }
+  return undefined;
+}
+
 function finishHour(ref: TimeRef, marker: string | undefined): void {
   if (ref.hour === undefined) return;
   if (ref.hour <= 12) ref.hour = to24(ref.hour, marker, ref.part);
@@ -105,6 +141,7 @@ const pad = (n: number) => String(n).padStart(2, '0');
 
 /** "tomorrow 18:00", "after 18:00", "tomorrow morning", "17:30" */
 export function formatTimeRef(r: TimeRef): string {
+  if (r.inMinutes !== undefined) return 'in ' + r.inMinutes + ' min';
   const parts: string[] = [];
   if (r.day) parts.push(r.day);
   if (r.relation === 'after' || r.relation === 'before') parts.push(r.relation);
@@ -201,6 +238,14 @@ function istParts(d: Date): { y: number; mo: number; day: number; dow: number } 
 /** "HH:MM" or "YYYY-MM-DDTHH:MM:00+05:30"; undefined when no clock time or part of day was heard */
 export function resolveTime(r: TimeRef, now: Date): string | undefined {
   let h: number, m: number;
+  if (r.inMinutes !== undefined) {
+    // a few minutes from now, rounded up to five; past midnight it is a moment on the next day
+    const at = new Date(Math.ceil((now.getTime() + r.inMinutes * 60000) / 300000) * 300000);
+    const t = new Date(at.getTime() + IST_OFFSET_MIN * 60000);
+    const hm = pad(t.getUTCHours()) + ':' + pad(t.getUTCMinutes());
+    if (istParts(at).day === istParts(now).day) return hm;
+    return t.getUTCFullYear() + '-' + pad(t.getUTCMonth() + 1) + '-' + pad(t.getUTCDate()) + 'T' + hm + ':00+05:30';
+  }
   if (r.hour !== undefined) { h = r.hour; m = r.minute ?? 0; }
   else if (r.part) [h, m] = PART_TIME[r.part];
   else return undefined;

@@ -112,7 +112,11 @@ export function scriptListing(pack: LangPack, input: Pick<DialogueInput, 'policy
     const isQuote = key === 'quote' || key === 'quoteNote' || key === 'quotePlain' || key === 'quoteChosen';
     if (isQuote && !q) return { ...base, text: '', speak: '', note: 'No alternative quotes on this policy' };
     if (isQuote && key !== 'quoteChosen' && pack.grammar.quote(q).line !== key) return { ...base, text: '', speak: '', note: 'Not the form used for this quote' };
-    const r = renderLine(pack, key, c, { quote: isQuote ? q : undefined, quoteIndex: 0, slot });
+    let r;
+    try { r = renderLine(pack, key, c, { quote: isQuote ? q : undefined, quoteIndex: 0, slot }); } catch {
+      // a line that needs a value this policy does not have (IDV, last year's premium): the script uses another line
+      return { ...base, text: '', speak: '', note: 'Needs a value this policy does not have' };
+    }
     return { ...base, text: r.text.replace(/\[\[d:([^\]]+)\]\]/g, '$1'), speak: r.speak };
   });
 }

@@ -82,6 +82,57 @@ export const LINES = {
   choicesTime:       { personal: false, detail: false, about: 'Not understood a second time in a row when asking a time: the choices alone' },
   choicesQuote:      { personal: false, detail: false, about: 'Not understood a second time in a row after the quotes: the choices alone' },
   choicesSkip:       { personal: false, detail: false, about: 'Not understood a second time in a row at a question that may be skipped: says it can be skipped' },
+
+  /* A short acknowledgement before an answer to a question or a soft objection. Ria rotates the three, so the same
+     one is never said twice in a row. */
+  ack1:              { personal: false, detail: false, about: 'Short acknowledgement ("Sure."), first of three said in turn' },
+  ack2:              { personal: false, detail: false, about: 'Short acknowledgement ("Of course."), second of three said in turn' },
+  ack3:              { personal: false, detail: false, about: 'Short acknowledgement ("Got it."), third of three said in turn' },
+  /* Answers to questions a customer asks mid-call. Honest and general: a value is said only when the policy has it;
+     otherwise the advisor gives it. The first three are safe before the identity check. */
+  faqWho:            { personal: false, detail: false, about: 'Who is calling and from which company (no policy detail)' },
+  faqNumber:         { personal: false, detail: false, about: 'How Ria has this number (no policy detail)' },
+  faqFraud:          { personal: false, detail: false, about: 'Is this a fraud call: never asks for card, OTP or password; offers a person (no policy detail)' },
+  faqIdv:            { personal: true,  detail: true,  about: 'What IDV is, with the IDV on the policy' },
+  faqIdvNone:        { personal: false, detail: false, about: 'What IDV is, when the policy has no IDV on record: the advisor confirms it' },
+  faqNcb:            { personal: true,  detail: true,  about: 'What the no-claim bonus is, with the percentage on the policy' },
+  faqNcbNone:        { personal: true,  detail: true,  about: 'What the no-claim bonus is; this policy has none on record' },
+  faqClaimNcb:       { personal: false, detail: false, about: 'Whether a claim costs the no-claim bonus' },
+  faqPriceUp:        { personal: true,  detail: true,  about: 'Why premiums change, with last year\'s premium and this year\'s' },
+  faqPriceUpNone:    { personal: false, detail: false, about: 'Why premiums change, when last year\'s premium is not on record' },
+  faqCover:          { personal: false, detail: false, about: 'Comprehensive and third-party cover; the advisor confirms this policy\'s cover' },
+  faqAddons:         { personal: false, detail: false, about: 'Add-ons (zero depreciation, roadside help); the advisor confirms what is included' },
+  faqPay:            { personal: false, detail: false, about: 'How to pay: on the secure payment page, never on the call' },
+  faqDocs:           { personal: false, detail: false, about: 'Documents: usually none to renew on time' },
+  faqLink:           { personal: false, detail: false, about: 'The payment link: where it comes from; a new one if it stops working' },
+  faqLapse:          { personal: false, detail: false, about: 'What happens if the policy ends before renewal' },
+  faqSwitch:         { personal: false, detail: false, about: 'Changing insurer at renewal' },
+  /* Soft objections: not a no. Each ends with a clear next step. */
+  objThink:          { personal: false, detail: false, about: 'Wants to think: will send the details by message' },
+  objFamily:         { personal: false, detail: false, about: 'Will ask the family: will send the details by message' },
+  objSalary:         { personal: true,  detail: true,  about: 'Will pay after salary: gentle note on the end date' },
+  objLastDate:       { personal: true,  detail: true,  about: 'Will renew on the last date: gentle note on a lapse' },
+  objDealerQuotes:   { personal: false, detail: false, about: 'Cheaper elsewhere: leads into the alternative quotes' },
+  objCompare:        { personal: false, detail: false, about: 'Cheaper elsewhere: offers the details by message to compare' },
+  objAgent:          { personal: false, detail: false, about: 'Own agent handles it: offers the details by message to compare' },
+  compareYes:        { personal: false, detail: false, about: 'Will send the details' },
+  whenBack:          { personal: false, detail: false, about: 'Asks when to call back (after a soft objection)' },
+  /* Back to the question after an answer: asks again what was pending */
+  backIdentity:      { personal: true,  detail: false, about: 'Back to "am I speaking with ...?"' },
+  backGoAhead:       { personal: false, detail: false, about: 'Back to "do you have a minute?"' },
+  backOffer:         { personal: false, detail: false, about: 'Back to "shall I renew it?"' },
+  backChannel:       { personal: false, detail: false, about: 'Back to "WhatsApp or SMS?"' },
+  backQuote:         { personal: false, detail: false, about: 'Back to the choice of quote' },
+  backLink:          { personal: false, detail: false, about: 'Back to sending the link for the chosen quote' },
+  backAdvisor:       { personal: false, detail: false, about: 'Back to "shall our advisor call you?"' },
+  backTime:          { personal: false, detail: false, about: 'Back to asking a time to call' },
+  backElseIns:       { personal: false, detail: false, about: 'Back to "which insurer did you renew with?"' },
+  backElseExp:       { personal: false, detail: false, about: 'Back to "when does the new policy end?"' },
+  backSold:          { personal: false, detail: false, about: 'Back to "shall we call about a new vehicle?"' },
+  backCompare:       { personal: false, detail: false, about: 'Back to "shall I send the details to compare?"' },
+  /* Renewal agreed with the channel in the same answer ("yes, send it on WhatsApp"): no channel question */
+  renewSms:          { personal: false, detail: false, about: 'Will send a secure payment link by SMS' },
+  payWarn:           { personal: false, detail: false, about: 'No card, OTP or password on the call (when the channel question is skipped)' },
 } as const satisfies Record<string, LineInfo>;
 export type LineKey = keyof typeof LINES;
 export const LINE_KEYS = Object.keys(LINES) as LineKey[];
@@ -91,6 +142,8 @@ export const REPLY_KEYS = [
   'me', 'family', 'wrongnum', 'robot', 'go', 'busy', 'renew', 'price', 'later', 'elsewhere', 'sold', 'human', 'notint', 'dnc',
   'wa', 'sms', 'card', 'q1', 'q2', 'details', 'discount', 'yesAdvisor', 'noThanks', 'yesNewVehicle', 'right', 'notRight',
   'skip', 'ok', 'eve', 'mor', 'slot', 'otherTime', 'ins', 'insOther', 'expsame', 'expskip', 'lang',
+  'faq_who', 'faq_number', 'faq_fraud', 'faq_idv', 'faq_ncb', 'faq_claim_ncb', 'faq_price_up', 'faq_cover', 'faq_addons',
+  'faq_pay', 'faq_docs', 'faq_link', 'faq_lapse', 'faq_switch', 'think', 'ask_family', 'salary', 'lastdate', 'dealer', 'agent', 'yesSend',
 ] as const;
 export type ReplyKey = typeof REPLY_KEYS[number];
 export interface Reply {

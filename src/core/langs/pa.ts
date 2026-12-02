@@ -4,6 +4,7 @@
    know it. Customer replies avoid the speaker's gender for the same reason. The customer's name is followed by
    ਜੀ. Insurer, broker and brand names stay in Latin letters, as in the Tamil pack. */
 import { LINE_KEYS, MESSAGE_KEYS, REPLY_KEYS, type LangPack } from './pack.js';
+import { CONV_LINES_EN, CONV_REPLIES_EN } from './en.js';
 import { grp } from '../format.js';
 import { diffDays, istDate } from '../time.js';
 
@@ -103,6 +104,8 @@ export const pa: LangPack = {
     choicesTime: 'ਮਾਫ਼ ਕਰਨਾ, ਕਿਰਪਾ ਕਰਕੇ ਇੱਕ ਵਾਰ ਫਿਰ ਦੱਸੋ?',
     choicesQuote: 'ਮਾਫ਼ ਕਰਨਾ, ਕਿਰਪਾ ਕਰਕੇ ਇੱਕ ਵਾਰ ਫਿਰ ਦੱਸੋ?',
     choicesSkip: 'ਮਾਫ਼ ਕਰਨਾ, ਕਿਰਪਾ ਕਰਕੇ ਇੱਕ ਵਾਰ ਫਿਰ ਦੱਸੋ?',
+    /* not translated yet: the English wording, listed as unreviewed */
+    ...CONV_LINES_EN,
   },
   replies: {
     me: { says: 'ਹਾਂ ਜੀ, ਮੈਂ ਹੀ ਹਾਂ।' },
@@ -142,6 +145,7 @@ export const pa: LangPack = {
     expsame: { says: 'ਅਗਲੇ ਸਾਲ {{date}} ਦੇ ਆਸ-ਪਾਸ ਖ਼ਤਮ ਹੋਵੇਗੀ।' },
     expskip: { says: 'ਪੱਕਾ ਪਤਾ ਨਹੀਂ।' },
     lang: { says: '{{language}} ਵਿੱਚ ਗੱਲ ਕਰ ਸਕਦੇ ਹਾਂ?' },
+    ...CONV_REPLIES_EN,
   },
   messages: {
     payment: 'ਸਤ ਸ੍ਰੀ ਅਕਾਲ {{customer_name}}, ਇਹ ਸੁਨੇਹਾ {{broker_name}} ਵੱਲੋਂ ਹੈ। ਤੁਹਾਡੀ {{vehicle}} ਗੱਡੀ (ਨੰਬਰ ਦੇ ਆਖ਼ਰੀ ਅੰਕ {{registration_last4}}) ਦਾ ਇੰਸ਼ੋਰੈਂਸ ਰੀਨਿਊ ਕਰਨ ਲਈ: {{insurer}}, ਪ੍ਰੀਮੀਅਮ ₹{{premium}}। ਅਸੀਂ ਕਾਲ ਜਾਂ ਚੈਟ ਤੇ ਕਦੇ ਵੀ ਕਾਰਡ ਦੀ ਜਾਣਕਾਰੀ, OTP ਜਾਂ ਪਾਸਵਰਡ ਨਹੀਂ ਮੰਗਦੇ। ਤੁਹਾਡਾ ਸੁਰੱਖਿਅਤ ਲਿੰਕ: {{payment_link}}',

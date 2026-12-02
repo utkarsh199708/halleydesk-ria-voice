@@ -2,6 +2,7 @@
    customer and produces the same CallReport as a real call, with plausible timings and zero
    usage. Used by the product's demo mode, by tests of the whole system, and by the Live call
    screen's "play the customer yourself" mode. Nobody is dialled. */
+import { isSideIntent } from '../../core/script/intents.js';
 import { CommandError, type CallReport, type CallRequest, type CreateDialogue, type Dialogue, type IntentData, type IntentOption, type LangCode, type SpokenLine, type Turn, type VoiceRuntime } from '../../core/kernel.js';
 import type { TranscriptItem } from '../../core/types.js';
 import { istIso } from '../../core/time.js';
@@ -261,7 +262,8 @@ class SimRun {
 
   private pick(options: IntentOption[]): string | null {
     if (!options.length) return null;
-    const ws = options.map((o) => this.weights.intents[o.id] ?? 1);
+    /* questions and soft objections are on offer at nearly every point: a random customer asks one now and then */
+    const ws = options.map((o) => this.weights.intents[o.id] ?? (isSideIntent(o.id) ? 0.05 : 1));
     let x = this.rnd() * ws.reduce((a, b) => a + b, 0);
     for (let i = 0; i < options.length; i++) { x -= ws[i]; if (x <= 0) return options[i].id; }
     return options[options.length - 1].id;

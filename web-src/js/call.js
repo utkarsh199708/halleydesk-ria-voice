@@ -299,7 +299,9 @@ function lcTrayHtml(c, p) {
   const first = p.first || 'the customer';
   if (!c) return '<div class="cl-tray-h"><div class="cl-tray-t"><b>' + (S.live && S.live.simulator && S.ui.playCustomer ? 'You play ' + esc(first) : esc(CONFIG.agentVoiceName) + ' talks to ' + esc(first)) + '</b><span class="cl-keys" id="clKeys">' + (S.live && S.live.simulator && S.ui.playCustomer ? 'Replies appear once ' + esc(first) + ' picks up' : 'The call shows here as it happens') + '</span></div></div><div class="opts cl-opts" id="opts" role="group" aria-label="Customer replies"></div>';
   const active = lcActive(c), view = LC.views[c.id];
-  const opts = c.interactive && active && view && view.expect ? view.expect.filter(o => o.takes !== 'time') : [];
+  /* the customer's questions and soft objections are on offer at almost every point; the reply buttons keep to the
+     answers of the question asked */
+  const opts = c.interactive && active && view && view.expect ? view.expect.filter(o => o.takes !== 'time' && !/^faq_/.test(o.id) && ['think', 'ask_family', 'salary', 'lastdate', 'dealer', 'agent'].indexOf(o.id) < 0) : [];
   const keys = opts.length ? 'Press <kbd>1</kbd>' + (opts.length > 1 ? ' to <kbd>' + Math.min(9, opts.length) + '</kbd>' : '') + ' or click' : c.interactive && active ? (c.status === 'connected' ? esc(CONFIG.agentVoiceName) + ' is talking. Replies appear as soon as she asks something.' : 'Replies appear once ' + esc(first) + ' picks up.') : active ? 'The call shows here as it happens' : '';
   return '<div class="cl-tray-h"><div class="cl-tray-t"><b>' + (c.interactive ? 'You play ' + esc(first) : esc(CONFIG.agentVoiceName) + ' talks to ' + esc(first)) + '</b><span class="cl-keys" id="clKeys">' + keys + '</span></div>' +
     '<div class="cl-tray-a" data-errhost>' + (active ? '<button type="button" class="btn btn-sm btn-danger" id="btnStop">Stop the call</button>' : '') + '</div></div>' +

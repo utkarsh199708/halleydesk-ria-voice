@@ -2,13 +2,18 @@
    cautious: when two options are close, the result is "not confident" and the caller may ask
    the language model or treat the reply as unclear. */
 import type { IntentData, IntentOption, NluInput } from '../contracts.js';
+import { BEATS, CUE_ONLY, FALLBACK, cueText, findCues, type CueHit } from './cues.js';
 import { romanizeHindi, tokenize, weight, type Tokens } from './normalize.js';
 import { DEFAULT_OVERRIDE_IDS, detectOverride, optionForOverride, overrideOfOption, type OverrideKind } from './overrides.js';
 import { parseAmounts, parseLanguage, parseOrdinal, parsePriceChoice, parseTime, resolveTime, timeFit, type TimeRef } from './values.js';
 
 export type Polarity = 'yes' | 'no' | null;
 
-export interface Scored { id: string; score: number; data?: IntentData }
+/** a second thing said in the same answer ("yes renew it, send it on WhatsApp"): the script applies it when the
+    next point would ask for it. Kernel's IntentData gains `then` in C1's change; typed here until then. */
+export interface FollowUp { id: string; data?: IntentData }
+export type IntentDataThen = IntentData & { then?: FollowUp };
+export interface Scored { id: string; score: number; data?: IntentDataThen }
 export interface RulesOutcome {
   /** best first */
   ranked: Scored[];
@@ -112,15 +117,22 @@ export function classifyByRules(input: NluInput, overrideIds: Record<OverrideKin
   const whole = tokenize(english, native);
   if (whole.empty || !input.options.length) return { ranked: [], empty: whole.empty };
 
+  const ctext = cueText(heardEnglish, native);
+  const hits = findCues(ctext);
+  const offered = new Set(input.options.map(o => o.id));
   const kind = detectOverride(english, native);
   if (kind) {
     const o = optionForOverride(kind, input.options, overrideIds);
-    if (o) return { ranked: [{ id: o.id, score: 0.95 }], override: { kind, id: o.id }, empty: false };
+    // a specific question ("how did you get my number?") is answered as asked, not as a general "who is this?"
+    const specific = (kind === 'who' || kind === 'repeat')
+      && hits.some(h => h.s >= 0.9 && offered.has(h.id) && CUE_ONLY.test(h.id) && h.id !== o?.id);
+    if (o && !specific) return { ranked: [{ id: o.id, score: 0.95 }], override: { kind, id: o.id }, empty: false };
   }
 
   const clause = mainClause(english);
   const u = clause === english ? whole : tokenize(clause, native);
   const pol = polarityOf(whole.tokens);
+  const lead = leadingPolarity(whole);
   const pure = u.tokens.every(t => POLARITY.has(t) || t === '#not' || t === '#thanks');
   const heardTime = parseTime(clause) ?? parseTime(english);
   const ordinal = parseOrdinal(english);
@@ -138,6 +150,8 @@ export function classifyByRules(input: NluInput, overrideIds: Record<OverrideKin
   const groupOf = (p: Profile): Profile[] => (p.time && timeGroup.length > 1 ? timeGroup : quoteGroup.length > 1 && quoteGroup.includes(p) ? quoteGroup : []);
   const slotFits = heardTime ? timeGroup.map(p => timeFit(heardTime, p.time!)) : [];
   const bestSlotFit = slotFits.length ? Math.max(...slotFits) : 0;
+  // "at 11 in the morning" when two offered slots are at 11: no slot is meant more than another; the time itself is
+  const slotsTie = bestSlotFit > 0 && slotFits.filter(f => f === bestSlotFit).length > 1;
 
   const scored: Scored[] = profiles.map(p => {
     // best single phrasing, or all of the option's words together ("Insurer A" from the label, "send the link" from an example)
@@ -149,14 +163,20 @@ export function classifyByRules(input: NluInput, overrideIds: Record<OverrideKin
       const missing = new Set(u.tokens.filter(t => t.startsWith('#') && !POLARITY.has(t) && !union.includes(t)));
       score -= Math.min(0.3, 0.12 * missing.size);
     }
+    // "another time" is chosen by the time heard (below), not by sharing words with its sample times
+    if (p.option.takes === 'time') score = Math.min(score, 0.5);
     const data: IntentData = {};
     if (!p.override && pol && p.polarity) {
       if (p.polarity === pol) score = pure ? Math.max(score, 0.75) : score + 0.15;
       else score -= 0.35;
     }
+    // an answer that starts with a clear yes or no is that answer, whatever else it says ("haan, kal subah 11 baje")
+    if (!p.override && lead && p.polarity === lead) score = Math.max(score, 0.65);
+    // a person, do not call, who is this: chosen by detectOverride; a shared word ("office", "call") says little
+    if (p.override && score < 0.85) score = Math.min(score, 0.5);
     if (p.time && heardTime) {
       const fit = timeFit(heardTime, p.time);
-      if (fit > 0) score = Math.max(score, 0.55 + 0.45 * fit);
+      if (fit > 0) score = Math.max(score, 0.55 + 0.45 * fit) - (slotsTie && fit === bestSlotFit ? 0.1 : 0);
       else score += fit;
     }
     if (ordinal !== undefined) {
@@ -187,7 +207,7 @@ export function classifyByRules(input: NluInput, overrideIds: Record<OverrideKin
           if (t) {
             data.time = t;
             // a time that matches an offered slot is that slot, not "another time"
-            score = Math.max(score, bestSlotFit >= 0.4 ? 0.6 : 0.85);
+            score = Math.max(score, bestSlotFit >= 0.4 && !slotsTie ? 0.6 : 0.85);
           }
         }
         break;
@@ -226,6 +246,129 @@ export function classifyByRules(input: NluInput, overrideIds: Record<OverrideKin
     if (p.option.takes && !p.time && Object.keys(data).length === 0) score *= 0.9;
     return { id: p.option.id, score: Math.max(0, Math.min(0.99, score)), ...(Object.keys(data).length ? { data } : {}) };
   });
+  // "which one is cheaper" among quotes picks one; it is not a price objection
+  const choosing = priceChoice && (quoteGroup.length > 1 || profiles.some(p => p.option.takes === 'quote_choice'));
+  applyCues(scored, profiles, choosing ? hits.filter(h => h.id !== 'price') : hits, offered, ctext, whole.clean);
   scored.sort((a, b) => b.score - a.score);
+  const top = scored[0];
+  if (top && top.score >= 0.55 && !(top.data?.time || top.data?.slotIndex !== undefined)) {
+    const then = followUp(top.id, hits, heardTime, now, profiles.find(p => p.option.id === top.id)!, ctext, offered);
+    if (then) top.data = { ...(top.data ?? {}), then };
+  }
   return { ranked: scored, empty: false };
+}
+
+/* ---------- cues (cues.ts): phrasings that say one intent clearly ---------- */
+
+const BUT = /\b(?:but|however|lekin|magar|par abhi|lekin abhi)\b/g;
+
+/** what each cue heard does to the scores: the clearest cue on offer wins and the rest stay below it */
+function applyCues(scored: Scored[], profiles: Profile[], hits: CueHit[], offered: Set<string>, text: string, said: string): void {
+  let butAt = -1;
+  for (let m = BUT.exec(text); m; m = BUT.exec(text)) butAt = m.index;
+  BUT.lastIndex = 0;
+  const beaten = new Set(hits.flatMap(h => BEATS[h.id] ?? []));
+  // each hit as an offered option: its own intent, or a near one that stands in for it
+  const live: Array<{ target: string; s: number; at: number; end: number; own: boolean }> = [];
+  for (const h of hits) {
+    if (beaten.has(h.id)) continue;
+    const target = offered.has(h.id) ? h.id : (FALLBACK[h.id] ?? []).find(f => offered.has(f) && !beaten.has(f));
+    if (!target) continue;
+    // what comes after "but" is what the customer wants ("too costly but okay, renew it")
+    const s = (target === h.id ? h.s : h.s - 0.04) + (butAt >= 0 && h.at > butAt ? 0.03 : 0);
+    const prev = live.find(e => e.target === target);
+    if (!prev) live.push({ target, s, at: h.at, end: h.end, own: target === h.id });
+    else if (s > prev.s) Object.assign(prev, { s, at: h.at, end: h.end, own: target === h.id });
+  }
+  const hitTargets = new Set(live.map(e => e.target));
+  for (const x of scored) {
+    // a question or soft objection is understood by its cue, or by one of its examples said word for word
+    // (shared words are not enough: "I will never renew" and "What if the link does not work?" share "not" and "renew")
+    if (CUE_ONLY.test(x.id) && !hitTargets.has(x.id) && !profiles.find(q => q.option.id === x.id)?.phrases.some(ph => ph.clean === said)) x.score = Math.min(x.score, 0.5);
+    if (beaten.has(x.id) && !hitTargets.has(x.id)) x.score = Math.min(x.score, 0.45);
+  }
+  if (!live.length) return;
+  // the strongest cue; between two as strong, the one said first ("too high, call me tomorrow" is the price first)
+  let winner = live.reduce((a, b) => (b.s > a.s + 0.005 || (Math.abs(b.s - a.s) <= 0.005 && b.at < a.at) ? b : a));
+  /* a question asked along with a decision ("okay renew it, can I pay by UPI?"): the decision is the answer and the
+     question goes with it as the follow-up (see followUp), so the script answers it and moves on */
+  if (winner.target.startsWith('faq_')) {
+    const decision = live.find(e => e.own && e.s >= 0.8 && !CUE_ONLY.test(e.target) && (e.end <= winner.at || e.at >= winner.end));
+    if (decision) winner = { ...decision, s: winner.s };
+  }
+  const ws = Math.min(0.99, winner.s);
+  for (const x of scored) {
+    if (x.id === winner.target) { x.score = Math.max(x.score, ws); continue; }
+    const p = profiles.find(q => q.option.id === x.id);
+    // a time, a slot, a quote or a language heard in the answer is not overruled by a word
+    if (p && (p.option.takes || p.time) && x.score >= ws) continue;
+    x.score = Math.min(x.score, ws - (hitTargets.has(x.id) ? 0.11 : 0.15));
+  }
+}
+
+/** intents after which a channel said in the same breath is worth keeping ("yes renew it, on WhatsApp") */
+const CHANNEL_LEADS = new Set(['renew', 'yes', 'go', 'ok', 'q1', 'q2', 'details', 'think', 'me', 'faq_pay', 'faq_link', 'faq_docs']);
+/** intents after which a time said in the same breath is the callback time ("yes, tomorrow at 5") */
+const TIME_LEADS = new Set(['yes', 'no', 'later', 'busy', 'price', 'discount', 'family', 'ask_family', 'think', 'salary', 'lastdate', 'details',
+  'me', 'notint', 'dealer', 'agent', 'faq_lapse']);
+/** intents after which "call me later" said in the same breath is kept */
+const LATER_LEADS = /^(price|discount|dealer|agent|think|ask_family|salary|lastdate|me|details|faq_.*)$/;
+
+/** the insurer in "renewed it with Insurer A" / "Insurer A se karwa liya" / "through my bank"; undefined when none is named */
+const NOT_NAME = /^(it|that|this|my|the|me|you|him|her|last|week|month|year|yesterday|today|online|already|only|itself|and|but|so|then|also|on|in|at|for|policy|insurance|renewal|whatsapp|sms)$/;
+function insurerNamed(text: string): string | undefined {
+  const t = text.split(' | ')[0];
+  const words = (s: string) => s.split(' ').filter(Boolean);
+  let m = /\b(?:with|from|through|via|by)\s+((?:\S+\s*){1,4})/.exec(t);
+  let ws = m ? words(m[1]) : [];
+  if (!m) {
+    m = /((?:\S+\s+){1,3})(?:se|say|mein|me) (?:karwa|kara|karva|kar|renew|le|liya|li|ho gaya|ho gayi|karwaya|karaya)\b/.exec(t);
+    ws = m ? words(m[1]) : [];
+  }
+  while (ws.length && /^(my|the|a|an|mera|meri|apne|apni|hamare)$/.test(ws[0])) ws.shift();
+  const cut = ws.findIndex(w => NOT_NAME.test(w) || /^(renew|karwa|kara|kar|liya|li|done|se|last|ago|pehle|hi)\w*$/.test(w));
+  const name = (cut === -1 ? ws : ws.slice(0, cut)).join(' ').trim();
+  return name && !/^(already|pehle)$/.test(name) ? name.replace(/\b\w/g, c => c.toUpperCase()) : undefined;
+}
+
+const GO_ON = /\b(go ahead|tell me what|what is it|kya baat hai|kya kaam hai|time hai|have time|have a minute|got a minute|i am free|free (hoon|hu|hun))\b/;
+
+/** the second thing said in one answer, as the script would hear it at the next point */
+function followUp(primary: string, hits: CueHit[], heardTime: TimeRef | undefined, now: Date, p: Profile, text: string, offered: Set<string>): FollowUp | undefined {
+  const other = hits.filter(h => h.id !== primary);
+  const beaten = new Set(hits.flatMap(h => BEATS[h.id] ?? []));
+  const has = (id: string) => other.some(h => h.id === id && !beaten.has(id));
+  /* a question with another answer on offer ("is the link safe? ok renew it"; "zero dep hai kya, nahi toh rehne do"):
+     the script answers the question, then takes the other answer. The ordinary answer is preferred as the follow-up;
+     two questions give the second one. */
+  const isFaq = (id: string) => id.startsWith('faq_');
+  // (the bare word "renew" in a question is not a yes to renewing; words that are part of the question are not a second answer)
+  const mine = hits.find(h => h.id === primary);
+  const apart = (h: CueHit) => !mine || h.end <= mine.at || h.at >= mine.end;
+  const offeredOther = other.filter(h => offered.has(h.id) && !beaten.has(h.id) && (h.id !== 'renew' || h.s > 0.8) && apart(h));
+  // "already renewed with Insurer A": which insurer, so it is not asked again
+  if (primary === 'elsewhere') {
+    const name = insurerNamed(text);
+    if (name) return { id: 'insother', data: { text: name } };
+  }
+  if (isFaq(primary)) {
+    const pick = offeredOther.find(h => !isFaq(h.id)) ?? offeredOther.find(h => isFaq(h.id));
+    if (pick) return { id: pick.id };
+  } else {
+    const faq = offeredOther.find(h => isFaq(h.id));
+    if (faq) return { id: faq.id };
+  }
+  if (CHANNEL_LEADS.has(primary) && primary !== 'wa' && primary !== 'sms') {
+    if (has('sms')) return { id: 'sms' };
+    if (has('wa')) return { id: 'wa' };
+  }
+  const time = heardTime && !p.option.takes && !p.time ? resolveTime(heardTime, now) : undefined;
+  if (primary === 'me') {
+    if (has('busy') || has('later')) return { id: 'busy', ...(time ? { data: { time } } : {}) };
+    // "yes, go ahead" (not just "haan bolo", which is how a Hindi speaker says yes)
+    if (has('go') && GO_ON.test(text)) return { id: 'go' };
+  }
+  if (time && TIME_LEADS.has(primary)) return { id: 'time', data: { time } };
+  if (LATER_LEADS.test(primary) && (has('later') || has('busy'))) return { id: 'later' };
+  return undefined;
 }

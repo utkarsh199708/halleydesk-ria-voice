@@ -145,7 +145,12 @@ export interface IntentOption {
   /** extra value this intent carries, if any */
   takes?: 'callback_slot' | 'quote_choice' | 'time' | 'language';
 }
-export interface IntentData { text?: string; slotIndex?: number; quoteIndex?: number; time?: string; lang?: LangCode }
+export interface IntentData {
+  text?: string; slotIndex?: number; quoteIndex?: number; time?: string; lang?: LangCode;
+  /** a second answer in the same words ("yes, renew it, send it on WhatsApp"): the script applies it where the
+      next question would ask for it, instead of asking */
+  then?: { id: string; data?: IntentData };
+}
 export interface Turn {
   say: SpokenLine[];
   /** what the customer may answer; empty when the call is over */

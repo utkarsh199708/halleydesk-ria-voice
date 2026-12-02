@@ -3,6 +3,7 @@
    Tamil pack. Ria uses the respectful ನೀವು form and ಅವರು after the customer's name; her verbs are standard
    spoken forms (ಕಳುಹಿಸುತ್ತೇನೆ), the customer's are colloquial (ಕಳ್ಸಿ), as the Tamil pack does. */
 import { LINE_KEYS, MESSAGE_KEYS, REPLY_KEYS, type LangPack } from './pack.js';
+import { CONV_LINES_EN, CONV_REPLIES_EN } from './en.js';
 import { grp } from '../format.js';
 import { diffDays, istDate } from '../time.js';
 
@@ -90,6 +91,8 @@ export const kn: LangPack = {
     choicesTime: 'ಕ್ಷಮಿಸಿ, ಇನ್ನೊಮ್ಮೆ ಹೇಳುತ್ತೀರಾ?',
     choicesQuote: 'ಕ್ಷಮಿಸಿ, ಇನ್ನೊಮ್ಮೆ ಹೇಳುತ್ತೀರಾ?',
     choicesSkip: 'ಕ್ಷಮಿಸಿ, ಇನ್ನೊಮ್ಮೆ ಹೇಳುತ್ತೀರಾ?',
+    /* not translated yet: the English wording, listed as unreviewed */
+    ...CONV_LINES_EN,
   },
   replies: {
     me: { says: 'ಹೌದು, ನಾನೇ ಮಾತಾಡ್ತಿರೋದು.' },
@@ -129,6 +132,7 @@ export const kn: LangPack = {
     expsame: { says: 'ಮುಂದಿನ ವರ್ಷ {{date}} ವರೆಗೂ ಇದೆ.' },
     expskip: { says: 'ಸರಿಯಾಗಿ ಗೊತ್ತಿಲ್ಲ.' },
     lang: { says: '{{language}} ಅಲ್ಲಿ ಮಾತಾಡೋಣ್ವಾ?' },
+    ...CONV_REPLIES_EN,
   },
   messages: {
     payment: 'ನಮಸ್ಕಾರ {{customer_name}} ಅವರೇ, ಇದು {{broker_name}}. ನಿಮ್ಮ {{vehicle}} ವಾಹನದ (ನಂಬರ್ ಕೊನೆಯಲ್ಲಿ {{registration_last4}}) ಇನ್ಶೂರೆನ್ಸ್ ರಿನ್ಯೂ ಮಾಡಲು ಸುರಕ್ಷಿತ ಲಿಂಕ್: {{payment_link}}. {{insurer}}, ಪ್ರೀಮಿಯಂ ₹{{premium}}. ಕರೆಯಲ್ಲಾಗಲೀ ಚಾಟ್‌ನಲ್ಲಾಗಲೀ ನಾವು ಕಾರ್ಡ್ ವಿವರ, OTP ಅಥವಾ ಪಾಸ್‌ವರ್ಡ್ ಎಂದಿಗೂ ಕೇಳುವುದಿಲ್ಲ.',

@@ -1,12 +1,14 @@
 /* Walks every branch of a call for tests: replays the conversation from the start for each path of answers
-   and calls `visit` on every turn. Other times, language changes and the "no, another time" loop are skipped
-   unless asked for. */
+   and calls `visit` on every turn. Other times, language changes, the "no, another time" loop and the answers on
+   offer at every point (FAQ and soft objections, which come back to the same question) are skipped unless asked
+   for. */
 import type { Turn } from '../kernel.js';
 import type { DialogueInput } from '../types.js';
 import { createDialogue } from '../script/index.js';
 import type { ScriptDialogue } from '../script/index.js';
+import { isSideIntent } from '../script/intents.js';
 
-export interface WalkOpts { maxDepth?: number; withLanguage?: boolean; skip?: (id: string, t: Turn) => boolean }
+export interface WalkOpts { maxDepth?: number; withLanguage?: boolean; withSide?: boolean; skip?: (id: string, t: Turn) => boolean }
 
 export function walkDialogue(input: DialogueInput, visit: (t: Turn, d: ScriptDialogue, path: string[]) => void, opts: WalkOpts = {}): number {
   const max = opts.maxDepth ?? 12;
@@ -22,6 +24,7 @@ export function walkDialogue(input: DialogueInput, visit: (t: Turn, d: ScriptDia
       if (o.id === 'time') continue;
       if (o.id.startsWith('lang:') && (!opts.withLanguage || path.some(x => x.startsWith('lang:')))) continue;
       if (o.id === 'no' && t.expect.some(x => x.id === 'right')) continue;
+      if (isSideIntent(o.id) && !opts.withSide) continue;
       if (opts.skip?.(o.id, t)) continue;
       run([...path, o.id]);
     }

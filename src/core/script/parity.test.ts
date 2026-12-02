@@ -11,6 +11,7 @@ import { defaultRules, type DialogueInput } from '../types.js';
 import { buildSlots, istMoment } from '../time.js';
 import { samplePolicies } from '../sample/index.js';
 import { createDialogue } from './index.js';
+import { isSideIntent } from './intents.js';
 
 const WORK = '/home/claude/ssg/premium/tools/voice/.work';
 const DAY = '2026-11-22';
@@ -48,6 +49,8 @@ function walk(inp: DialogueInput, out: Set<string>): number {
     for (const o of t.expect) {
       if (o.id === 'time' || o.id.startsWith('lang:')) continue;
       if (o.id === 'no' && t.expect.some(x => x.id === 'right')) continue;
+      // FAQ and soft objections are new in the product (the demo has none) and come back to the same question
+      if (isSideIntent(o.id)) continue;
       run([...path, o.id]);
     }
   };
