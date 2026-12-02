@@ -45,6 +45,30 @@ describe('an agent\'s own voice and speech to text', () => {
     expect(o).toMatchObject({ model: 'saarika:v2.5', output: 'english', keyterms: ['Insurer A'] });
     expect(parts.sttFor(promptedAgent({ voice: { stt: { provider: 'browser', model: '', mode: 'transcribe' } } as never }))).toBe(serverStt);
   });
+
+  it('asks for the customer\'s own words in the agent\'s mode: codemix (English words in Roman letters) or transcribe', () => {
+    const modeOf = (mode: string) => {
+      const s = parts.sttFor(promptedAgent({ voice: { stt: { provider: 'sarvam', model: 'saaras:v4', mode, keyTerms: [] } } as never }));
+      return { s, o: (s as unknown as { o: { mode?: string; output: string } }).o };
+    };
+    const codemix = modeOf('codemix'), transcribe = modeOf('transcribe'), translate = modeOf('translate');
+    expect(codemix.o).toMatchObject({ mode: 'codemix', output: 'both' });
+    expect(transcribe.o).toMatchObject({ mode: 'transcribe', output: 'both' });
+    expect(translate.o).toMatchObject({ output: 'english' });
+    // two agents that differ only in the mode do not share one speech to text
+    expect(codemix.s).not.toBe(transcribe.s);
+  });
+
+  it('sends every Sarvam request to SARVAM_BASE_URL when it is set, and makes LiveKit lines at 16 kHz', () => {
+    const at = sarvamPerAgent(config({ sarvamBaseUrl: 'http://127.0.0.1:9911' }), quiet, serverVoice, serverStt, { encoding: 'pcm16', sampleRate: 16000 });
+    const s = at.sttFor(promptedAgent({ voice: { stt: { provider: 'sarvam', model: 'saaras:v4', mode: 'codemix', keyTerms: [] } } as never }));
+    expect((s as unknown as { o: { baseUrl?: string } }).o.baseUrl).toBe('http://127.0.0.1:9911');
+    const v = at.voiceFor(promptedAgent({ voice: { tts: { provider: 'sarvam', model: 'bulbul:v3', speaker: 'priya', pace: 1.2 } } as never }));
+    const keyOf = (x: Voice) => (x as unknown as { keyFor(l: object): string }).keyFor({ key: 'x', lang: 'en', text: 'Hello.', speak: 'Hello.', personal: false });
+    const phone = parts.voiceFor(promptedAgent({ voice: { tts: { provider: 'sarvam', model: 'bulbul:v3', speaker: 'priya', pace: 1.2 } } as never }));
+    // the same line at another sample rate is other audio in the cache
+    expect(keyOf(v)).not.toBe(keyOf(phone));
+  });
 });
 
 describe('a prompted agent\'s language model', () => {

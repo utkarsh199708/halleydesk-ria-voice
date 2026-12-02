@@ -73,6 +73,7 @@ const envSchema = z.object({
   SPEECH: oneOf('SPEECH', ['sarvam', 'offline'] as const),
 
   SARVAM_API_KEY: opt,
+  SARVAM_BASE_URL: opt,
   TTS_MODEL: opt,
   TTS_SPEAKER: opt,
   TTS_PACE: z.preprocess(blankToUndefined, z.string().regex(/^\d+(\.\d+)?$/, 'TTS_PACE must be a number such as 1.0')
@@ -225,6 +226,14 @@ export function loadConfigWithNotes(env: Env): LoadedConfig {
     if (v && !['ws:', 'wss:', 'http:', 'https:'].includes(parseUrl(v)?.protocol ?? '')) problems.push(n + ' must start with ws://, wss://, http:// or https://');
   }
   if (e.SPEECH && voiceMode !== 'native') problems.push('SPEECH is only used with VOICE_MODE=native');
+  /* where Sarvam is reached: its own address unless set (a local stand-in for tests, or a company proxy). The key
+     goes with every request, so outside a local address only https is accepted. */
+  if (e.SARVAM_BASE_URL) {
+    const u = parseUrl(e.SARVAM_BASE_URL);
+    const local = !!u && /^(localhost|127\.0\.0\.1|\[::1\])$/.test(u.hostname);
+    if (!u || !['http:', 'https:'].includes(u.protocol) || u.username || u.password || u.search || u.hash) problems.push('SARVAM_BASE_URL must be a web address such as https://api.sarvam.ai (no user name, password or query in it), or left out');
+    else if (u.protocol !== 'https:' && !local) problems.push('SARVAM_BASE_URL must start with https:// (the Sarvam key is sent with every request); http:// is accepted only for localhost');
+  }
   if (e.CALLER_ID && !/^\+[1-9]\d{7,14}$/.test(e.CALLER_ID)) problems.push('CALLER_ID must be a phone number in international form, for example +911600123456');
   const llmParts = [e.LLM_BASE_URL, e.LLM_API_KEY, e.LLM_MODEL].filter(Boolean).length;
   if (llmParts > 0 && llmParts < 3) problems.push('LLM_BASE_URL, LLM_API_KEY and LLM_MODEL must be set together, or none of them');
@@ -282,6 +291,7 @@ export function loadConfigWithNotes(env: Env): LoadedConfig {
       carrierAccount: carrierAccount(env),
       maxConcurrentCalls: e.MAX_CONCURRENT_CALLS ?? 2,
       sarvamApiKey: e.SARVAM_API_KEY,
+      ...(e.SARVAM_BASE_URL ? { sarvamBaseUrl: e.SARVAM_BASE_URL.replace(/\/+$/, '') } : {}),
       ttsModel: e.TTS_MODEL ?? 'bulbul:v3',
       ttsSpeaker: e.TTS_SPEAKER ?? 'ishita',
       ttsPace: e.TTS_PACE ?? 1,
@@ -314,6 +324,7 @@ export function loadConfigWithNotes(env: Env): LoadedConfig {
   if (!config.databaseUrl) notes.push(config.dataDir === ':memory:' ? 'Database: built-in, in memory (nothing is kept after the process stops).' : `Database: built-in, stored in ${config.dataDir}.`);
   if (voiceMode === 'simulated') notes.push('Calls are simulated: nobody is dialled (VOICE_MODE=simulated).');
   if (voiceMode === 'native' && browserCalls) notes.push('Calls go to a browser over LiveKit: nobody is dialled (CARRIER=livekit, LIVEKIT_MODE=browser).');
+  if (voiceMode === 'native' && speech === 'sarvam' && e.SARVAM_BASE_URL) notes.push('Sarvam speech and voice requests go to ' + e.SARVAM_BASE_URL + ' instead of Sarvam\'s own address (SARVAM_BASE_URL).');
   if (voiceMode === 'native' && speech === 'offline') notes.push('Speech is offline: Ria speaks from the recorded voice pack and the customer\'s words are recognised or typed in the browser (SPEECH=offline). Lines that are not in the pack are shown as text only.');
   return { config, notes, trustProxy, host: e.HOST ?? '0.0.0.0' };
 }

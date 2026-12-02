@@ -56,4 +56,19 @@ describe('configuration for calls over LiveKit', () => {
     expect(problems({ DATA_KEY: KEY, DEMO: 'true', VOICE_MODE: 'native', CARRIER: 'livekit', SPEECH: 'offline', ...LK, LIVEKIT_URL: 'localhost:7880' }))
       .toContain('LIVEKIT_URL must start with ws://, wss://, http:// or https://');
   });
+
+  it('reaches Sarvam at its own address unless SARVAM_BASE_URL says otherwise (https, or http on this computer only)', () => {
+    const base = { DATA_KEY: KEY, DEMO: 'true', VOICE_MODE: 'native', CARRIER: 'livekit', SARVAM_API_KEY: 'k', ...LK };
+    const plain = loadConfigWithNotes(base);
+    expect(plain.config.voice.sarvamBaseUrl).toBeUndefined();
+    expect(plain.notes.some((n) => n.includes('SARVAM_BASE_URL'))).toBe(false);
+    const local = loadConfigWithNotes({ ...base, SARVAM_BASE_URL: 'http://127.0.0.1:9911/' });
+    expect(local.config.voice.sarvamBaseUrl).toBe('http://127.0.0.1:9911');
+    expect(local.notes).toContain('Sarvam speech and voice requests go to http://127.0.0.1:9911/ instead of Sarvam\'s own address (SARVAM_BASE_URL).');
+    expect(loadConfig({ ...base, SARVAM_BASE_URL: 'https://sarvam-proxy.example.in' }).voice.sarvamBaseUrl).toBe('https://sarvam-proxy.example.in');
+    expect(problems({ ...base, SARVAM_BASE_URL: 'http://sarvam-proxy.example.in' })).toEqual([expect.stringMatching(/^SARVAM_BASE_URL must start with https:\/\/ .*only for localhost$/)]);
+    for (const bad of ['api.sarvam.ai', 'ftp://x.example.in', 'https://u:p@x.example.in', 'https://x.example.in/?key=1']) {
+      expect(problems({ ...base, SARVAM_BASE_URL: bad })).toEqual([expect.stringMatching(/^SARVAM_BASE_URL must be a web address/)]);
+    }
+  });
 });
