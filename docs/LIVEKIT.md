@@ -66,7 +66,7 @@ DEMO=true
 
 `SPEECH=offline` needs no speech provider key: Ria speaks from the recorded voice pack, and your words are
 recognised by the browser (Chrome) or typed. To use the Sarvam speech provider instead, replace that line with
-`SARVAM_API_KEY=...` (your key). `LIVEKIT_MODE` is `browser` when not set.
+`SARVAM_API_KEY=...` (your key); docs/RUN-DEMO-WINDOWS.md, "Ria's real voice with Sarvam", has the steps. `LIVEKIT_MODE` is `browser` when not set.
 
 Start the product in demo mode with that file:
 

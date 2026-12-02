@@ -28,7 +28,7 @@ import { fileURLToPath } from 'node:url';
 import type { CallRequest, VoiceRuntime } from '../../core/kernel.js';
 import { createDialogue } from '../../core/script/index.js';
 import { closingLine, getPack, hasPack } from '../../core/langs/index.js';
-import type { ChatModel, NativeVoice, VoiceHttp } from '../../voice/contracts.js';
+import type { AudioFormat, ChatModel, NativeVoice, VoiceHttp } from '../../voice/contracts.js';
 import { NotConfiguredError } from '../../voice/contracts.js';
 import { displayText } from '../../core/format.js';
 import {
@@ -45,7 +45,7 @@ import type { SpeechToText, Voice } from '../../voice/contracts.js';
 import type { ToolChat, ToolRunner } from '../../voice/prompted/contracts.js';
 import type { AppConfig, ServerDeps } from '../contracts.js';
 import type { LiveKitCalls } from '../../voice/livekit/contracts.js';
-import { createLiveKitSdk, LiveKitCarrier, lineMessage, type LiveKitSdk } from '../../voice/livekit/index.js';
+import { createLiveKitSdk, LIVEKIT_AUDIO, LiveKitCarrier, lineMessage, type LiveKitSdk } from '../../voice/livekit/index.js';
 import { browserSpeechMs, createOfflineSpeech, loadPack, offlineLineText, packCoverage, withVoicedFlag, type MissingLine } from '../../voice/offline/index.js';
 import { MemoryAudioCache } from '../../voice/cache/memory-cache.js';
 import type { CallTracker } from '../scheduler/context.js';
@@ -114,20 +114,23 @@ export function buildNative(config: AppConfig, log: ServerDeps['log'], o: Native
   const speech = offline
     ? createOfflineSpeech({ packDir, heard: livekit!.heard, onMissing: (m) => reportMissingLine(log, m), silenceFor: browserSpeechMs })
     : {
-      stt: new SarvamSpeechToText({ apiKey: v.sarvamApiKey, logger }),
-      tts: new SarvamVoice({ apiKey: v.sarvamApiKey, logger, voice: { model: v.ttsModel as BulbulModel, speaker: v.ttsSpeaker, pace: v.ttsPace } }),
+      stt: new SarvamSpeechToText({ ...sarvamAt(v), logger }),
+      tts: new SarvamVoice({ ...sarvamAt(v), logger, voice: { model: v.ttsModel as BulbulModel, speaker: v.ttsSpeaker, pace: v.ttsPace } }),
     };
   const { stt, tts } = speech;
+  /* Ria's lines are made in the carrier's own format: LiveKit carries 16 kHz audio, so her voice is not squeezed
+     through 8 kHz telephone audio first (which sounds muffled); a phone carrier gets telephone audio as before */
+  const format = livekit ? { format: LIVEKIT_AUDIO } : {};
   /* offline: the voice pack is already on disk, so lines are kept in memory only (a missed line is then reported each
      call, and nothing personal is written to disk); the pack's own words are matched as shown, not as spelled out */
   const voice = offline && 'find' in tts
-    ? withVoicedFlag(createVoice({ tts, cache: new MemoryAudioCache(), logger, prepare: offlineLineText }), tts)
-    : createVoice({ tts, cache: offline ? new MemoryAudioCache() : audioCacheFor(config.dataDir), logger, ...(offline ? { prepare: offlineLineText } : {}) });
+    ? withVoicedFlag(createVoice({ tts, cache: new MemoryAudioCache(), logger, prepare: offlineLineText, ...format }), tts)
+    : createVoice({ tts, cache: offline ? new MemoryAudioCache() : audioCacheFor(config.dataDir), logger, ...(offline ? { prepare: offlineLineText } : {}), ...format });
   const model: ChatModel | undefined = v.llm
     ? new OpenAiCompatibleChat({ baseUrl: v.llm.baseUrl, apiKey: v.llm.apiKey, model: v.llm.model, auth: 'bearer', logger })
-    : v.sarvamApiKey ? new SarvamChat({ apiKey: v.sarvamApiKey, logger }) : undefined;
+    : v.sarvamApiKey ? new SarvamChat({ ...sarvamAt(v), logger }) : undefined;
   const nlu = createNlu({ ...(model ? { model } : {}), logger });
-  const perAgent = offline ? {} : sarvamPerAgent(config, logger, voice, stt);
+  const perAgent = offline ? {} : sarvamPerAgent(config, logger, voice, stt, livekit ? LIVEKIT_AUDIO : undefined);
   const transferTo = v.carrierAccount?.transferTo;
   const browserCalls = livekit?.mode === 'browser';
   const native = createNativeVoice({
@@ -186,8 +189,13 @@ export function buildNative(config: AppConfig, log: ServerDeps['log'], o: Native
 
 type Logger = { debug(o: object, m: string): void; info(o: object, m: string): void; warn(o: object, m: string): void; error(o: object, m: string): void };
 
+/** the Sarvam key and, when SARVAM_BASE_URL is set, the address every Sarvam client calls */
+function sarvamAt(v: AppConfig['voice']): { apiKey?: string; baseUrl?: string } {
+  return { apiKey: v.sarvamApiKey, ...(v.sarvamBaseUrl ? { baseUrl: v.sarvamBaseUrl } : {}) };
+}
+
 /** an agent's own Sarvam voice and speech to text, built once per setting; the server's when the agent's match it */
-export function sarvamPerAgent(config: AppConfig, logger: Logger, serverVoice: Voice, serverStt: SpeechToText): {
+export function sarvamPerAgent(config: AppConfig, logger: Logger, serverVoice: Voice, serverStt: SpeechToText, format?: AudioFormat): {
   voiceFor: (agent: ResolvedAgent) => Voice; sttFor: (agent: ResolvedAgent) => SpeechToText;
 } {
   const v = config.voice;
@@ -203,8 +211,8 @@ export function sarvamPerAgent(config: AppConfig, logger: Logger, serverVoice: V
       let built = voices.get(key);
       if (!built) {
         // throws for a speaker the model does not have: the runtime then uses the server's voice
-        const tts = new SarvamVoice({ apiKey: v.sarvamApiKey, logger, voice: { model: t.model as BulbulModel, speaker: t.speaker, pace } });
-        built = createVoice({ tts, cache: audioCacheFor(config.dataDir), logger });
+        const tts = new SarvamVoice({ ...sarvamAt(v), logger, voice: { model: t.model as BulbulModel, speaker: t.speaker, pace } });
+        built = createVoice({ tts, cache: audioCacheFor(config.dataDir), logger, ...(format ? { format } : {}) });
         voices.set(key, built);
       }
       return built;
@@ -215,10 +223,13 @@ export function sarvamPerAgent(config: AppConfig, logger: Logger, serverVoice: V
       const terms = (s.keyTerms ?? []).map((k) => k.trim()).filter(Boolean).slice(0, 50);
       // understanding needs English: 'translate' asks only for it; 'transcribe' and 'codemix' also keep the customer's own words
       const output = s.mode === 'translate' ? 'english' : 'both';
-      const key = s.model + '|' + output + '|' + terms.join('\u0001');
+      /* the request for the customer's own words: 'codemix' keeps English words in Roman letters (Hinglish);
+         'transcribe' (and 'translate', which has no such request) uses the call's languages to choose */
+      const mode = s.mode === 'codemix' ? 'codemix' : 'transcribe';
+      const key = s.model + '|' + output + '|' + mode + '|' + terms.join('\u0001');
       let built = stts.get(key);
       if (!built) {
-        built = new SarvamSpeechToText({ apiKey: v.sarvamApiKey, logger, model: s.model, output, ...(terms.length ? { keyterms: terms } : {}) });
+        built = new SarvamSpeechToText({ ...sarvamAt(v), logger, model: s.model, output, mode, ...(terms.length ? { keyterms: terms } : {}) });
         stts.set(key, built);
       }
       return built;

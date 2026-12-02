@@ -43,6 +43,8 @@ export interface AppConfig {
     carrierAccount?: Record<string, string>;
     maxConcurrentCalls: number;
     sarvamApiKey?: string;
+    /** where Sarvam is reached (SARVAM_BASE_URL); Sarvam's own address (https://api.sarvam.ai) when absent */
+    sarvamBaseUrl?: string;
     ttsModel: string;
     ttsSpeaker: string;
     ttsPace: number;
