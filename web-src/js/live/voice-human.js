@@ -150,7 +150,7 @@ function vhSpeechText(text, lang) {
   /* a long number with no grouping (a policy or phone number) is never an amount */
   t = t.replace(/(^|[^\d,.])(\d{5,})(?![\d,])/g, (_m, p, d) => p + vhSpaceDigits(d));
   /* "AI" as the two letters, not as a word */
-  const ai = lang === 'hi' ? 'ए.आई.' : 'A.I.';
+  const ai = lang === 'hi' ? 'एआई' : 'A.I.';
   t = t.replace(/(^|[^\p{L}\p{N}.])AI\.?(?![\p{L}\p{N}])/gu, (_m, p) => p + ai);
   t = t.replace(/\s&\s/g, lang === 'hi' ? ' और ' : lang === 'hg' ? ' aur ' : ' and ');
   t = t.replace(/\s+[—–]\s+/g, ', ').replace(/[—–]/g, ', ');

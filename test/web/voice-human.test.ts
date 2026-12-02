@@ -143,12 +143,12 @@ describe('the words as Ria says them', () => {
   it('reads a Hinglish line\'s Devanagari spoken form as Hindi (rupee word, AI)', () => {
     expect(vh.vhSpeechText('रिन्यूअल प्रीमियम 9,870 रुपये है।', 'hg')).toBe('रिन्यूअल प्रीमियम 9,870 रुपये है।');
     expect(vh.vhSpeechText('प्रीमियम ₹16,600 है।', 'hg')).toBe('प्रीमियम 16,600 रुपये है।');
-    expect(vh.vhSpeechText('एक AI असिस्टेंट।', 'hg')).toBe('एक ए.आई. असिस्टेंट।');
+    expect(vh.vhSpeechText('एक AI असिस्टेंट।', 'hg')).toBe('एक एआई असिस्टेंट।');
   });
   it('says AI as the letters, and leaves words that only contain them alone', () => {
     expect(vh.vhSpeechText('I\'m an AI assistant calling on behalf of SSG.', 'en')).toBe('I\'m an A.I. assistant calling on behalf of SSG.');
     expect(vh.vhSpeechText('main ek AI assistant hoon', 'hg')).toBe('main ek A.I. assistant hoon');
-    expect(vh.vhSpeechText('एक AI असिस्टेंट हूँ।', 'hi')).toBe('एक ए.आई. असिस्टेंट हूँ।');
+    expect(vh.vhSpeechText('एक AI असिस्टेंट हूँ।', 'hi')).toBe('एक एआई असिस्टेंट हूँ।');
     expect(vh.vhSpeechText('AIR and FAIR, AIs', 'en')).toBe('AIR and FAIR, AIs');
   });
   it('leaves dates, times and WhatsApp as they are', () => {
