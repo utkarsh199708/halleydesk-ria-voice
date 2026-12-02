@@ -25,7 +25,16 @@
    no recording of): the silence the session plays for the line is only an estimate of how long the browser takes to
    say it. The line ends when the browser says it is done (earlier or later than the estimate, within farEndMaxMs);
    the customer cannot interrupt such a line, and the session listens only after it. A page that never says when it
-   speaks keeps the estimate.
+   speaks keeps the estimate. The lines of a turn the far end speaks are handed to it all at once (one 'line' event
+   each, at the same moment), so it says them back to back; the session waits for the end of the last. A recorded line
+   between them keeps its place: the lines before it are handed over and waited for, it plays, then the rest.
+
+   Words drive the turn (a far end that sends the customer's words, read by the browser's speech to text): a final
+   result from the customer's browser is their answer the moment it arrives, with no wait for the end of the sound on
+   the microphone or for words after it. The session's own voice activity detection then only lets the customer speak
+   over a recorded line and keeps Ria waiting while someone is talking when the time to answer is up; the utterances it
+   cuts are not answers. Words that arrive while Ria speaks a recorded line stop her (the customer spoke over her);
+   during a line the far end speaks, or while Ria thinks, they wait and are the answer once she listens.
 
    Whatever goes wrong, run() resolves with a report that says what happened; it never throws. */
 import type { CallReport, CallUsage, Dialogue, IntentData, LangCode, SpokenLine, Turn } from '../../core/kernel.js';
@@ -41,6 +50,7 @@ import { Player, type PlayResult } from './player.js';
 import { noWords } from './no-words.js';
 import { Recorder } from './recorder.js';
 import { SESSION_DEFAULTS, type CallSessionOptions, type FarEndVoice, type SessionTuning } from './types.js';
+import { BROWSER_STT_NAME } from '../offline/stt.js';
 import { LISTEN_MS } from '../../core/script/dialogue.js';
 import { clearSwitch, HINDI_FAMILY, sameSpokenLanguage } from '../nlu/detect-lang.js';
 
@@ -105,6 +115,12 @@ export class CallSession {
   private farEnd: FarEndVoice | null;
   /** unvoiced lines after which a far end that never reported its voice was waited for in vain */
   private farEndSilentLines = 0;
+  /** the customer's words from their browser are their turn (see the top of the file) */
+  private wordsDrive = false;
+  private wordsOff: (() => void) | null = null;
+  /** when the voice activity detector last heard speech end, and when that speech began (words-driven turns) */
+  private soundEndedAt = -Infinity;
+  private soundStartedAt = -Infinity;
 
   /* turn taking */
   private bargeInNow = false;
@@ -155,6 +171,10 @@ export class CallSession {
     // a far end that speaks lines itself is a person's browser: never an answering machine (Ria's own voice from its
     // speakers would otherwise sound like a long greeting)
     if (this.farEnd) this.listener.disarmMachineChecks();
+    if (this.farEnd?.onWords && o.stt.name === BROWSER_STT_NAME) {
+      this.wordsDrive = true;
+      this.wordsOff = this.farEnd.onWords((w) => this.onWords(w.source));
+    }
     const extras = this.d as Dialogue & PromptedExtras;
     if (typeof this.d.respond === 'function' && typeof extras.setInterim === 'function') extras.setInterim((line) => this.sayInterim(line));
   }
@@ -207,30 +227,54 @@ export class CallSession {
     const fetched = turn.say.map((line) => this.fetch(line));
     this.prepareNext(turn, fetched.map((f) => f.promise));
     const slots = this.lastSlots;
-    for (let i = 0; i < fetched.length; i++) {
+    const audioOf = (i: number): Promise<LineAudio> => this.ender.race(this.within(fetched[i].promise, this.t.voiceTimeoutMs, 'voice'));
+    for (let i = 0; i < fetched.length;) {
       if (this.interrupted || (this.machinePending && !this.voicemail)) {
         this.markUnplayed(slots, i);
         break;
       }
-      const { line } = fetched[i];
-      const la = await this.ender.race(this.within(fetched[i].promise, this.t.voiceTimeoutMs, 'voice'));
-      if (la.cached) this.usage.ttsCachedChars += la.chars;
-      const audio = this.toStream(la.audio, la.format);
-      this.setState('speaking');
-      const at = this.sinceAnswer();
-      const slot = slots[i];
-      if (slot !== undefined) this.times.set(slot, at);
-      const voiced = voicedOf(la);
-      const spokenThere = this.farEnd && voiced.voiced === false ? this.farEnd : null;
+      const first = await audioOf(i);
+      /* lines the far end speaks: this one and those right after it go together (see the top of the file); the
+         next line's audio is in hand by now on an offline voice, so asking for it here costs nothing */
+      const run: { i: number; la: LineAudio }[] = [{ i, la: first }];
+      if (this.farEnd && voicedOf(first).voiced === false) {
+        for (let j = i + 1; j < fetched.length; j++) {
+          const la = await audioOf(j);
+          if (voicedOf(la).voiced !== false) break;
+          run.push({ i: j, la });
+        }
+      }
+      const spokenThere = this.farEnd && voicedOf(first).voiced === false ? this.farEnd : null;
       // the far end's voice cannot be stopped from here: such a line is not interrupted
       this.bargeInNow = !spokenThere && this.t.allowBargeIn && turn.bargeIn && !turn.end;
-      this.emit('line', { key: line.key, lang: line.lang, text: line.text, speak: line.speak, personal: line.personal, at, prepared: fetched[i].prepared, ...voiced });
+      this.setState('speaking');
+      const at = this.sinceAnswer();
+      const parts: Buffer[] = [];
+      let offsetMs = 0;
+      for (const { i: k, la } of run) {
+        if (la.cached) this.usage.ttsCachedChars += la.chars;
+        const audio = this.toStream(la.audio, la.format);
+        parts.push(audio);
+        // a line queued at the far end is timed from when its estimated turn comes
+        const lineAt = at + offsetMs / 1000;
+        offsetMs += durationMs(audio.length, this.o.stream.format);
+        const slot = slots[k];
+        if (slot !== undefined) this.times.set(slot, lineAt);
+        const { line } = fetched[k];
+        this.emit('line', { key: line.key, lang: line.lang, text: line.text, speak: line.speak, personal: line.personal, at: lineAt, prepared: fetched[k].prepared, ...voicedOf(la) });
+      }
+      const audio = parts.length === 1 ? parts[0] : Buffer.concat(parts);
       const r = await this.ender.race(spokenThere ? this.playSpokenThere(audio, spokenThere) : this.player.play(audio, this.o.stream.format));
+      const next = run[run.length - 1].i + 1;
       if (r.kind === 'interrupted') {
+        const slot = slots[i];
         if (slot !== undefined) this.cutShort.set(slot, this.machinePending ? 'machine' : 'customer');
-        this.markUnplayed(slots, i + 1);
+        // lines handed to the far end with the one cut short were not said either
+        for (const { i: k } of run.slice(1)) { const s = slots[k]; if (s !== undefined) this.unplayed.add(s); }
+        this.markUnplayed(slots, next);
         break;
       }
+      i = next;
     }
     this.bargeInNow = false;
   }
@@ -411,9 +455,11 @@ export class CallSession {
         return this.step(() => this.d.silence());
       }
       this.setState('thinking');
-      heard = await this.ender.race(this.within(
-        this.o.stt.transcribe(u.audio, u.format, { langHint: this.d.lang, callId: this.o.callId, spokenAt: u.startedAt, ...(this.o.langs ? { langs: this.o.langs } : {}) }),
-        this.t.sttTimeoutMs, 'speech to text'));
+      // words that took the turn are on the bus already: speech to text waits for nothing (BrowserHeardStt's `ready`)
+      const opts: Parameters<CallSessionOptions['stt']['transcribe']>[2] & { ready?: boolean } = {
+        langHint: this.d.lang, callId: this.o.callId, spokenAt: u.startedAt, ...(this.o.langs ? { langs: this.o.langs } : {}), ...(u.words ? { ready: true } : {}),
+      };
+      heard = await this.ender.race(this.within(this.o.stt.transcribe(u.audio, u.format, opts), this.t.sttTimeoutMs, 'speech to text'));
       this.usage.sttSec += heard.audioSec > 0 ? heard.audioSec : durationMs(u.audio.length, u.format) / 1000;
       // a provider may return only one of the two renderings: either is enough to understand
       words = heard.text.trim() ? heard.text : heard.english.trim() ? heard.english : '';
@@ -421,7 +467,7 @@ export class CallSession {
         this.lastHeardSec = Math.max(0, (u.startedAt - this.o.answeredAt) / 1000);
         break;
       }
-      this.log.info({ callId: this.o.callId, speechMs: u.speechMs, filler: words ? true : false }, 'an utterance with no words was not taken as an answer; listening on');
+      this.log.info({ callId: this.o.callId, speechMs: u.speechMs, filler: words ? true : false, fromWords: u.words === true }, 'an utterance with no words was not taken as an answer; listening on');
     }
     if (typeof this.d.respond === 'function') { this.followLanguage(heard); return this.respondTo(heard, words); }
     /* the language the words are in is decided first, so the answer is understood in the language Ria will reply in
@@ -546,7 +592,7 @@ export class CallSession {
         w.deadline = null;
         w.expired = true;
         // someone is talking: wait for the end of what they say
-        if (!this.listener.speaking) this.wake(null);
+        if (!this.listener.speaking) this.expire(w);
       }, listenMs);
       this.waiter = w;
     });
@@ -559,7 +605,41 @@ export class CallSession {
     return {
       audio: Buffer.concat(all.map((u) => u.audio)), format: all[0].format, startedAt: all[0].startedAt,
       speechMs: all.reduce((s, u) => s + u.speechMs, 0), cut: all.some((u) => u.cut),
+      ...(all.some((u) => u.words) ? { words: true } : {}),
     };
+  }
+
+  /** The time to answer is up and nobody is talking: silence. When words drive the turn and the customer stopped
+      making sound only a moment ago, their words may still be on the way (a recogniser's final result lags the
+      sound): they are waited for up to wordsGraceMs after the sound ended. */
+  private expire(w: Waiter): void {
+    if (this.waiter !== w) return;
+    const left = this.wordsDrive ? this.soundEndedAt + this.t.wordsGraceMs - this.clock.now() : 0;
+    if (!(left > 0)) { this.wake(null); return; }
+    if (w.deadline !== null) this.clock.clearTimeout(w.deadline);
+    w.deadline = this.clock.setTimeout(() => {
+      w.deadline = null;
+      if (!this.listener.speaking) this.expire(w);
+    }, left);
+  }
+
+  /** the customer's final words arrived from their browser: their turn (see the top of the file) */
+  private onWords(source: 'speech' | 'typed'): void {
+    if (this.muted || this.ender.reason || this.voicemail) return;
+    // words while a recorded line plays: the customer spoke over Ria
+    if (this.bargeInNow && !this.interrupted) {
+      this.interrupted = true;
+      this.player.interrupt();
+    }
+    // words already waiting are read with these (speech to text takes everything on the bus)
+    if (this.queue.some((u) => u.words)) return;
+    const now = this.clock.now();
+    // spoken words are timed from the start of the sound they came from, when the detector heard it a moment ago
+    const recent = source === 'speech' && (this.listener.speaking || now - this.soundEndedAt <= 5_000);
+    const startedAt = recent ? Math.min(now, Math.max(this.soundStartedAt, now - 15_000)) : now;
+    const u: Utterance = { audio: Buffer.alloc(0), format: this.o.stream.format, speechMs: 0, startedAt, cut: false, words: true };
+    if (this.waiter) this.wake(u);
+    else this.queue.push(u);
   }
 
   private wake(u: Utterance | null): void {
@@ -578,6 +658,7 @@ export class CallSession {
   }
 
   private onSpeech(): void {
+    if (this.wordsDrive) this.soundStartedAt = this.clock.now() - this.t.bargeInMs;
     if (this.bargeInNow && !this.interrupted) {
       this.interrupted = true;
       this.player.interrupt();
@@ -585,12 +666,24 @@ export class CallSession {
   }
 
   private onUtterance(u: Utterance): void {
+    if (this.wordsDrive) {
+      // the sound is not the answer, the words are (see the top of the file)
+      this.soundStartedAt = u.startedAt;
+      this.soundEnded();
+      return;
+    }
     if (this.waiter) this.wake(u);
     else this.queue.push(u);
   }
 
   private onBlip(): void {
+    if (this.wordsDrive) { this.soundEnded(); return; }
     if (this.waiter?.expired) this.wake(null);
+  }
+
+  private soundEnded(): void {
+    this.soundEndedAt = this.clock.now();
+    if (this.waiter?.expired) this.expire(this.waiter);
   }
 
   private onMachine(why: 'long_greeting' | 'beep' | 'carrier'): void {
@@ -841,6 +934,8 @@ export class CallSession {
 
   private report(): CallReport {
     if (this.limitTimer !== null) this.clock.clearTimeout(this.limitTimer);
+    this.wordsOff?.();
+    this.wordsOff = null;
     this.listener.close();
     const endedAt = this.clock.now();
     let result: CallResult | undefined;

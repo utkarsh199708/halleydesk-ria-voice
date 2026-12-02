@@ -66,6 +66,20 @@ describe('BrowserHeardStt', () => {
     expect(h).toMatchObject({ text: '', english: '', lang: 'ta', audioSec: 1.5 });
   });
 
+  it('words that took the turn (ready): read at once, and nothing is waited for when they are gone', async () => {
+    const bus = new TinyBus();
+    const stt = new BrowserHeardStt(bus, { waitMs: 5_000 });
+    bus.publish('C1', { text: 'haan ji', source: 'speech' });
+    bus.publish('C1', { text: 'boliye', source: 'speech' });
+    const t0 = Date.now();
+    const h = await stt.transcribe(Buffer.alloc(0), LIVEKIT, { langHint: 'hg', callId: 'C1', ready: true });
+    expect(h.text).toBe('haan ji boliye');
+    expect(h.audioSec).toBe(0);
+    const none = await stt.transcribe(Buffer.alloc(0), LIVEKIT, { langHint: 'hg', callId: 'C1', ready: true });
+    expect(none.text).toBe('');
+    expect(Date.now() - t0).toBeLessThan(1_000);
+  });
+
   it('joins words that are already waiting into one reply', async () => {
     const bus = new TinyBus();
     bus.publish('C1', { text: ' renew ', source: 'speech' });

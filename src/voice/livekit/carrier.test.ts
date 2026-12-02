@@ -361,7 +361,7 @@ describe('LiveKit carrier, words from the browser', () => {
     r.sdk.customerPublishes(ROOM);
     r.carrier.sendLine('C1', { text: 'Hello, this is Ria.', lang: 'en' });
     await r.clock.advance(0);
-    expect(r.sdk.room(ROOM).sent).toEqual([{ topic: LINE_TOPIC, text: JSON.stringify({ text: 'Hello, this is Ria.', lang: 'en', key: 'L1' }), to: [CUSTOMER_IDENTITY] }]);
+    expect(r.sdk.room(ROOM).sent).toEqual([{ topic: LINE_TOPIC, text: JSON.stringify({ text: 'Hello, this is Ria.', lang: 'en', key: 'L1', seq: 1 }), to: [CUSTOMER_IDENTITY] }]);
   });
 
   it('marks a line Ria\'s side has no recording of, so the browser speaks it itself', async () => {
@@ -374,7 +374,7 @@ describe('LiveKit carrier, words from the browser', () => {
     r.carrier.sendLine('C1', { text: 'Recorded line.', lang: 'ta', voiced: true });
     await r.clock.advance(0);
     const sent = r.sdk.room(ROOM).sent.map((m) => JSON.parse(m.text) as LineMessage);
-    expect(sent).toEqual([{ text: 'How can I help?', lang: 'en', key: 'L1', voiced: false }, { text: 'Recorded line.', lang: 'ta', key: 'L2', voiced: true }]);
+    expect(sent).toEqual([{ text: 'How can I help?', lang: 'en', key: 'L1', seq: 1, voiced: false }, { text: 'Recorded line.', lang: 'ta', key: 'L2', seq: 2, voiced: true }]);
   });
 
   it('carries the spoken form of a Hinglish line and its voice locale next to the caption', async () => {
@@ -386,7 +386,7 @@ describe('LiveKit carrier, words from the browser', () => {
     r.carrier.sendLine('C1', { text: 'Toh kya renew kar dein?', lang: 'hg', voiced: false, speak: 'तो क्या रिन्यू कर दें?', speakLang: 'hi-IN' });
     await r.clock.advance(0);
     const sent = r.sdk.room(ROOM).sent.map((m) => JSON.parse(m.text) as LineMessage);
-    expect(sent).toEqual([{ text: 'Toh kya renew kar dein?', lang: 'hg', key: 'L1', voiced: false, speak: 'तो क्या रिन्यू कर दें?', speakLang: 'hi-IN' }]);
+    expect(sent).toEqual([{ text: 'Toh kya renew kar dein?', lang: 'hg', key: 'L1', seq: 1, voiced: false, speak: 'तो क्या रिन्यू कर दें?', speakLang: 'hi-IN' }]);
   });
 
   it('parseHeard accepts only the agreed shape', () => {

@@ -1,5 +1,6 @@
-/* Ria's browser voice (web-src/js/live/voice-human.js): the words as she says them, the pieces and pauses, the
-   voice chosen from a browser's list, and the queue of pieces with cancel. The page script is a classic script,
+/* Ria's browser voice (web-src/js/live/voice-human.js): the words as she says them, one utterance per line (pieces
+   only for a very long line, no pauses added), the voice chosen from a browser's list, the queue of pieces with
+   cancel, and the silent warm-up when a call joins. The page script is a classic script,
    so it runs here in a vm context with a fake speech engine; no browser and no sound. */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -9,7 +10,7 @@ import { describe, expect, it } from 'vitest';
 interface FakeVoice { name: string; lang: string; localService?: boolean; default?: boolean }
 interface Utt { text: string; lang: string; voice: FakeVoice | null; rate: number; pitch: number; volume: number;
   onstart?: (e: unknown) => void; onend?: (e: unknown) => void; onerror?: (e: { error: string }) => void }
-interface Chunk { text: string; pause: number }
+interface Chunk { text: string }
 interface Handle { cancel(): void; voice: FakeVoice | null; done: boolean; error: string; caption: boolean }
 interface Vh {
   vhSpeechText(t: string, lang: string): string;
@@ -22,6 +23,7 @@ interface Vh {
   vhNoteText(used: Array<{ lang: string; name: string; quality: number; caption?: boolean }>, edge: boolean): string;
   vhSpeak(t: string, lang: string, o: { caption?: string; onstart?: (h: Handle) => void; onend?: (h: Handle) => void; onvoice?: (h: Handle) => void }): Handle | null;
   vhStop(): void;
+  vhWarm(lang: string): { done: boolean } | null;
 }
 
 const SRC = readFileSync(join(__dirname, '..', '..', 'web-src', 'js', 'live', 'voice-human.js'), 'utf8');
@@ -42,7 +44,8 @@ class FakeTts {
   addEventListener(_t: string, f: () => void): void { this.listeners.push(f); }
   removeEventListener(_t: string, f: () => void): void { this.listeners = this.listeners.filter(x => x !== f); }
   fireVoicesChanged(): void { this.listeners.slice().forEach(f => f()); }
-  speak(u: Utt): void { this.spoken.push(u); this.queue.push(u); this.pending = true; if (!this.current) this.run(); }
+  log: string[] = [];
+  speak(u: Utt): void { this.log.push('speak:' + u.text); this.spoken.push(u); this.queue.push(u); this.pending = true; if (!this.current) this.run(); }
   private run(): void {
     const u = this.queue.shift();
     this.pending = this.queue.length > 0;
@@ -51,8 +54,8 @@ class FakeTts {
     setTimeout(() => {
       if (this.current !== u) return;
       if (this.failWith) { this.current = null; u.onerror?.({ error: this.failWith }); this.run(); return; }
-      u.onstart?.({});
-      setTimeout(() => { if (this.current !== u) return; this.current = null; u.onend?.({}); this.run(); }, 5);
+      u.onstart?.({}); this.log.push('start:' + u.text);
+      setTimeout(() => { if (this.current !== u) return; this.current = null; this.log.push('end:' + u.text); u.onend?.({}); this.run(); }, 5);
     }, 1);
   }
   cancel(): void {
@@ -74,7 +77,7 @@ function load(tts: FakeTts | null = null, ua = 'Mozilla/5.0 Chrome/131.0'): Vh {
     localStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); }, removeItem: (k: string) => { store.delete(k); } },
     setTimeout, clearTimeout, setInterval, clearInterval, Date,
   });
-  runInContext(SRC + '\n;this.__vh = { vhSpeechText, vhChunks, vhRank, vhPickVoice, vhVoiceLang, vhSetChoice, vhTune, vhNoteText, vhSpeak, vhStop };', ctx);
+  runInContext(SRC + '\n;this.__vh = { vhSpeechText, vhChunks, vhRank, vhPickVoice, vhVoiceLang, vhSetChoice, vhTune, vhNoteText, vhSpeak, vhStop, vhWarm };', ctx);
   return (ctx as unknown as { __vh: Vh }).__vh;
 }
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
@@ -157,28 +160,37 @@ describe('the words as Ria says them', () => {
   });
 });
 
-describe('pieces and pauses', () => {
+describe('one utterance per line', () => {
   const vh = load();
-  it('speaks a sentence at a time, with a longer pause after a question and none after the last', () => {
+  it('says a line of several sentences as one piece, with nothing added between its sentences', () => {
     const c = vh.vhChunks('Thank you. Do you have a minute? This call may be recorded.', 'en');
-    expect(c.map(x => x.text)).toEqual(['Thank you.', 'Do you have a minute?', 'This call may be recorded.']);
-    expect(c.map(x => x.pause)).toEqual([200, 240, 0]);
+    expect(c).toEqual([{ text: 'Thank you. Do you have a minute? This call may be recorded.' }]);
+    expect(vh.vhChunks('नमस्ते, मैं Ria हूँ। क्या मेरी बात सुरेश जी से हो रही है?', 'hi')).toHaveLength(1);
   });
-  it('keeps Mr., Rs. and A.I. inside their sentence', () => {
-    const c = vh.vhChunks('This call may be recorded. Am I speaking with Mr. Suresh Raja? Yes, I\'m Ria, an AI assistant from SSG.', 'en');
+  it('a line up to 220 characters is one piece', () => {
+    const line = Array(44).fill('word').join(' ') + '.';
+    expect([...line].length).toBeLessThanOrEqual(220);
+    expect(vh.vhChunks(line, 'en')).toEqual([{ text: line }]);
+  });
+  const s1 = 'Option two is a policy from another insurer at a slightly higher price, with roadside assistance.';
+  const s2 = 'It has zero depreciation cover on all parts and engine protection for flooded roads, as you asked.';
+  const s3 = 'It also has a personal accident cover for the owner driver. Shall I tell you the price?';
+  it('a longer line is cut only at sentence ends, as few pieces as fit in 220 characters', () => {
+    const c = vh.vhChunks(s1 + ' ' + s2 + ' ' + s3, 'en');
+    expect(c.map(x => x.text)).toEqual([s1 + ' ' + s2, s3]);
+    expect(c.every(x => [...x.text].length <= 220)).toBe(true);
+  });
+  it('keeps Mr., Rs. and A.I. inside their sentence when it cuts', () => {
+    const c = vh.vhChunks('This call may be recorded. Am I speaking with Mr. Suresh Raja? Yes, I\'m Ria, an AI assistant from SSG.', 'en', 45);
     expect(c.map(x => x.text)).toEqual(['This call may be recorded.', 'Am I speaking with Mr. Suresh Raja?', 'Yes, I\'m Ria, an A.I. assistant from SSG.']);
   });
-  it('splits Hindi at the danda', () => {
-    const c = vh.vhChunks('नमस्ते, मैं Ria हूँ। क्या मेरी बात सुरेश जी से हो रही है?', 'hi');
-    expect(c.map(x => x.text)).toEqual(['नमस्ते, मैं Ria हूँ।', 'क्या मेरी बात सुरेश जी से हो रही है?']);
-  });
-  it('cuts a long sentence at its commas, every piece short enough for Chrome', () => {
-    const long = 'Option two is a policy from another insurer at a slightly higher price, with roadside assistance included, zero depreciation cover on all parts, engine protection for flooded roads, and a personal accident cover for the owner driver.';
+  it('a single sentence longer than the limit is cut at its commas', () => {
+    const long = 'Option two is a policy from another insurer at a slightly higher price, with roadside assistance included, zero depreciation cover on all parts, engine protection for flooded roads, a personal accident cover for the owner driver, and a free inspection of the car at your home on a day of your choice.';
     const c = vh.vhChunks(long, 'en');
     expect(c.length).toBeGreaterThan(1);
-    expect(c.every(x => [...x.text].length <= 160)).toBe(true);
+    expect(c.every(x => [...x.text].length <= 220)).toBe(true);
+    expect(c[0]!.text.endsWith(',')).toBe(true);
     expect(c.map(x => x.text).join(' ')).toBe(long);
-    expect(c.slice(0, -1).every(x => x.pause === 60)).toBe(true);
   });
   it('cuts a long piece without commas at a space', () => {
     const c = vh.vhChunks(Array(60).fill('word').join(' '), 'en', 50);
@@ -284,8 +296,8 @@ describe('speaking a line', () => {
     const h = vh.vhSpeak('हाँ जी। आपका प्रीमियम 16,600 रुपये है।', 'hg', { caption: 'Haan ji. Aapka premium ₹16,600 hai.', onvoice: x => ev.push('voice:' + x.voice?.name), onstart: () => ev.push('start'), onend: () => ev.push('end') });
     expect(h).not.toBeNull();
     await until(() => !!h && h.done);
-    expect(tts.spoken.map(u => u.text)).toEqual(['हाँ जी।', 'आपका प्रीमियम 16,600 रुपये है।']);
-    expect(tts.spoken.every(u => u.voice?.name === 'Microsoft Swara Online (Natural) - Hindi (India)' && u.lang === 'hi-IN' && u.rate === 1 && u.pitch === 1)).toBe(true);
+    expect(tts.spoken.map(u => u.text)).toEqual(['हाँ जी। आपका प्रीमियम 16,600 रुपये है।']);
+    expect(tts.spoken.every(u => u.voice?.name === 'Microsoft Swara Online (Natural) - Hindi (India)' && u.lang === 'hi-IN' && u.rate === 1 && u.pitch === 1 && u.volume === 1)).toBe(true);
     expect(ev).toEqual(['voice:Microsoft Swara Online (Natural) - Hindi (India)', 'start', 'end']);
   });
   it('reads the Roman caption with the English voice when the browser has no Hindi voice', async () => {
@@ -325,15 +337,27 @@ describe('speaking a line', () => {
     await until(() => !!h && h.done);
     expect(tts.spoken[0].voice?.name).toBe('Google हिन्दी');
   });
+  const LONG = ['Option two is a policy from another insurer at a slightly higher price, with roadside assistance.',
+    'It has zero depreciation cover on all parts and engine protection for flooded roads, as you asked.',
+    'It also has a personal accident cover for the owner driver.'];
+  it('a long line in pieces: each next piece starts as the one before ends, with no pause', async () => {
+    const tts = new FakeTts(EDGE);
+    const vh = load(tts);
+    const h = vh.vhSpeak(LONG.join(' '), 'en', {})!;
+    await until(() => h.done);
+    expect(tts.spoken.map(u => u.text)).toEqual([LONG[0] + ' ' + LONG[1], LONG[2]]);
+    const i = tts.log.indexOf('end:' + LONG[0] + ' ' + LONG[1]);
+    expect(tts.log[i + 1]).toBe('speak:' + LONG[2]);
+  });
   it('stops at once when cancelled: no further piece, no end callback', async () => {
     const tts = new FakeTts(EDGE);
     const vh = load(tts);
     let ended = false;
-    const h = vh.vhSpeak('One. Two. Three.', 'en', { onend: () => { ended = true; } })!;
+    const h = vh.vhSpeak(LONG.join(' '), 'en', { onend: () => { ended = true; } })!;
     await until(() => tts.spoken.length >= 1);
     h.cancel();
     await wait(600);
-    expect(tts.spoken.map(u => u.text)).toEqual(['One.']);
+    expect(tts.spoken.map(u => u.text)).toEqual([LONG[0] + ' ' + LONG[1]]);
     expect(tts.cancels).toBe(1);
     expect(ended).toBe(false);
   });
@@ -344,7 +368,7 @@ describe('speaking a line', () => {
     await until(() => tts.spoken.length >= 1);
     const second = vh.vhSpeak('Next line.', 'en', {})!;
     await until(() => second.done);
-    expect(tts.spoken.map(u => u.text)).toEqual(['One.', 'Next line.']);
+    expect(tts.spoken.map(u => u.text)).toEqual(['One. Two. Three.', 'Next line.']);
     expect(first.done).toBe(false);
   });
   it('gives up when the browser refuses to speak, and says why', async () => {
@@ -358,5 +382,43 @@ describe('speaking a line', () => {
   });
   it('without speech synthesis there is nothing to speak', () => {
     expect(load(null).vhSpeak('Hello.', 'en', {})).toBeNull();
+  });
+});
+
+describe('warming the voice when a call joins', () => {
+  it('one silent utterance in the voice her lines will use: volume 0, no word in it', async () => {
+    const tts = new FakeTts(EDGE);
+    const vh = load(tts);
+    const w = vh.vhWarm('hg')!;
+    expect(w).not.toBeNull();
+    await until(() => w.done);
+    expect(tts.spoken).toHaveLength(1);
+    const u = tts.spoken[0]!;
+    expect(u.volume).toBe(0);
+    expect(u.text).not.toMatch(/[\p{L}\p{N}]/u);
+    expect(u.voice?.name).toBe('Microsoft Swara Online (Natural) - Hindi (India)');
+  });
+  it('her first line, coming while it runs, is not cut and is the first thing that can be heard', async () => {
+    const tts = new FakeTts(EDGE);
+    const vh = load(tts);
+    vh.vhWarm('en');
+    const ev: string[] = [];
+    const h = vh.vhSpeak('Hello, I\'m Ria, an AI assistant.', 'en', { onstart: () => ev.push('start'), onend: () => ev.push('end') })!;
+    await until(() => h.done);
+    expect(tts.cancels).toBe(0);
+    expect(tts.spoken.map(u => [u.text, u.volume])).toEqual([['.', 0], ['Hello, I\'m Ria, an A.I. assistant.', 1]]);
+    expect(tts.spoken.filter(u => u.volume > 0)[0]!.text).toMatch(/A\.I\. assistant/);
+    expect(ev).toEqual(['start', 'end']);
+  });
+  it('is not done while something is being said, or without a voice for the language', async () => {
+    const tts = new FakeTts(EDGE);
+    const vh = load(tts);
+    const h = vh.vhSpeak('Hello.', 'en', {})!;
+    expect(vh.vhWarm('en')).toBeNull();
+    await until(() => h.done);
+    const w = vh.vhWarm('xx');
+    await until(() => !w || w.done);
+    expect(tts.spoken.map(u => u.text)).toEqual(['Hello.']);
+    expect(load(null).vhWarm('en')).toBeNull();
   });
 });

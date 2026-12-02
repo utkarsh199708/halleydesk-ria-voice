@@ -25,6 +25,17 @@
    at }), so it waits for her real end instead of an estimate. Lines with a recording come over the call's audio,
    which the browser's echo cancellation removes from the microphone: those keep barge-in.
 
+   The server sends all lines of a turn as soon as it has them (ria.line with `seq`, increasing in the call, and
+   `key`). They wait in a queue (s.vq) and are said back to back in seq order: 'speaking' with a line's key when
+   this browser starts it, 'done' with its key when it ends (the server takes the 'done' of the turn's last line as
+   the end of her speech). The microphone stays muted from the first line this browser says to the last. A line
+   with a recording that sits between two of them is played by the server over the call: the next line this
+   browser says waits until her call audio has started and gone quiet again (lkRecordedOver).
+
+   Recognition: a result that stays the same for LK_EARLY_MS while the person has stopped is sent at once as their
+   words (the recogniser's own final result comes 0.8 to 1.5 seconds after they stop); its final result of the same
+   utterance is then not sent again (lkEarlyDup).
+
    The names below are the same as in src/voice/livekit/contracts.ts.
    ===================================================================== */
 const LK_HEARD_TOPIC = 'ria.heard';
@@ -41,8 +52,17 @@ const LK_POLL_MS = 500, LK_POLL_FOR_MS = 15000;
 /* recognised words that come in while Ria's voice plays, or this soon after, are her own voice heard back by the
    microphone (laptop speakers), not the customer */
 const LK_ECHO_MS = 500;
+/* how long the first of her browser lines waits for the rest of its turn (they arrive a few ms apart) */
+const LK_GROUP_MS = 40;
 /* the microphone opens again this long after this browser finished speaking her line (the room's echo dies away) */
-const LK_UNMUTE_MS = 500;
+const LK_UNMUTE_MS = 250;
+/* recognised words unchanged for this long are sent as the person's words, before the recogniser's final result */
+const LK_EARLY_MS = 600;
+/* a line with a recording that sits before one this browser says: her call audio counts as sound above LK_LOUD;
+   the line is over when it has been quiet for LK_REC_QUIET_MS after sounding (or, when the server says how long
+   the recording is (ria.line `ms`), once that long has passed since it began); a recording that never sounds is
+   taken as over after LK_REC_WAIT_MS, one that never goes quiet after LK_REC_MAX_MS */
+const LK_LOUD = 0.02, LK_REC_QUIET_MS = 300, LK_REC_WAIT_MS = 2000, LK_REC_MAX_MS = 30000;
 /* recognised words count as her own line heard back when a run of at least this many words of one of her recent
    lines makes up at least this share of the words (one misheard word does not let her line through) */
 const LK_ECHO_RUN = 3, LK_ECHO_SHARE = 0.7;
@@ -286,7 +306,11 @@ function lkSession(c, mic, micErr) {
     joined: false, reconnecting: false, queue: [], lastRia: 0, lines: [],
     /* the microphone while this browser speaks her line (lkGate), the line being spoken (its key, whether 'done'
        is still owed to the server) */
-    gate: lkGate(), tts: null, ttsKey: '', ttsOpen: false,
+    gate: lkGate(), tts: null, ttsKey: '', ttsOpen: false, ttsItem: null,
+    /* her lines still to be said or played, in seq order (lkLineIn), and how many came */
+    vq: [], vqN: 0, vqBusy: false, vqAgain: false,
+    /* early finalize: the recognised words being timed (srStable) and the utterance already sent (srEarly) */
+    srStable: null, srEarly: null,
     /* recognition: a locale used instead of one the browser refused, "no-speech" and quick ends in a row */
     srAlt: {}, srNoSpeech: 0, srQuick: 0, srAt: 0, srHeard: false, srPausing: false, srErrKeep: false };
   /* Ria's voice: one audio element outside the screens, so a re-drawn screen never cuts her off */
@@ -394,17 +418,10 @@ async function lkJoin(s) {
     let m = null;
     try { m = JSON.parse(new TextDecoder().decode(payload)); } catch (e) { /* not a caption */ }
     if (!m || typeof m.text !== 'string') return;
-    /* her last three lines, as shown and as spoken, for the echo guard */
-    s.lines.push(m.text); if (typeof m.speak === 'string' && m.speak) s.lines.push(m.speak);
-    while (s.lines.length > 6) s.lines.shift();
-    s.lastRia = Date.now(); s.lastRiaStart = s.lastRia;
-    /* Ria speaks in the language the customer switched to: recognition listens in it from now on */
-    if (typeof m.lang === 'string' && m.lang) lkFollowLang(s, m.lang);
-    /* a new line ends whatever the browser was still saying of the one before */
-    lkSpeakStop(s);
-    /* Hinglish comes with its spoken form in Devanagari (m.speak), said by the Hindi voice; the caption stays Roman */
-    if (m.voiced === false) lkSpeak(s, m.text, typeof m.lang === 'string' ? m.lang : s.lang, typeof m.speak === 'string' ? m.speak : '', typeof m.key === 'string' ? m.key : '');
+    lkLineIn(s, m);
   });
+  /* the browser's voice opens its connection while the call connects, so her first line starts sooner; silent */
+  if (lkOffline() && lkTtsApi() && !s.tts && !s.vq.length) vhWarm(s.lang);
   try {
     await room.connect(join.url, join.token, { autoSubscribe: true });
     if (s.ended) { room.disconnect(); return; }
@@ -502,8 +519,9 @@ function lkTick(s) {
   /* her real audio decides, for the waveform too (call.js otherwise guesses from the length of each line); a line
      this browser speaks itself counts as her voice too, also for the echo guard */
   const now = Date.now();
+  if (s.vq.length) lkQueueRun(s, now);
   lkGateTick(s, now);
-  if (s.level.rem > 0.02 || s.riaActive || s.tts) { s.hold = now + 250; s.lastRia = now; }
+  if (s.level.rem > LK_LOUD || s.riaActive || s.tts) { s.hold = now + 250; s.lastRia = now; }
   const c = LC.calls[s.callId]; if (c) c.speakUntil = s.hold || 0;
   const was = s.state;
   if (s.joined && !s.reconnecting) lkSetState(s, (s.hold || 0) > now ? 'speaking' : 'listening');
@@ -515,6 +533,7 @@ function lkEnd(s, how) {
   s.ended = true;
   clearInterval(s.timer);
   lkSpeakStop(s);
+  lkEarlyStop(s);
   lkGateStep(s.gate, 'open', Date.now());
   /* a test call from the builder is over: the next call is an ordinary one unless the builder asks again */
   if (typeof S !== 'undefined' && S && S.ui && S.ui.lkAgent) S.ui.lkAgent = null;
@@ -530,16 +549,111 @@ function lkEnd(s, how) {
   lkSetState(s, how === 'failed' ? 'failed' : 'ended');
 }
 
-/* ---------- Ria's lines the server has no recording of, spoken by this browser ---------- */
-/* voice-human.js picks the most natural voice this browser has and speaks the line a sentence at a time. While
-   any of it is still to be said (the pauses between sentences included) s.tts holds the handle, so lkTick counts
-   her as speaking and the echo guard holds. */
+/* ---------- Ria's lines: the queue, and the lines the server has no recording of, spoken by this browser ---------- */
+/* voice-human.js picks the most natural voice this browser has and speaks each line as one utterance. While a line
+   is being said s.tts holds the handle, so lkTick counts her as speaking and the echo guard holds. */
+
+/* the order of her lines: by the server's seq; a line without one (an older server) in the order it came */
+function lkSeqOrder(a, b) { return a.seq != null && b.seq != null ? a.seq - b.seq : a.n - b.n; }
+/* A ria.line: the caption for the echo guard, the language to listen in, and a place in the queue. A line that
+   comes while the one before is still being said waits for it (the lines of one turn come together). */
+function lkLineIn(s, m) {
+  if (s.ended) return;
+  /* her last three lines, as shown and as spoken, for the echo guard */
+  s.lines.push(m.text); if (typeof m.speak === 'string' && m.speak) s.lines.push(m.speak);
+  while (s.lines.length > 6) s.lines.shift();
+  const now = Date.now();
+  s.lastRia = now; s.lastRiaStart = now;
+  /* Ria speaks in the language the customer switched to: recognition listens in it from now on */
+  if (typeof m.lang === 'string' && m.lang) lkFollowLang(s, m.lang);
+  const item = {
+    seq: typeof m.seq === 'number' && isFinite(m.seq) ? m.seq : null, n: ++s.vqN,
+    key: typeof m.key === 'string' ? m.key : '', voiced: m.voiced !== false,
+    /* Hinglish comes with its spoken form in Devanagari (m.speak), said by the Hindi voice; the caption stays Roman */
+    text: m.text, speak: typeof m.speak === 'string' ? m.speak : '', lang: typeof m.lang === 'string' && m.lang ? m.lang : s.lang,
+    ms: typeof m.ms === 'number' && m.ms > 0 ? m.ms : 0,
+    st: 'queued', headAt: 0, heardAt: 0, loudAt: 0,
+  };
+  /* the line being said or played stays first; the ones still waiting are kept in seq order */
+  const live = s.vq.filter(x => x.st !== 'queued'), rest = s.vq.filter(x => x.st === 'queued');
+  rest.push(item); rest.sort(lkSeqOrder);
+  s.vq = live.concat(rest);
+  /* the lines of one turn come a few ms apart: wait LK_GROUP_MS for the rest before starting, so they are said as
+     one utterance (each new utterance costs an online voice its start-up time) */
+  const groupMs = typeof LK.groupMs === 'number' ? LK.groupMs : LK_GROUP_MS;
+  if (groupMs > 0 && !item.voiced && !s.vq.some(x => x.st === 'speaking' || x.st === 'playing')) {
+    if (!s.vqWait) s.vqWait = setTimeout(() => { s.vqWait = 0; lkQueueRun(s, Date.now()); }, groupMs);
+    return;
+  }
+  lkQueueRun(s, now);
+}
+/* A line with a recording at the head of the queue: over when her call audio sounded and is quiet again (or the
+   server's `ms` has passed since it sounded). Her audio level when the page measures it, else LiveKit's own
+   speaker detection. */
+function lkRecordedOver(s, h, now) {
+  const loud = s.an && s.an.rem ? s.level.rem > LK_LOUD : !!s.riaActive;
+  if (loud) { if (!h.heardAt) h.heardAt = now; h.loudAt = now; }
+  if (!h.heardAt) return now - h.headAt >= LK_REC_WAIT_MS;
+  if (now - h.heardAt >= (h.ms ? h.ms + LK_REC_WAIT_MS : LK_REC_MAX_MS)) return true;
+  /* a recording has pauses of its own between sentences: with its length known, only its end counts */
+  if (h.ms) return now >= h.heardAt + h.ms - 100 && now - h.loudAt >= 100;
+  return now - h.loudAt >= LK_REC_QUIET_MS;
+}
+/* Moves the queue on: a finished line goes, the next one this browser says starts at once (no pause), a line with
+   a recording is waited for. Then the microphone: it opens once no line is left for this browser to say. */
+function lkQueueRun(s, now) {
+  if (s.ended || s.vqWait) return;
+  if (s.vqBusy) { s.vqAgain = true; return; }
+  s.vqBusy = true;
+  try {
+    do {
+      s.vqAgain = false;
+      while (s.vq.length) {
+        const h = s.vq[0];
+        if (h.st === 'done') { s.vq.shift(); continue; }
+        if (h.voiced) {
+          if (h.st === 'queued') { h.st = 'playing'; h.headAt = now; }
+          if (!lkRecordedOver(s, h, now)) break;
+          h.st = 'done'; s.vq.shift(); continue;
+        }
+        if (h.st === 'queued') {
+          /* the browser lines waiting right after it, in the same language, go with it as one utterance */
+          const more = [];
+          for (let i = 1; i < s.vq.length; i++) {
+            const n = s.vq[i];
+            if (n.voiced || n.st !== 'queued' || (n.lang || 'en') !== (h.lang || 'en')) break;
+            more.push(n);
+          }
+          lkSpeakItem(s, h, more);
+        }
+        if (h.st === 'speaking') break;
+      }
+    } while (s.vqAgain);
+  } finally { s.vqBusy = false; }
+  lkQueueGate(s, now);
+}
+/* the microphone opens (LK_UNMUTE_MS later) once no line is left for this browser to say */
+function lkQueueGate(s, now) {
+  if (s.gate.st !== 'held' || s.vq.some(x => !x.voiced && x.st !== 'done')) return;
+  lkGateStep(s.gate, 'done', now, s.gate.key);
+  lkGateTick(s, now);
+}
+/* stops everything she is saying or about to say (the call ended, or the person answered over her): the server is
+   told the browser's lines are over ('done' with the key of the last one; the server takes every earlier line as
+   over too) */
 function lkSpeakStop(s) {
-  const h = s ? s.tts : null;
-  if (s) { s.tts = null; lkVoiceDone(s); }
+  if (!s) return;
+  if (s.vqWait) { clearTimeout(s.vqWait); s.vqWait = 0; }
+  const h = s.tts; s.tts = null;
+  const owed = s.vq.filter(x => !x.voiced && x.st !== 'done');
+  s.vq.forEach(x => { x.st = 'done'; }); s.vq = [];
   if (h && h.cancel) h.cancel();
-  if (!lkTtsApi()) return;
-  vhStop();
+  if (lkTtsApi()) vhStop();
+  if (owed.length) {
+    s.ttsOpen = false; s.ttsItem = null; s.lastRia = Date.now();
+    lkVoiceSay(s, 'done', owed[owed.length - 1].key);
+  }
+  lkQueueGate(s, Date.now());
 }
 /* tells the server where this browser is with her line (LK_VOICE_TOPIC, reliable): it waits for 'done' before it
    listens again. Sent even while reconnecting: a lost message only means the server waits for its own timeout. */
@@ -553,14 +667,19 @@ function lkVoiceSay(s, state, key) {
     if (p && p.catch) p.catch(() => { /* the server stops waiting by itself */ });
   } catch (e) { /* the server stops waiting by itself */ }
 }
-/* her line ended, failed or was stopped: 'done' once, and the microphone opens LK_UNMUTE_MS later */
-function lkVoiceDone(s) {
+/* a line this browser said ended, failed or was stopped: 'done' with its key, once */
+function lkItemDone(s, h) {
+  if (h.st === 'done') return;
+  h.st = 'done';
+  if (s.ttsItem !== h) { vqFinishWith(s, h); return; }
+  s.ttsItem = null;
   if (!s.ttsOpen) return;
   s.ttsOpen = false; s.lastRia = Date.now();
-  lkVoiceSay(s, 'done', s.ttsKey);
-  lkGateStep(s.gate, 'done', Date.now(), s.ttsKey);
-  lkGateTick(s, Date.now());
+  vqFinishWith(s, h);
+  lkVoiceSay(s, 'done', h.doneKey || h.key);
 }
+/* the lines that were said together with h are over too */
+function vqFinishWith(s, h) { s.vq.forEach(x => { if (x.with === h) x.st = 'done'; }); }
 /* the microphone sent to the call, and speech recognition, follow the gate */
 function lkGateTick(s, now) {
   const act = lkGateStep(s.gate, 'tick', now);
@@ -579,28 +698,40 @@ function lkMicOn(s, on) {
     return;
   }
   lkHearSet(s, 'lkHearNow', '');
+  lkEarlyStop(s);
   /* stop(), not abort(): words the person was already saying when her line began still arrive as a final result
      (onresult keeps those, see lkSpokeBefore) */
   if (s.sr) { s.srPausing = true; s.srPauseAt = Date.now(); try { s.sr.stop(); } catch (e) { /* stopped */ } }
 }
 /* the person started this answer before her line (or its echo) began: only its words decide whether it is echo */
 function lkSpokeBefore(s, since) { return !!(s.srSpeechAt && since && s.srSpeechAt <= since); }
-function lkSpeak(s, text, lang, speak, key) {
-  if (s.ended) return;
-  const words = displayText(String(text || '')).trim();
-  const said = displayText(String(speak || '')).trim();
-  const code = lang || 'en';
-  s.ttsKey = key || ''; s.ttsOpen = true;
-  lkVoiceSay(s, 'speaking', s.ttsKey);
-  if (lkGateStep(s.gate, 'speak', Date.now(), s.ttsKey) === 'mute') lkMicOn(s, false);
-  const h = lkTtsApi() && words ? vhSpeak(said || words, code, {
+/* Says one queued line in this browser: 'speaking' with its key, the microphone muted (it stays so until the
+   queue has no line left for this browser), and 'done' when it ends. */
+function lkSpeakItem(s, h, more) {
+  const all = [h].concat(more || []);
+  const words = all.map(x => displayText(String(x.text || '')).trim()).filter(Boolean).join(' ');
+  const said = all.some(x => x.speak) ? all.map(x => displayText(String(x.speak || x.text || '')).trim()).filter(Boolean).join(' ') : '';
+  const code = h.lang || 'en';
+  h.st = 'speaking';
+  /* lines said with it: 'speaking' goes with the first key, 'done' with the last (the server takes earlier ones as over) */
+  (more || []).forEach(x => { x.st = 'speaking'; x.with = h; });
+  h.doneKey = all[all.length - 1].key;
+  s.ttsKey = h.key; s.ttsOpen = true; s.ttsItem = h;
+  lkVoiceSay(s, 'speaking', h.key);
+  if (lkGateStep(s.gate, 'speak', Date.now(), h.key) === 'mute') lkMicOn(s, false);
+  const x = lkTtsApi() && words ? vhSpeak(said || words, code, {
     ...(said && said !== words ? { caption: words } : {}),
-    onvoice: (x) => { if (!s.ended) lkVoiceUsed(s, code, x.voice, x.caption); },
-    onend: (x) => { if (s.tts === x) { s.tts = null; lkVoiceDone(s); } },
+    onvoice: (v) => { if (!s.ended) lkVoiceUsed(s, code, v.voice, v.caption); },
+    onend: (v) => {
+      if (h.st !== 'speaking') return;
+      if (s.tts === v) s.tts = null;
+      lkItemDone(s, h);
+      lkQueueRun(s, Date.now());
+    },
   }) : null;
-  if (h && !h.done) s.tts = h;
+  if (x && !x.done && h.st === 'speaking') s.tts = x;
   /* nothing to say, or no voice in this browser: done at once, so the server does not wait */
-  else lkVoiceDone(s);
+  else lkItemDone(s, h);
 }
 /* which browser voice says her lines without a recording, and how to get a more natural one (offline only) */
 function lkVoiceUsed(s, lang, voice, caption) {
@@ -645,6 +776,9 @@ function lkSend(s, msg) {
     return true;
   }
   lkPublish(s, body);
+  /* words typed while she speaks, or said over a line with a recording (the microphone is open then): she stops,
+     as the server does on barge-in, and her lines still waiting are not said */
+  if (s.vq.length && (body.source === 'typed' || s.gate.st === 'open')) lkSpeakStop(s);
   return true;
 }
 function lkPublish(s, body) {
@@ -675,9 +809,60 @@ function lkSendTyped(s) {
 function lkSessLocale(s, lang) { const l = lkSrLocale(lang); return (s.srAlt && s.srAlt[l]) || l; }
 /* a plain line under the call's state when recognition cannot hear; '' clears it */
 function lkSrErr(s, words) { lkHearSet(s, 'lkHearErr', words); }
+/* ---------- early finalize ---------- */
+/* The recognisers of Chrome and Edge give their final result 0.8 to 1.5 seconds after the person stops. Words that
+   have not changed for LK_EARLY_MS are sent then (lkEarlyFire); the utterance is remembered (s.srEarly: its
+   recogniser, the result indexes it spanned, its words) so its final result, when it comes, is not sent again. */
+function lkEarlyStop(s) {
+  const st = s.srStable; if (!st) return;
+  clearTimeout(st.timer); s.srStable = null;
+}
+/* result i of recogniser rec belongs to the utterance already sent early */
+function lkEarlyHas(s, rec, i) {
+  const e = s.srEarly;
+  return !!e && e.rec === rec && i >= e.first && i < (e.hit ? e.first + 1 : e.end);
+}
+/* a final result that is the one of the utterance sent early: by its index, or by the same words */
+function lkEarlyDup(s, rec, i, t) {
+  const e = s.srEarly;
+  if (!e || e.rec !== rec) return false;
+  if (lkEarlyHas(s, rec, i) || (!e.hit && lkNorm(t) === e.words)) { e.hit = true; return true; }
+  return false;
+}
+/* the words not yet final (the results after the last final one): timed again whenever they change */
+function lkEarlyWatch(s, rec, results) {
+  let first = results.length;
+  while (first > 0 && results[first - 1] && !results[first - 1].isFinal) first--;
+  const parts = [];
+  for (let i = first; i < results.length; i++) {
+    const r = results[i]; const t = r && r[0] ? String(r[0].transcript || '').trim() : '';
+    if (t) parts.push(t);
+  }
+  const text = parts.join(' '), norm = lkNorm(text), st = s.srStable;
+  if (!norm || lkEarlyHas(s, rec, first)) { lkEarlyStop(s); return; }
+  if (st && st.rec === rec && st.first === first && st.norm === norm) { st.end = results.length; return; }
+  lkEarlyStop(s);
+  s.srStable = { rec, first, end: results.length, text, norm, timer: setTimeout(() => lkEarlyFire(s, rec), LK_EARLY_MS) };
+}
+/* unchanged for LK_EARLY_MS: sent as the person's words, unless it is her own voice (the same rule as a final
+   result: an answer begun before her latest line is judged by its words only) */
+function lkEarlyFire(s, rec) {
+  const st = s.srStable;
+  if (!st || st.rec !== rec) return;
+  s.srStable = null;
+  if (s.ended || s.sr !== rec || s.srPausing || s.gate.st !== 'open') return;
+  const began = s.srSpeechAt || Date.now();
+  const echo = began <= (s.lastRiaStart || 0) ? lkEchoOf(st.text, s.lines) : lkEcho(s, st.text);
+  if (echo) return;
+  s.srEarly = { rec, first: st.first, end: st.end, words: st.norm, hit: false };
+  s.srSpeechAt = 0;
+  lkHearSet(s, 'lkHearNow', '');
+  lkSend(s, { text: st.text, lang: s.lang, source: 'speech' });
+}
 /* Recognition runs for the whole call, in the call's language; it stops by itself after a silence or an error,
    so it is started again each time until the call ends. It is paused while this browser speaks her line (lkMicOn).
-   Interim results show as "Hearing: ..." while the person speaks; only final results are sent. */
+   Interim results show as "Hearing: ..." while the person speaks; final results are sent, and words that stay the
+   same for LK_EARLY_MS before that (early finalize, above). */
 function lkListen(s) {
   const SR = lkSpeechApi();
   if (!SR || !s.mic || s.ended || s.srBlocked || s.sr || s.gate.st !== 'open') return;
@@ -693,7 +878,7 @@ function lkListen(s) {
       for (let i = ev.resultIndex; i < ev.results.length; i++) {
         const r = ev.results[i];
         const t = r && r[0] ? String(r[0].transcript || '').trim() : '';
-        if (!t || !r.isFinal || !lkSpokeBefore(s, s.srPauseAt)) continue;
+        if (!t || !r.isFinal || lkEarlyDup(s, rec, i, t) || !lkSpokeBefore(s, s.srPauseAt)) continue;
         if (lkEchoOf(t, s.lines)) continue;
         s.srSpeechAt = 0;
         lkSend(s, { text: t, lang: s.lang, source: 'speech' });
@@ -708,7 +893,9 @@ function lkListen(s) {
       const r = ev.results[i];
       const t = r && r[0] ? String(r[0].transcript || '').trim() : '';
       if (!t) continue;
-      if (!r.isFinal) { interim += (interim ? ' ' : '') + t; if (!s.srSpeechAt) s.srSpeechAt = Date.now(); continue; }
+      if (!r.isFinal) { interim += (interim ? ' ' : '') + t; if (!s.srSpeechAt && !lkEarlyHas(s, rec, i)) s.srSpeechAt = Date.now(); continue; }
+      /* the final result of an utterance already sent early */
+      if (lkEarlyDup(s, rec, i, t)) continue;
       const began = s.srSpeechAt || Date.now(); s.srSpeechAt = 0;
       /* an answer begun before her latest line: judged by its words only, not by when it ended */
       const echo = began <= (s.lastRiaStart || 0) ? lkEchoOf(t, s.lines) : lkEcho(s, t);
@@ -716,6 +903,7 @@ function lkListen(s) {
       lkSend(s, { text: t, lang: s.lang, source: 'speech' });
     }
     lkHearSet(s, 'lkHearNow', interim && !lkEcho(s, interim) ? 'Hearing: ' + interim : '');
+    lkEarlyWatch(s, rec, ev.results);
   };
   rec.onerror = ev => {
     if (s.sr !== rec) return;
@@ -733,6 +921,7 @@ function lkListen(s) {
     /* a recogniser stopped earlier, ending after a newer one started: nothing to do */
     if (s.sr !== rec) return;
     s.sr = null;
+    lkEarlyStop(s);
     lkHearSet(s, 'lkHearNow', '');
     if (s.ended || s.srBlocked) return;
     if (s.srPausing) return;

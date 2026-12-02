@@ -5,7 +5,9 @@
 
    Browser calls with offline speech: the browser speaks the lines Ria's side has no recording of, and says on
    VOICE_TOPIC when it starts and finishes each; the stream offers that to the call session as `farEnd` and gives the
-   session silence instead of the customer's microphone while the browser speaks (see browser-voice.ts).
+   session silence instead of the customer's microphone while the browser speaks (see browser-voice.ts). The browser's
+   final words (HEARD_TOPIC) go on the bus and are announced to the session (farEnd.onWords), which takes them as the
+   customer's turn at once.
 
    The number to dial is handed to LiveKit in SIP mode and is otherwise ignored; it is never logged, and neither
    is a token. Log entries carry the call id and the room name only. */
@@ -401,12 +403,14 @@ export class LiveKitCarrier implements TelephonyProvider, InProcessCarrier, Carr
   }
 
   /** tell the customer's browser what Ria is saying (captions); nothing is sent unless the call is live. Each line gets
-      a key the browser names it by on VOICE_TOPIC when it speaks the line itself (voiced: false). */
+      a key the browser names it by on VOICE_TOPIC when it speaks the line itself (voiced: false), and its number in
+      the call (seq), the order the browser says queued lines in. */
   sendLine(callId: string, line: LineMessage): void {
     const call = this.calls.get(callId);
     if (!call || call.state !== 'live' || !call.joined) return;
+    const { key, seq } = call.voice.sentLine(line.voiced !== false);
     const msg: LineMessage = {
-      text: line.text, lang: line.lang, key: call.voice.sent(line.voiced !== false),
+      text: line.text, lang: line.lang, key, seq,
       ...(typeof line.voiced === 'boolean' ? { voiced: line.voiced } : {}),
       ...(typeof line.speak === 'string' && line.speak ? { speak: line.speak, ...(line.speakLang ? { speakLang: line.speakLang } : {}) } : {}),
     };
@@ -478,10 +482,15 @@ export class LiveKitCarrier implements TelephonyProvider, InProcessCarrier, Carr
       this.log.warn({ callId: call.callId, room: call.room, bytes: payload.length }, 'a message from the browser was not understood and was dropped');
       return;
     }
+    // on the bus first: the session that takes the words as the customer's turn reads them from it at once
     this.heard.publish(call.callId, msg);
-    /* a typed answer has no sound: a short stretch of voiced audio lets the session hear "an answer" and ask
-       speech to text, which then reads the typed words from the bus */
-    if (msg.source === 'typed' && call.stream) {
+    const taken = call.voice.words({ source: msg.source });
+    // when the server had the words (for measuring how fast Ria answers); never the words themselves
+    this.log.info({ callId: call.callId, room: call.room, source: msg.source, turn: taken }, 'customer words arrived from the browser');
+    /* a session that listens only to the microphone (speech to text from a provider) hears a typed answer through a
+       short stretch of voiced audio, then reads the typed words from the bus; a session that takes the words as the
+       turn needs no sound */
+    if (!taken && msg.source === 'typed' && call.stream) {
       const ms = this.o.typedSpeechMs ?? 600;
       call.stream.injectInbound(Buffer.concat([speechClip(ms, LIVEKIT_AUDIO), silence(1_000, LIVEKIT_AUDIO)]));
     }

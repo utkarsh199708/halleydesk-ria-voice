@@ -1,9 +1,13 @@
 /* The customer's words for a demo without a speech-provider key: the customer's browser recognises the
    speech (or the person types or clicks a reply) and sends the words over LiveKit; the carrier puts them on
-   the HeardTextBus. When the session has cut an utterance from the call audio, this waits briefly for those
-   words (2.5 s by default after the utterance ended: a spoken final result can lag behind the audio). No words means an
-   empty result, which the session does not take as an answer: it listens on (most often the utterance was noise, or
-   Ria's own voice from the customer's speakers, which the browser recognised as nothing or dropped as her echo).
+   the HeardTextBus.
+
+   On a LiveKit browser call the words drive the turn: the session takes a final result as the customer's answer the
+   moment it arrives and asks for its words with `ready` (they are on the bus already, so nothing is waited for).
+   Elsewhere (a session that cuts utterances from the call audio itself) this waits briefly for the words after the
+   utterance ended (2.5 s by default: a spoken final result can lag behind the audio). No words means an empty result,
+   which the session does not take as an answer: it listens on (most often the utterance was noise, or Ria's own voice
+   from the customer's speakers, which the browser recognised as nothing or dropped as her echo).
 
    The browser recognises in the language it was set to and does not translate, so for a customer speaking
    Tamil, Hindi or Hinglish `english` holds the same words; the understanding rules read Hinglish and Hindi
@@ -41,6 +45,9 @@ export interface BrowserHeardSttOptions {
   clock?: Clock;
 }
 
+/** the name of this speech to text: the call session knows by it that the customer's words come from their browser */
+export const BROWSER_STT_NAME = 'offline-browser';
+
 /** how long before the utterance began a spoken result may have arrived and still belong to it */
 export const SPEECH_LEAD_MS = 1_000;
 /** how long before the utterance began a typed reply may have arrived and still belong to it: the longest line
@@ -53,7 +60,7 @@ const MAX_CHARS = 1000;
 const LANG = /^[a-z]{2,3}$/;
 
 export class BrowserHeardStt implements SpeechToText {
-  readonly name = 'offline-browser';
+  readonly name = BROWSER_STT_NAME;
   private readonly waitMs: number;
   private readonly clock: Clock;
 
@@ -63,7 +70,8 @@ export class BrowserHeardStt implements SpeechToText {
     this.waitMs = Number.isFinite(w) ? Math.max(0, Math.min(10_000, Math.round(w))) : 2500;
   }
 
-  async transcribe(audio: Buffer, format: AudioFormat, opts: { langHint?: LangCode; callId?: string; langs?: LangCode[]; spokenAt?: number }): Promise<Heard> {
+  /** `ready`: the words have arrived already (the session took them as the turn), so none are waited for */
+  async transcribe(audio: Buffer, format: AudioFormat, opts: { langHint?: LangCode; callId?: string; langs?: LangCode[]; spokenAt?: number; ready?: boolean }): Promise<Heard> {
     const t0 = performance.now();
     const audioSec = audio.length ? durationMs(audio.length, format) / 1000 : 0;
     const result = (text: string, lang: LangCode | undefined): Heard => ({
@@ -81,7 +89,7 @@ export class BrowserHeardStt implements SpeechToText {
     const fresh = (m: HeardMessage): boolean => typeof m.at !== 'number'
       || m.at >= began - (m.source === 'typed' ? TYPED_GRACE_MS : SPEECH_LEAD_MS);
     try {
-      const deadline = now + this.waitMs;
+      const deadline = now + (opts.ready ? 0 : this.waitMs);
       for (;;) {
         const m = await this.heard.next(opts.callId, got.length ? 0 : Math.max(0, deadline - this.clock.now()));
         if (!m) break;

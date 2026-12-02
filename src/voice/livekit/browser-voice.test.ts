@@ -65,7 +65,8 @@ describe('what the browser says about its own voice', () => {
     const b = v.sent(false);
     v.message({ state: 'speaking' });
     v.message({ state: 'done', key: 'something-else' });
-    expect(v.lastLine()).toBe('queued'); // a was done; b is still to come
+    // a was done, and the browser speaks its queue back to back: b is being said now
+    expect(v.lastLine()).toBe('speaking');
     v.message({ state: 'speaking' });
     expect(v.lastLine()).toBe('speaking');
     v.message({ state: 'done' });
@@ -77,6 +78,46 @@ describe('what the browser says about its own voice', () => {
     v.message({ state: 'done', key: c }); // late, about a line already over: changes nothing for d
     expect(v.lastLine()).toBe('speaking');
     expect([a, b, c, d]).toEqual(['L1', 'L2', 'L3', 'L4']);
+  });
+
+  it('lines sent together: "speaking" for the first and "done" for the last is enough; per-line reports are taken too', async () => {
+    const clock = new VirtualClock();
+    const v = new BrowserVoice(clock);
+    const keys = [v.sentLine(false), v.sentLine(false), v.sentLine(false)];
+    expect(keys.map((k) => k.seq)).toEqual([1, 2, 3]);
+    expect(v.lastLine()).toBe('queued');
+    v.message({ state: 'speaking', key: keys[0].key });
+    // the last line is queued behind one being spoken: the browser is speaking the turn
+    expect(v.lastLine()).toBe('speaking');
+    await clock.advance(SPEAKING_MAX_MS + 1);
+    expect(v.speaking).toBe(true); // two more lines to say: the microphone stays held
+    v.message({ state: 'done', key: keys[2].key });
+    expect(v.lastLine()).toBe('done');
+    expect(v.speaking).toBe(true);
+    await clock.advance(ECHO_TAIL_MS);
+    expect(v.speaking).toBe(false);
+
+    // per line: the browser reports each line's start and end
+    const w = new BrowserVoice(clock);
+    const [a, b] = [w.sent(false), w.sent(false)];
+    w.message({ state: 'speaking', key: a });
+    w.message({ state: 'done', key: a });
+    expect(w.lastLine()).toBe('speaking'); // b follows a at once
+    expect(w.speaking).toBe(true);
+    w.message({ state: 'speaking', key: b });
+    w.message({ state: 'done', key: b });
+    expect(w.lastLine()).toBe('done');
+  });
+
+  it('the customer\'s words are announced to whoever takes them as the turn', () => {
+    const v = new BrowserVoice(new VirtualClock());
+    expect(v.words({ source: 'speech' })).toBe(false); // nobody listens
+    const got: string[] = [];
+    const off = v.onWords((w) => got.push(w.source));
+    expect(v.words({ source: 'typed' })).toBe(true);
+    off();
+    expect(v.words({ source: 'speech' })).toBe(false);
+    expect(got).toEqual(['typed']);
   });
 
   it('parseVoice takes only the agreed shape', () => {
@@ -124,6 +165,17 @@ describe('the LiveKit carrier and the browser\'s own voice', () => {
     await c.clock.advance(ECHO_TAIL_MS);
     c.sdk.customerAudio(c.room, loud());
     expect(c.frames[2].equals(Buffer.alloc(640))).toBe(false);
+  });
+
+  it('a typed answer taken as the turn by the session plays no sound into the customer\'s side', async () => {
+    const c = await liveCall();
+    const got: string[] = [];
+    c.stream.farEnd!.onWords!((w) => got.push(w.source));
+    c.sdk.customerSends(c.room, { text: 'haan', source: 'typed' });
+    expect(got).toEqual(['typed']);
+    expect(await c.carrier.heard.next('C1', 0)).toMatchObject({ text: 'haan', source: 'typed' });
+    await c.clock.advance(600);
+    expect(c.frames).toHaveLength(0);
   });
 
   it('a typed answer is heard while the browser speaks; a malformed voice message is dropped', async () => {

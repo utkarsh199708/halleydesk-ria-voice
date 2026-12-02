@@ -14,13 +14,16 @@
 //       residual a little of Ria's recorded (LiveKit) voice left over after the browser's echo cancellation.
 //     The sound reaches the server only while the published track is live and enabled and LiveKit has not muted it,
 //     exactly as with a real microphone; the harness records when the page muted it.
-//   - speechSynthesis: Edge-like natural voices ("Microsoft Swara Online (Natural)"...) that take a little longer
-//     than the server's estimate to say a line, with start latency, onstart/onend, cancel -> 'interrupted'.
+//   - speechSynthesis: Edge-like natural voices ("Microsoft Swara Online (Natural)"...): ~400 ms from speak() to the
+//     first sound of every utterance (TTS_LATENCY_MS; TTS_QUEUED_LATENCY_MS for one queued behind another), then
+//     ~14 characters a second (TTS_CHAR_MS 71), onstart/onend, cancel -> 'interrupted'. A volume-0 or punctuation-only
+//     utterance (a warm-up) makes no sound and no echo.
 //   - SpeechRecognition: Chrome/Edge-like. It captures the device itself (muting the LiveKit track does not stop
 //     it hearing), so while it runs it hears Ria's browser voice too: sometimes nothing, sometimes her words as a
 //     final result while she is still speaking, sometimes after she has finished, sometimes a fragment (hi-IN writes
-//     what it heard in Devanagari, the speak form). Customer answers: interim results (when asked for) then a final
-//     one shortly after the sound ends. Noise bursts sometimes come back as "हम्म"/"hmm". 'no-speech' after 8 s
+//     what it heard in Devanagari, the speak form). Customer answers: interim results while they speak, the whole
+//     answer as an unchanged interim result from ~100 ms after the sound ends, and the final result ~900 ms after
+//     the sound ends (FINAL_LAG_MS), like Chrome. Noise bursts sometimes come back as "हम्म"/"hmm". 'no-speech' after 8 s
 //     without speech, then 'end' (the page restarts it).
 //
 // Scenarios (choose with SCENARIOS=1,2,3,4; default all):
@@ -32,6 +35,14 @@
 //      -> Renewal agreed.
 //   4  barge-in on a recorded English line: the customer says "Yes please renew it" over Ria's offer; her audio stops,
 //      the call goes on to Renewal agreed.
+//   5  typed answers (type + Send), Amit (Hinglish): Renewal agreed on WhatsApp.
+//
+// Latency (every scenario): per customer turn, from the end of the customer's sound (typed: the press of Send) to the
+// final words sent (ria.heard), to Ria's next line received (ria.line), to her first sound (speechSynthesis onstart of
+// an audible utterance; for a recorded line the first energy on her LiveKit track, read with an AnalyserNode in the
+// page), plus the gaps between her consecutive lines of one turn and between the sentences of one line. Median and
+// p90 per scenario, for spoken and typed turns and overall: printed, in summary.txt and latency.txt, and in
+// result.json (result.latency, and each scenario's latency.turns).
 //
 // Usage (Playwright is not a dependency of the repository; PLAYWRIGHT names its folder when it is not resolvable):
 //   BASE=http://localhost:8080 SERVER_LOG=./data/demo-server.log node tools/livekit/real-audio-e2e.mjs
@@ -77,6 +88,9 @@ const SCENARIOS = {
   4: { title: 'Barge-in on a recorded English line', policyNo: 'HD-MOT-2026-00101', lang: 'en',
     answers: ['Yes speaking', 'Yes, go ahead', { barge: 'offer1', text: 'Yes please renew it', afterMs: 1500 }, 'WhatsApp is fine'], expectOutcome: 'renewal_agreed',
     expect: 'Ria\'s recorded line stops within ~1.5 s of the customer speaking over it; Renewal agreed' },
+  5: { title: 'Typed answers (type + Send): Amit (Hinglish), browser-spoken lines', policyNo: 'HD-MOT-2026-00123', lang: 'hg', typed: true,
+    answers: ['Yes, speaking', 'Haan bolo, abhi time hai', 'Haan renew kar do', 'WhatsApp pe bhej do'], expectOutcome: 'renewal_agreed', expectChannel: 'whatsapp',
+    expect: 'Renewal agreed on WhatsApp, no handover' },
 };
 
 /* =================================== the page rig (runs in the page) =================================== */
@@ -233,6 +247,11 @@ function pageRig(cfg) {
       const p = this.pend.get(seg); if (!p) return;
       if (how === 'cancel' && seg.kind === 'echo') { this.pend.delete(seg); return; }
       if (p.when !== 'late') return;
+      /* Chrome/Edge: the whole answer shows as an interim result just after the sound stops and stays unchanged until
+         the final one, ~finalLagMs after the sound ended (cfg.stableMs of a stable interim) */
+      if (seg.kind === 'cust' && this.interimResults && cfg.finalLagMs > cfg.stableMs) {
+        this.later(cfg.finalLagMs - cfg.stableMs, () => { if (this.pend.get(seg) === p) this.result(p.text, false, seg); });
+      }
       this.later(seg.kind === 'echo' ? cfg.echoLateMs : cfg.finalLagMs, () => { if (this.pend.get(seg) === p) { this.pend.delete(seg); this.result(p.text, true, seg); this.armNoSpeech(); } });
     }
   }
@@ -260,7 +279,8 @@ function pageRig(cfg) {
   };
   const synth = new EventTarget();
   let q = [], cur = null, curSeg = null, tm = 0, voicesReady = false;
-  const ttsMs = (u) => Math.round((150 + [...u.text].length * cfg.ttsCharMs) / Math.max(0.5, u.rate || 1));
+  const ttsMs = (u) => Math.round((cfg.ttsLeadMs + [...u.text].length * cfg.ttsCharMs) / Math.max(0.5, u.rate || 1));
+  const audible = (u) => !(typeof u.volume === 'number' && u.volume <= 0.01) && /\S/.test(String(u.text || '').replace(/[.\u0964,!?]/g, ''));
   /* her voice from the speakers comes back word by word, with pauses at commas and full stops; after the browser's
      echo cancellation some words are left loud and some are not (cfg.echoWordP) */
   let echoTimers = [];
@@ -282,10 +302,15 @@ function pageRig(cfg) {
     const u = cur = q.shift(); synth.pending = q.length > 0;
     tm = setTimeout(() => {
       if (cur !== u) return;
-      synth.speaking = true; R.ttsBusy = true;
+      const loud = audible(u);
+      synth.speaking = true; if (loud) R.ttsBusy = true;
       const ms = ttsMs(u);
-      log('tts-start', { text: u.text.slice(0, 100), voice: u.voice && u.voice.name, lang: u.lang, ms });
+      log('tts-start', { text: u.text.slice(0, 100), voice: u.voice && u.voice.name, lang: u.lang, ms, volume: u.volume, audible: loud });
       fireU(u, 'start');
+      if (!loud) {
+        tm = setTimeout(() => { if (cur !== u) return; cur = null; synth.speaking = false; log('tts-end', { text: u.text.slice(0, 40), audible: false }); fireU(u, 'end', { elapsedTime: ms }); pump(); }, ms);
+        return;
+      }
       // Ria's voice from the speakers into the microphone, and into the recognizer when it runs
       const r = rnd(), e = cfg.echo; let mode = 'drop';
       if (r < e.drop) mode = 'drop'; else if (r < e.drop + e.during) mode = 'during'; else if (r < e.drop + e.during + e.late) mode = 'late'; else mode = 'fragment';
@@ -295,16 +320,16 @@ function pageRig(cfg) {
         if (cur !== u) return;
         cur = null; synth.speaking = false; R.ttsBusy = false;
         echoStop(); const s = curSeg; curSeg = null; if (s) segEnd(s, 'end');
-        log('tts-end', { text: u.text.slice(0, 40) });
+        log('tts-end', { text: u.text.slice(0, 40), audible: true });
         fireU(u, 'end', { elapsedTime: ms });
         pump();
       }, ms);
-    }, cfg.ttsLatencyMs);
+    }, u.__queued ? cfg.ttsQueuedLatencyMs : cfg.ttsLatencyMs);
   }
   Object.assign(synth, {
     speaking: false, pending: false, paused: false, onvoiceschanged: null,
     getVoices: () => (voicesReady ? voices.slice() : []),
-    speak(u) { q.push(u); synth.pending = !!cur; pump(); },
+    speak(u) { u.__queued = !!cur; q.push(u); synth.pending = !!cur; pump(); },
     cancel() {
       const was = cur, rest = q; q = []; cur = null; clearTimeout(tm);
       if (was) {
@@ -335,6 +360,14 @@ function pageRig(cfg) {
     setTimeout(() => { gate('cust', 0); segEnd(s, 'end'); }, ms);
     return { at: s.start, micOpen: R.micOpen(), recRunning: s.recs.length };
   };
+  /* a typed answer: the words in the box, then Send (the time of the click is the turn's start) */
+  R.type = (text) => {
+    const inp = document.querySelector('#lkText'), b = document.querySelector('#lkSend');
+    if (!inp || !b) return { at: now(), error: 'no text box' };
+    inp.value = text; inp.dispatchEvent(new Event('input', { bubbles: true }));
+    const at = now(); log('typed-send', { text }); b.click();
+    return { at, micOpen: R.micOpen(), recRunning: R.recs.size };
+  };
   R.noiseOn = true;
   const burst = () => {
     if (R.noiseOn && A) {
@@ -360,8 +393,45 @@ function pageRig(cfg) {
     if (key !== lastKey) { lastKey = key; log('state', { mic: row.mic, tts: row.tts, rec: row.rec, page: row.st }); }
   }, 50);
 
-  /* every data message the page sends (ria.heard, ria.voice, ...) */
+  /* Ria's LiveKit audio (recorded lines): an AnalyserNode on the remote track, sampled every 10 ms; segments of energy
+     above cfg.remThr with a 120 ms hangover, as [start, end] */
+  R.rem = []; let remTrack = null, remAn = null, remBuf = null, remOn = 0, remLast = 0, remCtx = null;
+  setInterval(() => {
+    const s = (typeof LK !== 'undefined' && LK) ? LK.s : null;
+    const t = s && s.remote && s.remote.mediaStreamTrack;
+    if (t && t !== remTrack) {
+      remTrack = t;
+      try {
+        remCtx = remCtx || new AudioContext(); remCtx.resume().catch(() => {});
+        const src = remCtx.createMediaStreamSource(new MediaStream([t]));
+        remAn = remCtx.createAnalyser(); remAn.fftSize = 256; src.connect(remAn); remBuf = new Uint8Array(remAn.fftSize);
+        log('rig-rem-analyser', { id: t.id });
+      } catch (e) { log('rig-error', 'rem analyser: ' + e); remAn = null; }
+    }
+    if (!remAn) return;
+    remAn.getByteTimeDomainData(remBuf);
+    let sum = 0; for (let i = 0; i < remBuf.length; i++) { const v = (remBuf[i] - 128) / 128; sum += v * v; }
+    const rms = Math.sqrt(sum / remBuf.length), n = now();
+    if (rms > cfg.remThr) { if (!remOn) remOn = n; remLast = n; }
+    else if (remOn && n - remLast > 120) { R.rem.push([remOn, remLast]); remOn = 0; }
+  }, 10);
+  R.remSegs = () => (remOn ? R.rem.concat([[remOn, remLast]]) : R.rem.slice());
+  /* every data message the page sends (ria.heard, ria.voice, ...) and every ria.line it receives */
+  R.lineRecv = [];
   window.addEventListener('load', () => {
+    try {
+      const Rm = window.LivekitClient && window.LivekitClient.Room && window.LivekitClient.Room.prototype;
+      if (Rm && !Rm.__rig) {
+        Rm.__rig = true; const emit = Rm.emit;
+        Rm.emit = function (ev, payload, participant, kind, topic) {
+          if (ev === 'dataReceived' && topic === 'ria.line') {
+            let m = null; try { m = JSON.parse(new TextDecoder().decode(payload)); } catch (e) { /* not JSON */ }
+            if (m) { R.lineRecv.push([now(), { key: m.key, seq: m.seq, voiced: m.voiced, lang: m.lang, text: String(m.text || ''), speak: String(m.speak || '') }]); log('line-recv', { key: m.key, seq: m.seq, voiced: m.voiced }); }
+          }
+          return emit.apply(this, arguments);
+        };
+      }
+    } catch (e) { log('rig-error', 'room hook: ' + e); }
     try {
       const P = window.LivekitClient && window.LivekitClient.LocalParticipant && window.LivekitClient.LocalParticipant.prototype;
       if (!P || P.__rig) return;
@@ -380,14 +450,21 @@ const result = { at: new Date().toISOString(), base: BASE, seed: SEED, scenarios
 
 async function runScenario(n) {
   const sc = SCENARIOS[n];
-  const out = { n, title: sc.title, expect: sc.expect, policyNo: sc.policyNo, lang: sc.lang, answers: [], events: [], fail: [] };
+  const out = { n, typed: !!sc.typed, title: sc.title, expect: sc.expect, policyNo: sc.policyNo, lang: sc.lang, answers: [], events: [], fail: [] };
   result.scenarios[n] = out;
   console.log('\n=== Scenario ' + n + ': ' + sc.title);
   const cfg = {
     seed: SEED * 100 + Number(n), lang: sc.lang,
     echo: sc.echo || { drop: 0.3, during: 0.3, late: 0.25, fragment: 0.15 },
     echoLevel: 0.35, echoWordP: 0.7, custLevel: 0.8, noiseLevel: 0.25, residualGain: 0.02, noiseEveryMs: 5500, noiseWordP: sc.noiseWordP ?? 0.15,
-    ttsCharMs: 82, ttsLatencyMs: 280, noSpeechMs: 8000, finalLagMs: 380, echoLateMs: 750,
+    /* Edge "Online (Natural)" voices: ~400 ms from speak() to the first sound of EVERY utterance (each one is fetched
+       from Microsoft's service), then ~14 characters a second. Chrome's recognizer: the final result ~900 ms after
+       the person's sound stops; the full words show as an unchanged interim result for the last ~800 ms of that. */
+    ttsCharMs: Number(process.env.TTS_CHAR_MS || 71), ttsLeadMs: 100, ttsLatencyMs: Number(process.env.TTS_LATENCY_MS || 400),
+    /* an utterance queued while another one speaks: the same start delay by default (no prefetch is assumed for Edge;
+       TTS_QUEUED_LATENCY_MS=0 models a browser that fetches the next utterance while the current one plays) */
+    ttsQueuedLatencyMs: Number(process.env.TTS_QUEUED_LATENCY_MS ?? process.env.TTS_LATENCY_MS ?? 400),
+    noSpeechMs: 8000, finalLagMs: Number(process.env.FINAL_LAG_MS || 900), stableMs: 800, echoLateMs: 750, remThr: 0.02,
     userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0',
   };
   out.model = cfg;
@@ -466,7 +543,7 @@ async function runScenario(n) {
       if (next && typeof next === 'object' && next.barge && last && last.key === next.barge && v.page === 'speaking' && v.now - speakingSince > next.afterMs && !barged.has(ai)) {
         barged.add(ai);
         const r = await page.evaluate((t) => window.__rig.say(t, 1300), next.text);
-        out.answers.push({ to: last.key, said: next.text, t: r.at - t0, micOpen: r.micOpen, recRunning: r.recRunning, barge: true });
+        out.answers.push({ to: last.key, said: next.text, t: r.at - t0, abs: r.at, micOpen: r.micOpen, recRunning: r.recRunning, barge: true });
         out.barge = { at: r.at, line: last.key };
         console.log('  barge-in at ' + ((r.at - t0) / 1000).toFixed(1) + ' s over ' + last.key + ': ' + next.text);
         prevAnswer = next.text; ai++; answeredAtAgentCount = agent.length;
@@ -478,9 +555,9 @@ async function runScenario(n) {
         else if (AGAIN.test(last.key) && prevAnswer) text = prevAnswer;
         else if (next !== undefined) { if (typeof next === 'object') { if (barged.has(ai)) { ai++; continue; } } else { text = next; ai++; } }
         if (text) {
-          const r = await page.evaluate((t) => window.__rig.say(t, 1200), text);
-          out.answers.push({ to: last.key, said: text, t: r.at - t0, micOpen: r.micOpen, recRunning: r.recRunning });
-          console.log('  ' + ((r.at - t0) / 1000).toFixed(1) + ' s  answer to ' + last.key + ': ' + text + (r.micOpen ? '' : '  (MIC CLOSED)') + (r.recRunning ? '' : '  (RECOGNIZER NOT RUNNING)'));
+          const r = sc.typed ? await page.evaluate((t) => window.__rig.type(t), text) : await page.evaluate((t) => window.__rig.say(t, 1200), text);
+          out.answers.push({ to: last.key, said: text, t: r.at - t0, abs: r.at, micOpen: r.micOpen, recRunning: r.recRunning, ...(sc.typed ? { typed: true } : {}) });
+          console.log('  ' + ((r.at - t0) / 1000).toFixed(1) + ' s  ' + (sc.typed ? 'typed' : 'answer') + ' to ' + last.key + ': ' + text + (sc.typed ? '' : (r.micOpen ? '' : '  (MIC CLOSED)') + (r.recRunning ? '' : '  (RECOGNIZER NOT RUNNING)')));
           prevAnswer = text; answeredAtAgentCount = agent.length;
           if (!midShot && out.answers.length === 2) { midShot = true; await shot('mid-call'); }
         }
@@ -493,11 +570,12 @@ async function runScenario(n) {
     const fin = await page.evaluate((id) => {
       const c = LC.calls[id] || { lines: [] };
       const rec = (S.calls || []).find((r) => r.id === id) || null;
-      return { lines: c.lines, events: window.__lines, rig: { ev: window.__rig.ev, tl: window.__rig.tl, gum: window.__rig.gum, published: window.__rig.published },
+      return { lines: c.lines, events: window.__lines, rig: { ev: window.__rig.ev, tl: window.__rig.tl, gum: window.__rig.gum, published: window.__rig.published, lineRecv: window.__rig.lineRecv, rem: window.__rig.remSegs() },
         rec: rec && { outcome: rec.outcome, channel: rec.channel, handover: rec.handover || (rec.result && rec.result.handover) || null, summary: rec.summary, log: (rec.log || []).map((x) => (x && x.text) || x) },
         ui: (document.querySelector('#sumBox .cl-sum-out') || {}).textContent || '', last: (document.querySelector('#lkLast') || {}).textContent || '' };
     }, out.callId);
     analyse(out, fin, t0, sc);
+    latency(out, fin, t0);
   } catch (err) {
     out.fail.push('run: ' + String(err && err.stack || err).slice(0, 800));
     await shot('error');
@@ -579,6 +657,158 @@ function analyse(out, fin, t0, sc) {
   if (out.mic.gumEchoCancellation.some((x) => x !== true)) out.fail.push('echoCancellation not requested on the microphone: ' + JSON.stringify(out.gum));
 }
 
+/* =================================== latency, per turn =================================== */
+/* A turn: the customer's answer (spoken: from the end of their sound; typed: from the press of Send) to Ria's first
+   sound, and the gaps between her lines until the next answer. Steps, all measured by the page's clock:
+     final   customer sound off -> the page sends the final words (ria.heard)
+     line    words sent -> Ria's next line arrives (ria.line received)
+     sound   line arrives -> her first sound (speechSynthesis onstart of an audible utterance for a browser-spoken
+             line; the first energy on her LiveKit audio track, AnalyserNode, for a recorded line)
+     total   customer sound off (or Send) -> her first sound
+     heard   words sent -> the server's 'heard' call event reaches the page (the server took the turn)
+   Gaps: between the end of one of her lines and the first sound of the next one in the same turn ("line gap"), and
+   between the utterances of one browser-spoken line ("sentence pause"). The opening (before any answer) counts for
+   gaps only. */
+const STEPS = ['final', 'line', 'sound', 'total', 'heard'];
+const STEP_NAMES = { final: 'sound off -> final words sent', line: 'words sent -> ria.line received', sound: 'ria.line -> first Ria sound',
+  total: 'sound off (or Send) -> first Ria sound', heard: 'words sent -> server heard event', lineGap: 'gap between Ria\'s lines (one turn)', sentencePause: 'pause between sentences (one line)' };
+const normWords = (t) => String(t || '').toLowerCase().normalize('NFC').replace(/[^\p{L}\p{N}\p{M}\s]/gu, ' ').split(/\s+/).filter(Boolean);
+
+function latency(out, fin, t0) {
+  const ev = fin.rig.ev, rel = (t) => (t == null ? null : Math.round(t - t0));
+  const lines = (fin.rig.lineRecv || []).map(([t, m], i) => ({ i, recv: t, ...m, words: new Set(normWords(m.speak || '').concat(normWords(m.text))) }));
+  // the script's name of each line (the call's 'line' events carry it; ria.line's key is the line's own id)
+  const named = (fin.events || []).filter((x) => x.ev === 'line' && x.d);
+  for (const l of lines) { const m = named.find((x) => x.d.text === l.text && !x.used); if (m) { m.used = true; l.name = m.d.key; } }
+  // her browser-spoken utterances (audible ones), start and end
+  const utts = [];
+  for (const [t, k, d] of ev) {
+    if (k === 'tts-start' && d && d.audible !== false) utts.push({ start: t, end: null, text: d.text || '' });
+    else if ((k === 'tts-end' || k === 'tts-cancel') && utts.length && utts[utts.length - 1].end == null && !(d && d.audible === false)) utts[utts.length - 1].end = t;
+  }
+  // each utterance belongs to the unvoiced line received before it whose words it shares most (lines keep their order)
+  let prevIdx = 0;
+  for (const u of utts) {
+    const uw = normWords(u.text); let best = null, bestScore = -1;
+    for (const l of lines) {
+      if (l.voiced !== false || l.recv > u.start || l.i < prevIdx) continue;
+      const sc = uw.length ? uw.filter((w) => l.words.has(w)).length / uw.length : 0;
+      if (sc > bestScore + 1e-9) { best = l; bestScore = sc; }
+    }
+    if (!best) continue;
+    // nothing shared: the most recent unvoiced line
+    if (bestScore === 0) best = lines.filter((l) => l.voiced === false && l.recv <= u.start && l.i >= prevIdx).pop() || best;
+    (best.utts = best.utts || []).push(u); prevIdx = best.i;
+  }
+  // recorded lines: energy on her LiveKit track, from the line's arrival (or the end of her previous sound) on
+  const rem = (fin.rig.rem || []).slice().sort((a, b) => a[0] - b[0]);
+  let soundEnd = 0;
+  lines.forEach((l, j) => {
+    if (l.voiced === false) {
+      if (l.utts && l.utts.length) { l.soundStart = l.utts[0].start; l.soundEnd = l.utts[l.utts.length - 1].end || l.utts[l.utts.length - 1].start; }
+    } else {
+      const from = Math.max(l.recv - 300, soundEnd);
+      const nxt = lines[j + 1];
+      const segs = rem.filter((s) => s[0] >= from && (!nxt || nxt.recv <= l.recv + 50 || s[0] < Math.max(nxt.recv, from + 1)));
+      if (segs.length) { l.soundStart = segs[0][0]; l.soundEnd = segs[segs.length - 1][1]; l.remSegs = segs.length; }
+    }
+    if (l.soundEnd) soundEnd = l.soundEnd;
+  });
+  const published = fin.rig.published || [];
+  const heardEvts = (fin.events || []).filter((x) => x.ev === 'heard');
+  const answers = out.answers || [];
+  const turns = [];
+  const firstAnswerAt = answers.length ? answers[0].abs : Infinity;
+  turns.push({ n: 0, kind: 'opening', lines: lines.filter((l) => l.recv < firstAnswerAt) });
+  answers.forEach((a, k) => {
+    const nextAt = k + 1 < answers.length ? answers[k + 1].abs : Infinity;
+    const t = { n: k + 1, kind: a.typed ? 'typed' : a.barge ? 'barge-in' : 'spoken', said: a.said, to: a.to };
+    if (a.typed) t.custEnd = a.abs;
+    else { const se = ev.find(([tt, kk]) => kk === 'sound-cust' && tt >= a.abs); t.custEnd = se ? se[0] : a.abs + 1200; }
+    const sent = published.find(([tt, topic, body]) => topic === 'ria.heard' && tt >= a.abs - 5 && body && String(body.text || '').trim() === String(a.said).trim());
+    t.sent = sent ? sent[0] : null;
+    const from = t.sent || t.custEnd;
+    const he = heardEvts.find((x) => x.t >= from - 5 && x.t < nextAt); t.heardEvt = he ? he.t : null;
+    t.lines = lines.filter((l) => l.recv >= from && l.recv < nextAt);
+    const first = t.lines[0];
+    t.firstLine = first ? first.recv : null;
+    t.firstSound = first && first.soundStart ? first.soundStart : null;
+    t.firstVoiced = first ? first.voiced !== false : null;
+    t.ms = {
+      final: t.sent != null && !a.typed ? t.sent - t.custEnd : null,
+      line: t.sent != null && t.firstLine != null ? t.firstLine - t.sent : null,
+      sound: t.firstLine != null && t.firstSound != null ? t.firstSound - t.firstLine : null,
+      total: t.firstSound != null ? t.firstSound - t.custEnd : null,
+      heard: t.sent != null && t.heardEvt != null ? t.heardEvt - t.sent : null,
+    };
+    if (a.typed) t.ms.final = t.sent != null ? t.sent - t.custEnd : null;
+    turns.push(t);
+  });
+  for (const t of turns) {
+    t.gaps = [];
+    for (let j = 1; j < t.lines.length; j++) {
+      const a = t.lines[j - 1], b = t.lines[j];
+      if (a.soundEnd && b.soundStart) t.gaps.push({ from: a.name || a.key, to: b.name || b.key, ms: b.soundStart - a.soundEnd, fromVoiced: a.voiced !== false, toVoiced: b.voiced !== false });
+    }
+    t.sentencePauses = [];
+    for (const l of t.lines) for (let j = 1; l.utts && j < l.utts.length; j++) if (l.utts[j - 1].end) t.sentencePauses.push({ key: l.key, ms: l.utts[j].start - l.utts[j - 1].end });
+    t.maxGap = t.gaps.length ? Math.max(...t.gaps.map((g) => g.ms)) : null;
+  }
+  out.latency = {
+    turns: turns.map((t) => ({
+      n: t.n, kind: t.kind, said: t.said, to: t.to,
+      custEnd: rel(t.custEnd), sent: rel(t.sent), heardEvt: rel(t.heardEvt), firstLine: rel(t.firstLine), firstSound: rel(t.firstSound), firstVoiced: t.firstVoiced,
+      ms: t.ms, maxGap: t.maxGap, gaps: t.gaps, sentencePauses: t.sentencePauses,
+      path: out.typed ? 'typed' : 'spoken',
+      lines: t.lines.map((l) => ({ key: l.key, name: l.name, seq: l.seq, voiced: l.voiced !== false, recv: rel(l.recv), soundStart: rel(l.soundStart), soundEnd: rel(l.soundEnd), utterances: l.utts ? l.utts.length : 0, remSegs: l.remSegs || 0 })),
+    })),
+  };
+  out.latency.stats = latStats([out]);
+}
+
+function pct(xs, p) { const a = xs.filter((x) => x != null).sort((x, y) => x - y); if (!a.length) return null; return a[Math.min(a.length - 1, Math.max(0, Math.ceil((p / 100) * a.length) - 1))]; }
+function latStats(scs, filter) {
+  const turns = scs.flatMap((s) => (s.latency ? s.latency.turns : [])).filter((t) => t.n > 0 && (!filter || filter(t)));
+  const allTurns = scs.flatMap((s) => (s.latency ? s.latency.turns : [])).filter((t) => !filter || filter(t));
+  const st = {};
+  for (const k of STEPS) { const v = turns.map((t) => t.ms[k]).filter((x) => x != null); st[k] = { n: v.length, median: pct(v, 50), p90: pct(v, 90), max: v.length ? Math.max(...v) : null }; }
+  const gaps = allTurns.flatMap((t) => t.gaps.map((g) => g.ms));
+  st.lineGap = { n: gaps.length, median: pct(gaps, 50), p90: pct(gaps, 90), max: gaps.length ? Math.max(...gaps) : null, over300: gaps.filter((g) => g > 300).length };
+  const sp = allTurns.flatMap((t) => t.sentencePauses.map((g) => g.ms));
+  st.sentencePause = { n: sp.length, median: pct(sp, 50), p90: pct(sp, 90), max: sp.length ? Math.max(...sp) : null };
+  return st;
+}
+function latTable() {
+  const cols = [];
+  for (const s of Object.values(result.scenarios)) if (s.latency) cols.push(['S' + s.n, latStats([s])]);
+  const all = Object.values(result.scenarios);
+  cols.push(['spoken', latStats(all, (t) => t.path === 'spoken')]);
+  cols.push(['typed', latStats(all, (t) => t.path === 'typed')]);
+  cols.push(['ALL', latStats(all)]);
+  result.latency = Object.fromEntries(cols);
+  const f = (x) => (x == null ? '-' : String(Math.round(x)));
+  const W = 40, C = 16;
+  const L = ['Latency per turn, ms: median / p90 (n)  [p90 = nearest rank; with few turns it is the slowest one]',
+    'step'.padEnd(W) + cols.map(([n]) => n.padStart(C)).join('')];
+  for (const k of [...STEPS, 'lineGap', 'sentencePause']) {
+    L.push(STEP_NAMES[k].padEnd(W) + cols.map(([, st]) => (f(st[k].median) + ' / ' + f(st[k].p90) + ' (' + st[k].n + ')').padStart(C)).join(''));
+  }
+  L.push('line gaps > 300 ms'.padEnd(W) + cols.map(([, st]) => String(st.lineGap.over300).padStart(C)).join(''));
+  L.push('');
+  for (const s of Object.values(result.scenarios)) {
+    if (!s.latency) continue;
+    L.push('S' + s.n + ' ' + s.title);
+    for (const t of s.latency.turns) {
+      if (t.n === 0) { if (t.gaps.length) L.push('   opening  gaps ' + t.gaps.map((g) => g.from + '->' + g.to + ' ' + g.ms).join(', ')); continue; }
+      L.push('   #' + t.n + ' ' + t.kind.padEnd(8) + ' "' + String(t.said).slice(0, 26) + '"'.padEnd(1) + '  final ' + f(t.ms.final) + '  line ' + f(t.ms.line) + '  sound ' + f(t.ms.sound) +
+        (t.firstVoiced ? ' (recorded)' : ' (browser)') + '  TOTAL ' + f(t.ms.total) + '  heardEvt ' + f(t.ms.heard) +
+        (t.gaps.length ? '  gaps ' + t.gaps.map((g) => g.from + '->' + g.to + ' ' + g.ms).join(', ') : '') +
+        (t.sentencePauses.length ? '  sentence pauses ' + t.sentencePauses.map((g) => g.ms).join(',') : ''));
+    }
+  }
+  return L.join('\n');
+}
+
 function summaryText() {
   const L = [];
   for (const s of Object.values(result.scenarios)) {
@@ -602,9 +832,11 @@ for (const n of PICK) {
   await runScenario(n);
 }
 result.pass = Object.values(result.scenarios).every((s) => s.pass);
+const lat = latTable();
 writeFileSync(DIR + '/result.json', JSON.stringify(result, null, 2));
-const sum = summaryText();
+const sum = summaryText() + '\n' + lat + '\n';
 writeFileSync(DIR + '/summary.txt', sum);
+writeFileSync(DIR + '/latency.txt', lat + '\n');
 console.log('\n' + sum);
 console.log((result.pass ? 'ALL PASSED' : 'SOME SCENARIOS FAILED') + ' -> ' + DIR + '/result.json');
 process.exitCode = result.pass ? 0 : 1;

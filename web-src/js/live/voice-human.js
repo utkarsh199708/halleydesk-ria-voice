@@ -15,10 +15,14 @@
       changes later does not change her voice mid-call); the person's own choice on the call stage wins.
    2. The words. Amounts are said the way a person says them ("16,600 rupees", "1 lakh 44 thousand 170 rupees"),
       a registration number or the last digits of one are read digit by digit, "AI" is read as the letters A.I.
-   3. The rhythm. The line is spoken a sentence at a time with a short pause between sentences (a long sentence
-      is split at its commas), at a pace tuned to the kind of voice: natural voices at their own pace, older
-      voices a little slower. Short pieces also avoid Chrome's habit of stopping a long utterance after about
-      15 seconds; speechSynthesis.resume() is called while she speaks for the same reason.
+   3. The rhythm. The line is spoken as ONE utterance, so the voice keeps its own sentence rhythm and an online
+      voice (Edge's natural voices fetch their audio over the network for each utterance) is asked once per line.
+      Only a line longer than VH_MAX_CHUNK characters is cut, at its sentence ends (a sentence that alone is too
+      long at its commas), with no pause added between the pieces: Chrome stops some voices after about 15
+      seconds of one utterance, and speechSynthesis.resume() is called while she speaks for the same reason.
+      The pace is tuned to the kind of voice: natural voices at their own pace, older voices a little slower.
+   4. The first word. vhWarm asks the voice for a silent utterance (volume 0, a lone full stop) when the call
+      joins, so an online voice has its connection open before her first line; it says nothing and is not a line.
 
    Hinglish (hg): the caption is in Roman letters, but the server sends each script line's spoken form in
    Devanagari (ria.line `speak`, `speakLang` hi-IN), so Hinglish is spoken by the same Hindi voice as Hindi:
@@ -34,10 +38,12 @@
    ===================================================================== */
 const VH_NAMES = { en: 'English', hg: 'Hinglish', hi: 'Hindi', ta: 'Tamil' };
 const VH_RUPEES = { en: ['rupee', 'rupees'], hg: ['rupaya', 'rupaye'], hi: ['रुपया', 'रुपये'], ta: ['ரூபாய்', 'ரூபாய்'] };
-/* a sentence longer than this is split at its commas (Chrome stops some voices after about 15 seconds) */
-const VH_MAX_CHUNK = 160;
-/* pauses after a piece, in ms: a person breathes between sentences, a little longer after a question */
-const VH_PAUSE = { sentence: 200, question: 240, clause: 60 };
+/* a line longer than this is spoken in pieces cut at sentence ends (Chrome stops some voices after about 15
+   seconds of one utterance); a line up to this length is one utterance */
+const VH_MAX_CHUNK = 220;
+/* the warm-up: what it says (a lone full stop, at volume 0: nothing to hear) and how long it may take at most */
+const VH_WARM_TEXT = '.';
+const VH_WARM_MAX_MS = 4000;
 const VH_RESUME_MS = 4000;
 const VH_VOICES_WAIT_MS = 1500;
 const VH_ABBR = new Set(['mr', 'mrs', 'ms', 'dr', 'rs', 'no', 'st', 'vs', 'sr', 'jr', 'smt', 'shri', 'etc']);
@@ -197,17 +203,22 @@ function vhClauses(s, max) {
   });
   return fin;
 }
-/* what is spoken, one piece at a time, with the pause after each */
+/* what is spoken: the whole line as one piece when it is up to `max` characters, else pieces of whole sentences
+   of at most `max` characters (a sentence longer than that cut at its commas); no pause between pieces */
 function vhChunks(text, lang, max) {
-  const lim = max || VH_MAX_CHUNK, out = [];
-  vhSentences(vhSpeechText(text, lang)).forEach(s => {
-    const parts = vhClauses(s.text, lim);
-    parts.forEach((p, i) => {
-      const lastPart = i === parts.length - 1;
-      out.push({ text: p, pause: !lastPart ? VH_PAUSE.clause : s.end === '?' ? VH_PAUSE.question : VH_PAUSE.sentence });
+  const lim = max || VH_MAX_CHUNK, t = vhSpeechText(text, lang);
+  if (!t) return [];
+  if ([...t].length <= lim) return [{ text: t }];
+  const out = [];
+  let cur = '';
+  vhSentences(t).forEach(s => {
+    vhClauses(s.text, lim).forEach(p => {
+      const next = cur ? cur + ' ' + p : p;
+      if ([...next].length <= lim) cur = next;
+      else { if (cur) out.push({ text: cur }); cur = p; }
     });
   });
-  if (out.length) out[out.length - 1].pause = 0;
+  if (cur) out.push({ text: cur });
   return out;
 }
 /* the one-line note on the call stage. used: [{ lang, name, quality, caption }] (name '' when the browser has no
@@ -240,7 +251,7 @@ function vhNoteText(used, edge, who) {
 }
 
 /* ---------- speaking (needs the page) ---------- */
-const VH = { current: null, cancelledAt: 0, waiting: [] };
+const VH = { current: null, cancelledAt: 0, waiting: [], warm: null };
 function vhApi() { return typeof window !== 'undefined' && window.speechSynthesis && window.SpeechSynthesisUtterance ? window.speechSynthesis : null; }
 function vhVoices() { const t = vhApi(); try { return (t && t.getVoices()) || []; } catch (e) { return []; } }
 function vhIsEdge() { return typeof navigator !== 'undefined' && /\bEdg\//.test(navigator.userAgent || ''); }
@@ -284,7 +295,35 @@ function vhStop() {
   const t = vhApi(); if (!t) return;
   try { if (t.speaking || t.pending) { t.cancel(); VH.cancelledAt = Date.now(); } } catch (e) { /* nothing to stop */ }
 }
-/* Speaks the line a piece at a time. Returns a handle { cancel(), voice, done } at once (null without speech
+/* The voice warmed up when a call joins: one silent utterance (volume 0, a lone full stop) in the voice her lines
+   in `lang` will use, so an online voice (Edge's natural voices, Google's in Chrome) opens its connection before
+   her first line instead of during it. It says nothing, so her first words are still her first line (the AI
+   assistant sentence); it is not a line, so the server is not told about it and the microphone is not paused.
+   Not done when something is already being said. A line that comes meanwhile is queued behind it by the browser
+   (cancelling it could drop the connection being opened). Returns { done } or null. */
+function vhWarm(lang) {
+  const tts = vhApi(); if (!tts || VH.warm || VH.current) return null;
+  try { if (tts.speaking || tts.pending) return null; } catch (e) { return null; }
+  const w = { done: false, u: null, voice: null, timer: 0 };
+  VH.warm = w;
+  const end = () => { if (w.done) return; w.done = true; clearTimeout(w.timer); if (VH.warm === w) VH.warm = null; };
+  vhWhenVoices(() => {
+    if (w.done) return;
+    /* a line began first: it opens the voice itself */
+    if (VH.current) { end(); return; }
+    const v = vhPickVoice(lang);
+    if (!v) { end(); return; }
+    const u = new window.SpeechSynthesisUtterance(VH_WARM_TEXT);
+    u.voice = v; u.lang = v.lang; u.volume = 0; u.rate = 1; u.pitch = 1;
+    u.onend = end; u.onerror = end;
+    /* kept on the handle: Chrome drops the events of an utterance that is no longer referenced */
+    w.u = u; w.voice = v;
+    w.timer = setTimeout(end, VH_WARM_MAX_MS);
+    try { tts.speak(u); } catch (e) { end(); }
+  });
+  return w;
+}
+/* Speaks the line, as one utterance (vhChunks). Returns a handle { cancel(), voice, done } at once (null without speech
    synthesis); onvoice(handle) once the voice is chosen (handle.voice, null when the browser has none for the
    language; handle.caption true when the caption is read instead, see below), onstart(handle) when the first
    piece starts, onend(handle) when the last one ends or speaking fails (handle.error), never after cancel().
@@ -324,7 +363,7 @@ function vhSpeak(text, lang, o) {
     const go = () => {
       if (settled) return; settled = true; clearTimeout(h.watch);
       if (h.cancelled || h.done) return;
-      if (c.pause > 0) h.timer = setTimeout(() => next(i + 1), c.pause); else next(i + 1);
+      next(i + 1);
     };
     u.onstart = () => { if (!h.started && !h.cancelled) { h.started = true; if (opts.onstart) opts.onstart(h); } };
     u.onend = go;

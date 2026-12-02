@@ -50,6 +50,10 @@ export interface SessionTuning extends ListenerTuning {
   farEndStartMs: number;
   /** and how long to wait, after the estimate, for the far end to finish a line it has started, ms */
   farEndMaxMs: number;
+  /** words drive the turn (a far end that sends the customer's words, read by the browser's speech to text): when the
+      time to answer is up just as the customer stopped making sound, how long to wait for their words before Ria
+      takes it as silence, ms */
+  wordsGraceMs: number;
 }
 
 /** where the last line the far end was asked to speak itself is */
@@ -66,6 +70,9 @@ export interface FarEndVoice {
   lastLine(): FarEndLine;
   /** cb is called on every change; the function returned stops the calls */
   onChange(cb: () => void): () => void;
+  /** cb is called when the customer's final words arrive from the far end (they are on the bus the speech to text
+      reads already); while anyone listens, the far end sends no sound in place of typed words */
+  onWords?(cb: (w: { source: 'speech' | 'typed' }) => void): () => void;
 }
 
 export const SESSION_DEFAULTS: SessionTuning = {
@@ -94,6 +101,7 @@ export const SESSION_DEFAULTS: SessionTuning = {
   respondTimeoutMs: 12_000,
   farEndStartMs: 3_000,
   farEndMaxMs: 15_000,
+  wordsGraceMs: 1_500,
 };
 
 export type SessionEventType = 'line' | 'heard' | 'state';

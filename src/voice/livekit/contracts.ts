@@ -25,7 +25,8 @@ export interface LiveKitSettings {
 
 export const RIA_IDENTITY = 'ria';
 export const CUSTOMER_IDENTITY = 'customer';
-/** the data topic on which the customer's browser sends the words it recognised or the person typed */
+/** the data topic on which the customer's browser sends the words it recognised or the person typed. A message is a
+    FINAL result: in offline speech the call session takes it as the customer's turn at once. */
 export const HEARD_TOPIC = 'ria.heard';
 /** the data topic on which Ria's side tells the browser what she is saying (for captions) */
 export const LINE_TOPIC = 'ria.line';
@@ -56,11 +57,15 @@ export interface LineMessage {
   text: string; lang: LangCode; voiced?: boolean; speak?: string; speakLang?: string;
   /** set by the carrier on every line it sends, unique in the call: the browser names the line by it on VOICE_TOPIC */
   key?: string;
+  /** set by the carrier with the key: 1, 2, 3 ... in the order the lines are sent in the call. All the unvoiced lines of
+      a turn are sent at once; the browser says them in seq order, back to back (see VoiceMessage). */
+  seq?: number;
 }
 
 /** what the customer's browser sends on VOICE_TOPIC, JSON-encoded: it started ('speaking') or finished ('done')
     speaking a line itself. `key` is the LineMessage's key when the browser has it; `at` is the browser's own clock
-    (ms since the epoch), for diagnostics only. */
+    (ms since the epoch), for diagnostics only. The browser may report every line, or only 'speaking' for the first of
+    the lines it has queued and 'done' for the last: 'done' with the key of the last line sent means all are spoken. */
 export interface VoiceMessage { state: 'speaking' | 'done'; key?: string; at?: number }
 
 /** what the browser needs to join a call */
