@@ -148,6 +148,64 @@ describe('following the customer\'s language', () => {
   });
 });
 
+describe('a language the customer asked for holds', () => {
+  it('Hindi-family answers right after asking for English do not move the call; two clear ones in a row after that do', async () => {
+    const r = await run([
+      { text: 'English please', english: 'switch to en', lang: 'en' },
+      { text: 'haan main bol raha hoon', english: 'yes', lang: 'hg' }, // 1st answer after the request: held
+      { text: 'renew kar do', english: 'renew', lang: 'hg' }, // 2nd: held
+      { text: 'WhatsApp pe bhej do', english: 'whatsapp', lang: 'hg' }, // 3rd, and still Hinglish: she follows
+    ], { lang: 'hg' });
+    expect(r.reasons).toEqual(['en:asked', 'hg:spoke']);
+    expect(r.calls.indexOf('setLang:hg')).toBeGreaterThan(r.calls.indexOf('handle:renew'));
+    expect(r.calls.indexOf('setLang:hg')).toBeLessThan(r.calls.indexOf('handle:wa'));
+  });
+
+  it('after the hold, one answer in another language is not enough: it takes two in a row', async () => {
+    const r = await run([
+      { text: 'English please', english: 'switch to en', lang: 'en' },
+      { text: 'yes speaking', english: 'yes', lang: 'en' },
+      { text: 'please renew it', english: 'renew', lang: 'en' },
+      { text: 'WhatsApp pe bhej do', english: 'whatsapp', lang: 'hg' }, // one Hinglish answer: stays English
+    ], { lang: 'hg' });
+    expect(r.reasons).toEqual(['en:asked']);
+    expect(r.report.langsUsed).toEqual(['hg', 'en']);
+  });
+
+  it('without a request the call follows at once, as the agent says', async () => {
+    const r = await run([
+      { text: 'yes I am speaking', english: 'yes', lang: 'en' },
+      { text: 'haan renew kar do', english: 'renew', lang: 'hg' },
+      { text: 'whatsapp', english: 'whatsapp', lang: 'en' },
+    ], { lang: 'hg' });
+    expect(r.reasons).toEqual(['en:spoke', 'hg:spoke']);
+  });
+
+  it('asking for the language the call is already in holds it too', async () => {
+    const r = await run([
+      { text: 'English please', english: 'switch to en', lang: 'en' },
+      { text: 'haan main bol raha hoon', english: 'yes', lang: 'hg' },
+      { text: 'renew', english: 'renew', lang: 'en' },
+      { text: 'whatsapp', english: 'whatsapp', lang: 'en' },
+    ]);
+    expect(r.reasons).toEqual([]);
+    expect(r.switches).toEqual([]);
+  });
+
+  it('English written in Devanagari (a recogniser still in hi-IN) is read as English after asking for English', async () => {
+    const r = await run([
+      { text: 'टॉक टू मी इन इंग्लिश', english: 'switch to en', lang: 'hi' },
+      { text: 'सो टेल मी व्हाट इस थे मैटर', english: 'yes', lang: 'hi' },
+      { text: 'यस प्लीज़ रिन्यू इट', english: 'renew', lang: 'en' },
+      { text: 'व्हाय वेयर यू नॉट लिसनिंग टू में', english: 'whatsapp', lang: 'hi' },
+    ], { lang: 'hg' });
+    expect(r.reasons).toEqual(['en:asked']);
+    // the words were understood in English, with their language corrected
+    const heard = r.rig.events.filter((e) => e.type === 'heard').map((e) => (e.data as { lang: string }).lang);
+    expect(heard).toEqual(['hi', 'en', 'en', 'en']);
+  });
+});
+
 describe('the agent setting "Follow the customer\'s language"', () => {
   const agent = (follow?: string): ResolvedAgent => {
     const config = promptedConfig({ overview: { mode: 'scripted', name: 'Motor renewals', purpose: 'renewals' }, ...(follow ? { conversation: { followLanguage: follow } as never } : {}) });

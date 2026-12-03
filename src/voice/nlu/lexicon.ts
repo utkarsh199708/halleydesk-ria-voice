@@ -251,6 +251,15 @@ export const DEVANAGARI_WORDS: Record<string, string> = {
   'सुन': 'sun', 'सुनिए': 'suniye', 'कहिए': 'kahiye', 'टाइम': 'time', 'फ्री': 'free', 'ड्राइव': 'drive', 'ट्रेन': 'train',
   'इंटरेस्टेड': 'interested', 'ज़रूरत': 'zarurat', 'ईमेल': 'email', 'मेल': 'mail', 'शेयर': 'share', 'कोटेशन': 'quotation', 'कोट': 'quote', 'ऑप्शन': 'option', 'ऑप्शंस': 'options',
   'साफ': 'saaf', 'सी': 'si', 'सा': 'sa', 'चोरी': 'chori', 'स्क्रैप': 'scrap', 'ट्रांसफर': 'transfer', 'वाले': 'wale', 'एडवाइजर': 'advisor', 'सलाह': 'salah', 'आएगी': 'aayegi', 'आएंगे': 'aayenge', 'आने': 'aane',
+  // repair: "आप सुन नहीं रही", "एक मिनट रुको", "फिर से बोलिए", "समझ नहीं आया", "धीरे बोलिए", "आवाज़ आ रही है?"
+  'सुनो': 'suno', 'सुनिये': 'suniye', 'सुनिएगा': 'suniyega', 'सुनती': 'sunti', 'सुनते': 'sunte', 'सुनता': 'sunta', 'सुना': 'suna', 'सुनी': 'suni', 'सुनाई': 'sunai',
+  'सुनना': 'sunna', 'सुनाओ': 'sunao', 'सुनाइए': 'sunaiye', 'लो': 'lo', 'लीजिए': 'lijiye', 'लीजिये': 'lijiye',
+  'रुको': 'ruko', 'रुकिए': 'rukiye', 'रुकिये': 'rukiye', 'रुक': 'ruk', 'जाओ': 'jao', 'जाइए': 'jaiye', 'जाइये': 'jaiye', 'जरा': 'zara', 'ज़रा': 'zara', 'पल': 'pal',
+  'समझ': 'samajh', 'समझा': 'samjha', 'समझी': 'samjhi', 'समझे': 'samjhe', 'समझाइए': 'samjhaiye', 'समझाओ': 'samjhao', 'आया': 'aaya', 'आ': 'aa', 'आता': 'aata', 'आती': 'aati',
+  'मतलब': 'matlab', 'धीरे': 'dheere', 'धीमे': 'dheeme', 'आराम': 'aaram', 'आहिस्ता': 'aahista', 'आवाज': 'awaaz', 'आवाज़': 'awaaz', 'वहाँ': 'wahan', 'वहां': 'wahan',
+  'बोला': 'bola', 'बोली': 'boli', 'बोले': 'bole', 'बोलना': 'bolna', 'बोलने': 'bolne', 'बोलती': 'bolti', 'बोलते': 'bolte', 'कह': 'keh', 'कहो': 'kaho', 'बताया': 'bataya',
+  'चुप': 'chup', 'रहो': 'raho', 'रहिए': 'rahiye', 'रहिये': 'rahiye', 'बीच': 'beech', 'पहुंच': 'pahunch', 'बताना': 'batana', 'मैने': 'maine', 'तुम': 'tum', 'तुमने': 'tumne',
+  'क्यूँ': 'kyun', 'गयीं': 'gayi', 'गईं': 'gayi', 'चली': 'chali', 'लगातार': 'lagatar', 'सिर्फ': 'sirf', 'अरे': 'arre',
 };
 
 /** Hindi hour words before "baje" ("char baje" is 4 o'clock); kept apart from NUMBER_WORDS because "do" is also English */
@@ -304,4 +313,12 @@ export const DEVANAGARI_ENGLISH: Record<string, string> = {
   'एजेंट': 'agent', 'रियल': 'real', 'रोबोट': 'robot', 'मशीन': 'machine', 'नेवर': 'never', 'अगेन': 'again', 'एनी': 'any', 'एनीमोर': 'anymore',
   'जस्ट': 'just', 'ओनली': 'only', 'ऑल्सो': 'also', 'इंश्योरेंस': 'insurance', 'इन्शुरन्स': 'insurance', 'क्लेम': 'claim', 'कार्ड': 'card',
   'बैंक': 'bank', 'ओटीपी': 'otp', 'इंग्लिश': 'english', 'हिंदी': 'hindi', 'हिन्दी': 'hindi', 'लैंग्वेज': 'language', 'स्किप': 'skip',
+  // repair and small talk ("व्हाय वेयर यू नॉट लिसनिंग टू में", "वेट अ मिनट", "कैन यू हियर मी", "सो टेल मी व्हाट इस द मैटर")
+  'लिसन': 'listen', 'लिसनिंग': 'listening', 'लिसिनिंग': 'listening', 'लिशनिंग': 'listening', 'लिस्निंग': 'listening', 'लिसेन': 'listen',
+  'वेयर': 'were', 'वेट': 'wait', 'वेइट': 'wait', 'होल्ड': 'hold', 'हैंग': 'hang', 'रिपीट': 'repeat', 'पार्डन': 'pardon',
+  'स्लो': 'slow', 'स्लोली': 'slowly', 'स्लोवली': 'slowly', 'फास्ट': 'fast', 'डाउन': 'down', 'अंडरस्टैंड': 'understand', 'अंडरस्टेंड': 'understand',
+  'अंडरस्टूड': 'understood', 'मीन': 'mean', 'मीनिंग': 'meaning', 'कन्फ्यूज्ड': 'confused', 'कंफ्यूज्ड': 'confused', 'कन्फ्यूज़': 'confuse', 'कंफ्यूज': 'confuse',
+  'हियरिंग': 'hearing', 'मैटर': 'matter', 'प्रॉब्लम': 'problem', 'प्रोब्लम': 'problem', 'लाइन': 'line', 'वॉइस': 'voice', 'वॉयस': 'voice', 'क्लियर': 'clear',
+  'ऑडिबल': 'audible', 'एक्सक्यूज़': 'excuse', 'एक्सक्यूज': 'excuse', 'इंटरप्ट': 'interrupt', 'फिनिश': 'finish', 'स्टिल': 'still', 'ईवन': 'even',
+  'रियली': 'really', 'एक्सप्लेन': 'explain', 'सेड': 'said', 'टोल्ड': 'told', 'सेकंड्स': 'seconds', 'मिनट्स': 'minutes', 'एनीवन': 'anyone', 'ब्रेकिंग': 'breaking',
 };

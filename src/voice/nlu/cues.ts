@@ -15,8 +15,9 @@ export interface Cue {
   /** the score an offered option gets from this cue (0.7 a hint, 0.8 an ordinary answer, 0.9+ a specific question) */
   s: number;
   re: RegExp;
-  /** not a hit when the words just before or after say "not" ("renew nahi karna", "do not want WhatsApp") */
-  neg?: boolean;
+  /** not a hit when the words just before or after say "not" ("renew nahi karna", "do not want WhatsApp"); 'strict':
+      only "not"/"nahi" right next to it, so "no, I already renewed" is still a hit */
+  neg?: boolean | 'strict';
   /** not a hit when the answer also says this ("already done through the dealer" is not the dealer objection) */
   unless?: RegExp;
 }
@@ -61,6 +62,8 @@ export const BEATS: Readonly<Record<string, readonly string[]>> = {
 };
 
 const r = (s: string) => new RegExp(s);
+/** "renew nahi kiya", "not renewed yet", "abhi tak nahi karwaya": the renewal has not happened */
+const NOT_DONE = /\b(?:renew\w*|karwa\w*|kara\w*|policy|insurance)\s+(?:abhi\s+tak\s+|still\s+|yet\s+)?(?:nahi|nahin|not)\b|\b(?:not|never)\s+(?:yet\s+|been\s+)?(?:renewed|done)\b|\b(?:nahi|nahin)\s+(?:kiya|karwaya|karaya|kara|hua|hui|karwai|karayi)\b/;
 const NEAR = (a: string, b: string, n = 30) => r('\\b(?:' + a + ')\\b.{0,' + n + '}\\b(?:' + b + ')\\b|\\b(?:' + b + ')\\b.{0,' + n + '}\\b(?:' + a + ')\\b');
 
 /* word groups */
@@ -149,7 +152,8 @@ export const CUES: Cue[] = [
   { id: 'me', s: 0.82, re: r('\\b(?:speaking|bol (?:raha|rahi|rahe) (?:hoon|hu|hun|hai|hain)|main hi|mai hi|me hi|myself|this is (?:he|she|him|her|me)|it is me|that is me|haan wahi|wahi (?:hoon|hu|hun)|(?:haan|han|ha|ji|yes) (?:main|mai) (?:hi )?(?:hoon|hu|hun|bol)|naan than|naan dhaan|nan than)\\b'), unless: /\b(?:who|kaun|kon|kahan|kaha|kidhar|kis|which|where|his|her|unka|unki|unke|uska|uski|wife|husband|son|daughter|beta|beti|father|mother|papa|mummy|bhai|brother|sister|hindi|english|tamil|language|can not|not)\b/ },
   { id: 'family', s: 0.88, re: r('\\b(?:his|her|unka|unki|unke|uska|uski|uske)\\s+(?:wife|husband|son|daughter|beta|beti|bhai|brother|sister|mother|father|mummy|papa|maa|bahu|relative|friend|driver|secretary|assistant|colleague|patni|pati)\\b|\\b(?:he|she|woh|vo|wo|papa|mummy|husband|wife|sahab|saab|madam)\\b.{0,20}\\b(?:not (?:at )?home|not here|not available|not in|out of (?:station|town|city)|gone out|went out|is out|bahar|ghar (?:pe|par|mein|me) nahi|nahi (?:hai|hain)|so (?:rahe|rahi|raha)|sleeping|bathroom|nahaa|naha (?:rahe|rahi)|busy (?:hai|hain)|office (?:gaye|gayi|gaya)|driving|travel\\w*|gaon|village|hospital)\\b') },
   { id: 'family', s: 0.86, re: r('\\b(?:not at home|not available|out of station|ghar (?:pe|par|mein|me) nahi|abhi nahi hain|bahar gaye|bahar gayi|office gaye|so rahe hain)\\b') },
-  { id: 'wrongnum', s: 0.92, re: r('\\b(?:wrong number|galat number|number galat|rong number|no one by that name|nobody by that name|no such person|koi nahi rehta|koi nahi rehti|is naam (?:ka|ki|se) koi|aisa koi|aise koi|do not know (?:any|this|who|him|her)|not know (?:any|this) (?:person|guy|lady|one)|you have the wrong|galat jagah|galat (?:call|phone)|nahi jaanta|nahi jaanti|nahi janta|nahi janti|yahan koi nahi|aap galat)\\b') },
+  { id: 'wrongnum', s: 0.92, re: r('\\b(?:wrong number|galat number|number galat|rong number|no one by that name|nobody by that name|no such person|koi nahi rehta|koi nahi rehti|is naam (?:ka|ki|se) koi|aisa koi|aise koi|do not know (?:any|this|who|him|her)|not know (?:any|this) (?:person|guy|lady|one)|you have the wrong|galat jagah|galat (?:call|phone)|nahi jaanta|nahi jaanti|nahi janta|nahi janti|yahan koi nahi|aap galat|thappana number|thappu number|thappaana number|thavarana number|rong no|wrong no)\\b') },
+  { id: 'wrongnum', s: 0.92, re: /(?:தப்பான|தவறான|ராங்) நம்பர்/u },
 
   { id: 'go', s: 0.8, re: r('\\b(?:go ahead|tell me|go on|carry on|continue|bolo|boliye|bataiye|batao|batayiye|kahiye|suniye|sun (?:raha|rahi|rahe)|haan bolo|yes tell|what is it|kya baat hai|kya kaam hai|kya hai bolo|time hai|have time|have a minute|got a minute|i am listening|ok tell|go for it|i am free|free hoon|free hu)\\b'), neg: true, unless: r('\\b(?:' + LATER + ')\\b') },
   { id: 'busy', s: 0.85, re: r('\\b(?:' + LATER + '|gaadi chala|gadi chala|bike chala|drive kar|office (?:mein|me|main) (?:hoon|hu|hun)|kaam (?:mein|me|main) (?:hoon|hu|hun)|khana kha|travel(?:ling)?|train (?:mein|me)|in the middle|hospital (?:mein|me)|bahar (?:hoon|hu|hun)|outside right now|on the road|road pe)\\b') },
@@ -161,17 +165,28 @@ export const CUES: Cue[] = [
   { id: 'price', s: 0.84, re: r('\\b(?:too (?:much|high|costly|expensive)|very (?:high|costly|expensive)|so (?:high|costly|expensive)|bahut (?:zyada|jyada|jada|mehenga|mehnga|mahenga|paisa|paise|high)|kaafi (?:zyada|jyada|mehenga)|mehenga|mehnga|mahenga|mehengi|mahengi|expensive|costly|zyada (?:hai|lag|ho)|jyada (?:hai|lag)|can not afford|afford nahi|budget (?:nahi|se bahar|kam|is low|issue|problem)|kam (?:karo|kar do|kijiye|kar dijiye|ho sakta|hoga)|cheaper|sasta|saste|sasti|less (?:expensive|price)|lower (?:price|premium)|last year (?:it was|i paid|was) (?:less|lower|cheaper|only)|pichle saal (?:kam|sasta|itna nahi)|high (?:hai|lag)|rate (?:zyada|high|jyada)|premium (?:zyada|high|is high|jyada)|out of (?:my )?budget)\\b'), unless: /\b(?:cheaper|cheapest|sasta|sasti|saste|lower|lowest|kam)\b.{0,12}\b(?:one|wala|wali|vala|option|plan|quote)\b|\bthe (?:cheaper|cheapest)\b/ },
   { id: 'discount', s: 0.88, re: r('\\b(?:discount|dicount|discunt|chhoot|chhut|concession|cashback|cash back|best price|better price|final price|last price|aur kam|thoda kam|kuch kam|kam ho sakta|kam kar\\w*|reduce|negotiate|adjust|any offer|koi offer|offer hai)\\b') },
 
-  { id: 'elsewhere', s: 0.9, re: r('\\b(?:renew|renewal|policy|insurance|bima|beema|insure)\\b.{0,25}\\b(?:ho gaya|ho gayi|ho gya|hogaya|ho chuka|ho chuki|kar liya|kar li|karwa liya|karwa li|kara liya|kara li|karva liya|le liya|le li|kar diya|kara diya|karwaya|karaya|kiya hai|done|kar chuka|kar chuki)\\b|\\b(?:already|pehle hi|pahle hi)\\b|\\bi (?:have |had )?(?:already )?(?:renewed|done it|taken it|bought)\\b|\\brenewed (?:it|already|elsewhere|last|yesterday|online|with|through)\\b|\\bdone (?:through|via|with|from|by|online)\\b'), neg: true },
+  { id: 'elsewhere', s: 0.9, re: r('\\b(?:renew|renewal|policy|insurance|bima|beema|insure)\\b.{0,25}\\b(?:ho gaya|ho gayi|ho gya|hogaya|ho chuka|ho chuki|kar liya|kar li|karwa liya|karwa li|kara liya|kara li|karva liya|le liya|le li|kar diya|kara diya|karwaya|karaya|kiya hai|done|kar chuka|kar chuki)\\b|(?<!\\b(?:told|said|asked|explained|mentioned|you) )\\b(?:already|pehle hi|pahle hi)\\b(?! (?:told|said|say|asked|explained|mentioned|answered|bola|boli|bole|kaha|keh|bataya|batayi|bata (?:diya|chuka|chuki)|bol (?:diya|chuka|chuki)|mana))|\\bi (?:have |had )?(?:already )?(?:renewed|done it|taken it|bought)\\b|\\brenewed (?:it|already|elsewhere|last|yesterday|online|with|through)\\b|\\bdone (?:through|via|with|from|by|online)\\b'), neg: 'strict', unless: NOT_DONE },
 
-  { id: 'sold', s: 0.93, re: r('\\b(?:bech (?:di|diya|dali|dala|chuka|chuki|diye|dee)|bik (?:gayi|gaya|gai|chuki|chuka)|sold|becha|bechi|no longer (?:have|own)|do not have (?:the |that |this |my |a |any )?(?:car|bike|vehicle|scooter|gaadi)|gaadi (?:ab )?(?:nahi|nahin) hai|(?:gaadi|car|bike) (?:mere|hamare) paas nahi|(?:mere|hamare|my) paas (?:ab )?(?:woh |wo |vo |ye |yeh )?(?:gaadi|car|bike|scooter|scooty|vehicle) (?:ab )?nahi|transfer kar (?:di|diya)|scrap\\w*|total loss|chori ho (?:gayi|gaya|gai)|stolen)\\b') },
+  { id: 'elsewhere', s: 0.9, re: r('\\b(?:eppove|yerkanave|ergenave|erkanave)\\b|\\brenew (?:pannitten|panniten|pannittom|panniyachu|pannitaen)\\b|\\bvera (?:company|idathula|idathil|insurance)\\b') },
+  { id: 'elsewhere', s: 0.9, re: /ஏற்கனவே|renew பண்ணிட்டேன்|renew பண்ணியாச்சு|வேற இடத்துல/u },
+  // "dusri company se karwa liya", "agent se karwa liya tha": done through someone else
+  { id: 'elsewhere', s: 0.88, re: r('\\b(?:se|say|through|via|from)\\s+(?:karwa|kara|karva|kar)\\s*(?:liya|li|diya|di|chuka|chuki)\\b|\\b(?:maine|humne|hamne|mene)\\b.{0,20}\\b(?:karwa|kara|karva) (?:liya|li)\\b'), neg: 'strict' },
 
-  { id: 'notint', s: 0.86, re: r('\\b(?:not interested|no interest|interest nahi|interested nahi|nahi chahiye|nahin chahiye|nahi karna|nahi karwana|nahi karana|zarurat nahi|zaroorat nahi|jarurat nahi|need nahi|do not want|do not need|no need|will not renew|not renewing|do it myself|renew myself|khud (?:kar|karwa|kara) (?:lunga|lungi|lenge|loonga|loongi|lu|lunga)|khud kar|kabhi nahi|bilkul nahi|forget it|no thanks|no thank you|not required|nahi lena|nahi leni|interest illa)\\b'), unless: /\b(?:abhi|now|filhal|right now|at the moment|this time|is waqt|whatsapp|sms|message)\b/ },
+  { id: 'sold', s: 0.9, re: /வித்துட்டேன்|விற்றுவிட்டேன்|வித்துட்டோம்|வித்தாச்சு/u },
+  { id: 'sold', s: 0.93, re: r('\\b(?:bech (?:di|diya|dali|dala|chuka|chuki|diye|dee)|bik (?:gayi|gaya|gai|chuki|chuka)|sold|becha|bechi|no longer (?:have|own)|do not have (?:the |that |this |my |a |any )?(?:car|bike|vehicle|scooter|gaadi)|gaadi (?:ab )?(?:nahi|nahin) hai|(?:gaadi|car|bike) (?:mere|hamare) paas nahi|(?:mere|hamare|my) paas (?:ab )?(?:woh |wo |vo |ye |yeh )?(?:gaadi|car|bike|scooter|scooty|vehicle) (?:ab )?nahi|transfer kar (?:di|diya)|scrap\\w*|total loss|chori ho (?:gayi|gaya|gai)|stolen|vithutten|vithuten|vittuten|vithutom|vithachu|vittachu)\\b'), unless: /\b(?:not|never|nahi|nahin)\s+(?:yet\s+|abhi\s+)?(?:sold|sell|bech\w*|becha|bechi)\b|\b(?:bech|becha|bechi|bechne)\w*\s+(?:nahi|nahin|nhi)\b|\b(?:want|planning|plan|going|thinking|soch)\w*\s+(?:to\s+)?(?:sell|bech)\w*\b/ },
+
+  { id: 'notint', s: 0.86, re: r('\\b(?:not interested|no interest|interest nahi|interested nahi|nahi chahiye|nahin chahiye|nahi karna|nahi karwana|nahi karana|zarurat nahi|zaroorat nahi|jarurat nahi|need nahi|do not want|do not need|no need|will not renew|not renewing|do it myself|renew myself|khud (?:kar|karwa|kara) (?:lunga|lungi|lenge|loonga|loongi|lu|lunga)|khud kar|kabhi nahi|bilkul nahi|forget it|no thanks|no thank you|not required|nahi lena|nahi leni|interest illa|interest illai|(?:renew|renewal|policy|insurance) (?:venda|vendam|vendaam|venaam|illa|illai)|nahi karwani|nahi karani|nahi karvana|nahi karwaunga|nahi karwaungi|nahi karaunga|nahi karunga|nahi karungi|nahi lunga|nahi lungi|(?:renew|renewal|policy|insurance|bima) (?:mat|na) (?:karo|kijiye|karna|kariye|karein)|mat karo renew|not going to renew|not gonna renew|will not take|(?:will|would|shall) never (?:renew|take|buy|do it|continue)|never (?:renew|take it|buy it)|do not want to (?:renew|continue|take)|not want (?:it|this|to renew))\\b'), unless: /\b(?:abhi|now|filhal|right now|at the moment|this time|is waqt|whatsapp|sms|message)\b/ },
   { id: 'notint', s: 0.84, re: r('^(?:never|kabhi nahi|bilkul nahi)$') },
+  { id: 'notint', s: 0.86, re: /interest இல்ல|interest இல்லை|(?:renew|policy) வேண்டாம்/u },
+  { id: 'notint', s: 0.84, re: r('(?:renew|renewal|policy|insurance|bima) (?:nahi|nahin)$') },
+  /* "not interested this time", "abhi interest nahi hai": its own words with a "for now"; weaker, so a request to call
+     later said with it wins, and the script confirms it */
+  { id: 'notint', s: 0.78, re: r('\\b(?:not interested|no interest|interest nahi|interested nahi|nahi chahiye|do not want|do not need|not required)\\b'), unless: /\b(?:whatsapp|sms|message|link|details|call|phone)\b/ },
 
   { id: 'wa', s: 0.88, re: r('\\bwhatsapp\\b'), neg: true },
   { id: 'sms', s: 0.9, re: r('\\b(?:sms|text message|text me|send a text|by text|normal message|simple message|msg)\\b'), neg: true },
   { id: 'sms', s: 0.88, re: r('\\bmessage (?:kar|bhej|pe|par|me|mein|karo|kardo|kar do|kijiye)\\b|\\bmessage me\\b'), neg: true, unless: /\bwhatsapp\b/ },
-  { id: 'sms', s: 0.92, re: r('\\bwhatsapp\\b.{0,12}\\b(?:nahi|nahin|not|na|no|band)\\b|\\b(?:no|not|nahi|do not (?:use|have)|without)\\b.{0,12}\\bwhatsapp\\b') },
+  { id: 'sms', s: 0.92, re: r('\\bwhatsapp\\b.{0,12}\\b(?:nahi|nahin|not|na|no|band|mat|mut)\\b|\\b(?:no|not|nahi|do not (?:use|have)|without)\\b.{0,12}\\bwhatsapp\\b') },
 
   { id: 'card', s: 0.95, re: r('\\b(?:card (?:number|no|details|detail|ka number|ki details|ke details|number bata\\w*)|cvv|otp|upi pin|atm pin|pin(?! code)|password|expiry date|account (?:number|details|no)|bank details|net banking (?:password|id))\\b') },
 
@@ -185,6 +200,7 @@ export const CUES: Cue[] = [
 
 const NEG_BEFORE = /\b(?:not|no|nahi|nahin|mat|never|dont|without|na)\s+(?:\S+\s+){0,2}$/;
 const NEG_AFTER = /^\s*(?:\S+\s+)?(?:nahi|nahin|mat|not|never)\b/;
+const NEG_BEFORE_STRICT = /\b(?:not|nahi|nahin|never|have not|has not)\s+(?:yet\s+)?$/;
 
 /** Roman spelling variants speech to text and typing give, in one form */
 const CANON: Array<[RegExp, string]> = [
@@ -194,7 +210,9 @@ const CANON: Array<[RegExp, string]> = [
   [/\bo t p\b/g, 'otp'], [/\bc v v\b/g, 'cvv'], [/\br c\b/g, 'rc'], [/\bp a cover\b/g, 'pa cover'], [/\bl i c\b/g, 'lic'],
   [/\b(?:zero dep\w*|zero dip|zero deep|zero depreciation|0 dep\w*)\b/g, 'zerodep'],
   [/\b(?:no |the )?claims? (?:bonus|discount)\b/g, 'ncb'],
-  [/\b(?:no problem|no issues?|no worries|koi baat nahi|koi dikkat nahi|koi problem nahi|kyun nahi|why not|not a problem)\b/g, 'ok'],
+  [/\b(?:no problem|no issues?|no worries|koi baat nahi|koi dikkat nahi|koi problem nahi|not a problem)\b/g, 'ok'],
+  // "why not" is a yes; "kyun nahi sun rahi" (why aren't you listening) is not
+  [/\b(?:kyun nahi|kyon nahi|kyu nahi|why not)\b(?!\s+(?:sun|sunti|sunte|suna|bol|boli|bola|samajh|samjh|samjha|samjhi|kar|karti|karte|kiya|ho|de|di|diya|aa|aaya|aayi|mil|mila|listen|listening|hear|understand|call|called|tell|told|say|said|you|aap|tum|ji)\w*\b)/g, 'ok'],
   [/\b(?:kyon|kiyon|kyu|kyoon)\b/g, 'kyun'], [/\b(?:kia)\b/g, 'kya'], [/\b(?:gadi|gaari|gari)\b/g, 'gaadi'],
   [/\b(?:hai na)\b/g, 'hai'],
   // "I am not busy, tell me" is a yes to "do you have a minute?"
@@ -220,7 +238,8 @@ export function findCues(text: string): CueHit[] {
     const re = new RegExp(c.re.source, 'g');
     for (let m = re.exec(text); m; m = re.exec(text)) {
       if (m[0] === '') { re.lastIndex++; continue; }
-      if (c.neg && (NEG_BEFORE.test(text.slice(Math.max(0, m.index - 30), m.index)) || NEG_AFTER.test(text.slice(m.index + m[0].length, m.index + m[0].length + 20)))) continue;
+      const before = text.slice(Math.max(0, m.index - 30), m.index);
+      if (c.neg && ((c.neg === 'strict' ? NEG_BEFORE_STRICT : NEG_BEFORE).test(before) || NEG_AFTER.test(text.slice(m.index + m[0].length, m.index + m[0].length + 20)))) continue;
       const prev = best.get(c.id);
       if (!prev || c.s > prev.s) best.set(c.id, { id: c.id, s: c.s, at: m.index, end: m.index + m[0].length });
       break;

@@ -20,10 +20,16 @@
    (S.ui.lkAgent: { agentId, useDraft, label }) starts with that agent and shows which one on the call stage.
 
    On laptop speakers the microphone hears that voice. So while this browser speaks a line, the microphone sent to
-   the call is muted and speech recognition is paused (opened again LK_UNMUTE_MS after she finishes), and the server
-   is told on the data topic ria.voice when she starts and when she has finished ({ state: 'speaking' | 'done', key,
-   at }), so it waits for her real end instead of an estimate. Lines with a recording come over the call's audio,
-   which the browser's echo cancellation removes from the microphone: those keep barge-in.
+   the call is muted (the server's voice activity detection would take her voice for the customer's; opened again
+   LK_UNMUTE_MS after she finishes), and the server is told on the data topic ria.voice when she starts and when she
+   has finished ({ state: 'speaking' | 'done', key, at }), so it waits for her real end instead of an estimate.
+   Speech recognition keeps running while she speaks, so the person can interrupt her as on a phone call: her own
+   words heard back are taken out of what is recognised (lkStripEcho: her recent lines, caption and spoken form), and
+   when what is left is the customer's (a word such as "ruko", "wait", "listen", "hello", or two words of their own,
+   lkBargeWords) she stops at once: her voice is cancelled, the server is told { state: 'stopped', key (the line she
+   was on), at }, the microphone opens, and the customer's words go as their answer. Lines with a recording come
+   over the call's audio, which the browser's echo cancellation removes from the microphone: those keep the
+   server's own barge-in.
 
    The server sends all lines of a turn as soon as it has them (ria.line with `seq`, increasing in the call, and
    `key`). They wait in a queue (s.vq) and are said back to back in seq order: 'speaking' with a line's key when
@@ -66,6 +72,24 @@ const LK_LOUD = 0.02, LK_REC_QUIET_MS = 300, LK_REC_WAIT_MS = 2000, LK_REC_MAX_M
 /* recognised words count as her own line heard back when a run of at least this many words of one of her recent
    lines makes up at least this share of the words (one misheard word does not let her line through) */
 const LK_ECHO_RUN = 3, LK_ECHO_SHARE = 0.7;
+/* her line heard back at the start of what was recognised is taken off when at least this many of her words came in
+   her order (a whole line of hers of at least LK_ECHO_RUN words also counts): a customer who starts an answer with
+   two or three of her words ("WhatsApp pe bhej do") keeps them */
+const LK_STRIP_MIN = 4;
+/* her recent lines kept for the echo guard: caption and spoken forms of about the last four lines */
+const LK_LINES_KEEP = 12;
+/* Words that stop her at once when the customer says them while she speaks (repair, holding, "are you there"):
+   Roman and Devanagari, including English written in Devanagari by a hi-IN recogniser. Compared after lkNorm. */
+const LK_REPAIR = new Set(('ruko ruk rukiye rukie rukna rukiyega suno suniye sunie suniyega sunna sun listen listening ' +
+  'wait stop hold hello helo hallo excuse sorry pardon repeat dobara slowly slow dheere dhire minute second bas what ' +
+  'रुको रुक रुकिए रुकिये रुकना रुकिएगा सुनो सुनिए सुनिये सुनिएगा सुनना सुन लिसन लिसनिंग लिसेन लिसनिंग वेट स्टॉप स्टाप ' +
+  'होल्ड हेलो हैलो हलो एक्सक्यूज़ सॉरी सोरी पार्डन रिपीट दोबारा स्लो स्लोली धीरे मिनट मिनिट सेकंड सेकेंड बस व्हाट')
+  .split(' ').map(w => lkNorm(w)));
+/* Words a listener says to show they are following ("haan", "hmm", "ji", "ok"): said while she speaks they do not
+   stop her, and do not count as the customer's own words */
+const LK_BACKCHANNEL = new Set(('haan han haa ha hmm hm hmmm mm uh um umm ah aa oh ok okay okk achha acha accha theek ' +
+  'thik hai ji yes yeah ya yep right हां हा हम्म हम हूं उम आ अ ओ ओह ओके ओक अच्छा ठीक है जी यस येस या राइट')
+  .split(' ').map(w => lkNorm(w)));
 /* speech recognition is started again after it stops; after this many failures in a row it is left off */
 const LK_SR_MAX_FAILS = 6;
 /* a recognition that ends this soon after it started, having heard nothing, this many times in a row, is a loop
@@ -126,10 +150,108 @@ function lkEchoOf(text, lines) {
     return run >= LK_ECHO_RUN && run >= LK_ECHO_SHARE * t.length;
   });
 }
-/* The microphone while this browser speaks her line: 'open', 'held' (she is speaking: muted, recognition paused),
+/* How many words at the start of u (words) are her own voice heard back, walking one of her lines (her: word lists)
+   from a word of it in her order. Tolerated, as a recogniser hears a voice from the speakers: up to two of her words
+   not heard, one word misheard (when the next goes on in her line) per six heard, and going on into another of her
+   lines (any of them: lines of one turn come back to back) at its first words. 0 when it is not her voice. */
+function lkEchoWalk(u, her, l, j, k0) {
+  /* from0: the line being walked was heard from its first word with nothing left out; full: one such line was heard
+     to its end (a whole short line of hers) */
+  let k = k0, miss = k0, hit = 0, len = 0, run = 0, best = 0, from0 = j === 0 && k0 === 0, full = false;
+  while (k < u.length) {
+    const line = her[l];
+    if (j < line.length && line[j] === u[k]) {
+      k++; j++; hit++; run++; len = k;
+      if (run > best) best = run;
+      if (from0 && j >= line.length) full = true;
+      continue;
+    }
+    run = 0;
+    if (j + 1 < line.length && line[j + 1] === u[k]) { j += 1; from0 = false; continue; }
+    if (j + 2 < line.length && line[j + 2] === u[k]) { j += 2; from0 = false; continue; }
+    if (j >= line.length - 2) {
+      let next = -1, at = 0;
+      for (let m = 0; m < her.length && next < 0; m++) {
+        if (m === l) continue;
+        for (let p = 0; p < 3 && p < her[m].length; p++) if (her[m][p] === u[k]) { next = m; at = p; break; }
+      }
+      if (next >= 0) { l = next; j = at; from0 = at === 0; continue; }
+    }
+    if (k + 1 < u.length && j + 1 < line.length && line[j + 1] === u[k + 1]) { k++; j++; miss++; from0 = false; continue; }
+    break;
+  }
+  const ok = (hit >= LK_STRIP_MIN || (full && hit >= LK_ECHO_RUN)) && best >= LK_ECHO_RUN && miss <= Math.floor(hit / 6);
+  return ok ? len : 0;
+}
+/* Her own line(s) heard back at the start of recognised words: { echo, rest }. `echo` is her part (taken off),
+   `rest` the customer's words after it, as recognised. Nothing of hers at the start: echo '' and rest the whole text.
+   The PO's call: she said "यह कॉल रिकॉर्ड हो सकती है। क्या मेरी बात नेहा गुप्ता जी से हो रही है?" and the recogniser
+   wrote her sentence and then the customer's "एस यू आर टॉकिंग टू नेहा गुप्ता" as one result: only the last goes. */
+function lkStripEcho(text, lines) {
+  const toks = String(text || '').split(/\s+/).filter(Boolean);
+  const u = [], tok = [];
+  toks.forEach((t, i) => lkWords(t).forEach(w => { u.push(w); tok.push(i); }));
+  const her = (lines || []).map(lkWords).filter(n => n.length);
+  let n = 0;
+  for (let l = 0; l < her.length; l++) {
+    for (let j = 0; j < her[l].length; j++) {
+      /* her voice from its first word heard, or with that word misheard */
+      for (let k0 = 0; k0 < 2 && k0 < u.length; k0++) {
+        if (her[l][j] !== u[k0]) continue;
+        const len = lkEchoWalk(u, her, l, j, k0);
+        if (len > n) n = len;
+      }
+    }
+  }
+  if (!n) return { echo: '', rest: toks.join(' ') };
+  if (n >= u.length) return { echo: toks.join(' '), rest: '' };
+  return { echo: toks.slice(0, tok[n]).join(' '), rest: toks.slice(tok[n]).join(' ') };
+}
+/* a vowel: a Devanagari vowel sign, anusvara or other mark, or a Roman vowel */
+function lkVowel(c) { return /^[\p{M}aeiou]$/u.test(c || ''); }
+/* two words of at least three letters that differ only in one vowel (changed, added or dropped): रही and रहे,
+   है and हैं, rahi and rahe; not nahi and rahi */
+function lkNear1(a, b) {
+  const x = [...a], y = [...b];
+  if (Math.max(x.length, y.length) < 3 || Math.abs(x.length - y.length) > 1) return false;
+  let i = 0, j = 0, d = 0;
+  while (i < x.length || j < y.length) {
+    if (i < x.length && j < y.length && x[i] === y[j]) { i++; j++; continue; }
+    if (++d > 1) return false;
+    if (x.length > y.length) { if (!lkVowel(x[i])) return false; i++; }
+    else if (y.length > x.length) { if (!lkVowel(y[j])) return false; j++; }
+    else { if (!lkVowel(x[i]) || !lkVowel(y[j])) return false; i++; j++; }
+  }
+  return d === 1;
+}
+/* Words recognised while she speaks (her echo taken off) that are the customer's, strong enough to stop her: a
+   repair or holding word of their own (LK_REPAIR), or two words of their own that are not "haan" / "hmm" / "ji"
+   (LK_BACKCHANNEL). A word of hers, or one that differs from one of hers by a letter or a vowel sign (her voice
+   misheard: रहे for रही), is not theirs. */
+function lkBargeWords(text, lines) {
+  const her = new Set();
+  (lines || []).forEach(l => lkWords(l).forEach(w => her.add(w)));
+  const hers = [...her];
+  const own = lkWords(text).filter(w => !her.has(w));
+  if (own.some(w => LK_REPAIR.has(w))) return true;
+  const real = own.filter(w => [...w].length >= 2 && !LK_BACKCHANNEL.has(w) && !hers.some(h => lkNear1(h, w)));
+  return real.length >= 2;
+}
+/* What of recognised words goes to the server as the customer's ('' for nothing): her echo at the start taken off
+   (lkStripEcho), nothing when the rest is her line heard back (lkEchoOf); `strict` (she is speaking, or her voice
+   was heard a moment ago): only words that would stop her (lkBargeWords), so her echo misheard and a listener's
+   "haan" do not go. */
+function lkCustomerPart(text, lines, strict) {
+  const rest = lkStripEcho(text, lines).rest;
+  if (!lkWords(rest).length || lkEchoOf(rest, lines)) return '';
+  if (strict && !lkBargeWords(rest, lines)) return '';
+  return rest;
+}
+/* The microphone while this browser speaks her line: 'open', 'held' (she is speaking: muted, recognition running),
    'releasing' (she finished: opens at g.until). lkGateStep(g, event, now, key) returns what to do now: 'mute',
    'unmute' or ''. Events: 'speak' (a line starts), 'done' (that line ended or was stopped; a 'done' for another
-   line than the one held is late and changes nothing), 'tick' (time passes), 'open' (the call is over: open now). */
+   line than the one held is late and changes nothing), 'tick' (time passes), 'open' (the call is over, or the person
+   interrupted her: open now). */
 function lkGate() { return { st: 'open', key: '', until: 0 }; }
 function lkGateStep(g, ev, now, key) {
   if (ev === 'speak') {
@@ -259,7 +381,7 @@ async function lkStart(no, btn, from) {
   let mic = null, handed = false;
   try {
     let micErr = '';
-    try { mic = await LivekitClient.createLocalAudioTrack({ echoCancellation: true, noiseSuppression: true, autoGainControl: true }); }
+    try { mic = await LivekitClient.createLocalAudioTrack(lkMicOptions()); }
     catch (e) {
       /* without a speech service on this server the words can be typed, so a missing microphone does not stop the call */
       if (!lkOffline()) { liveShowError(btn, lkMicWords(e)); return; }
@@ -317,7 +439,7 @@ function lkSession(c, mic, micErr) {
     /* early finalize: the recognised words being timed (srStable) and the utterance already sent (srEarly) */
     srStable: null, srEarly: null,
     /* recognition: a locale used instead of one the browser refused, "no-speech" and quick ends in a row */
-    srAlt: {}, srNoSpeech: 0, srQuick: 0, srAt: 0, srHeard: false, srPausing: false, srErrKeep: false };
+    srAlt: {}, srNoSpeech: 0, srQuick: 0, srAt: 0, srHeard: false, srErrKeep: false };
   /* Ria's voice: one audio element outside the screens, so a re-drawn screen never cuts her off */
   let audio = $('#lkAudio');
   if (!audio) { audio = lkEl('audio', { id: 'lkAudio', autoplay: true, hidden: true }); document.body.appendChild(audio); }
@@ -335,7 +457,7 @@ function lkSession(c, mic, micErr) {
     '<p class="lk-note" id="lkNote" role="alert"' + (micErr ? '' : ' hidden') + '>' + (micErr ? esc(micErr) : '') + '</p>');
   if (offline) {
     const how = !mic ? 'Your words are not heard while the microphone is blocked. Type them and press Send.'
-      : sr ? 'This browser recognises what you say and sends the words to ' + name + ' (Chrome uses Google\'s speech service for this, Edge uses Microsoft\'s). Your microphone pauses while this browser speaks her lines: answer after she finishes. You can also type your words.'
+      : sr ? 'This browser recognises what you say and sends the words to ' + name + ' (Chrome uses Google\'s speech service for this, Edge uses Microsoft\'s). You can speak while she talks: she stops and listens. You can also type your words.'
       : 'This browser cannot recognise speech. Type what you would say and press Send.';
     s.say = lkEl('div', { class: 'lk-say', id: 'lkSay', 'data-errhost': true },
       '<p class="lk-say-h"><b>What you say to ' + esc(name) + '</b><span>' + esc(how) + '</span></p>' +
@@ -354,6 +476,20 @@ function lkHearSet(s, id, words) {
   const el = s.bar && s.bar.querySelector('#' + id); if (!el) return;
   el.textContent = words || '';
   if (id === 'lkHearErr') el.hidden = !words;
+}
+/* what the microphone is asked for: the browser's echo cancellation, noise suppression and level control, and, where
+   the browser knows it (getSupportedConstraints says voiceIsolation: Chromium on some systems), its voice isolation,
+   which takes fan and traffic noise off the voice. A browser that does not know it is not asked (an unknown
+   constraint is ignored by most browsers, but asking only where it is known keeps the request plain everywhere). */
+function lkMicOptions() {
+  const o = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+  let sup = null;
+  try {
+    const md = typeof navigator !== 'undefined' ? navigator.mediaDevices : null;
+    sup = md && typeof md.getSupportedConstraints === 'function' ? md.getSupportedConstraints() : null;
+  } catch (e) { sup = null; }
+  if (sup && sup.voiceIsolation === true) o.voiceIsolation = true;
+  return o;
 }
 /* the microphone's own echo cancellation: asked for, but a device or browser can refuse it */
 function lkMicCheck(s) {
@@ -564,9 +700,16 @@ function lkSeqOrder(a, b) { return a.seq != null && b.seq != null ? a.seq - b.se
    comes while the one before is still being said waits for it (the lines of one turn come together). */
 function lkLineIn(s, m) {
   if (s.ended) return;
-  /* her last three lines, as shown and as spoken, for the echo guard */
-  s.lines.push(m.text); if (typeof m.speak === 'string' && m.speak) s.lines.push(m.speak);
-  while (s.lines.length > 6) s.lines.shift();
+  /* her last lines, as shown, as sent to be spoken, and as this browser's voice says them ("AI" as एआई), for the
+     echo guard */
+  const forms = [m.text];
+  if (typeof m.speak === 'string' && m.speak) forms.push(m.speak);
+  if (typeof vhSpeechText === 'function') {
+    const said = vhSpeechText(forms[forms.length - 1], typeof m.lang === 'string' ? m.lang : s.lang);
+    if (said && forms.indexOf(said) < 0) forms.push(said);
+  }
+  forms.forEach(f => { if (lkWords(f).length) s.lines.push(f); });
+  while (s.lines.length > LK_LINES_KEEP) s.lines.shift();
   const now = Date.now();
   s.lastRia = now; s.lastRiaStart = now;
   /* Ria speaks in the language the customer switched to: recognition listens in it from now on */
@@ -577,6 +720,8 @@ function lkLineIn(s, m) {
     /* Hinglish comes with its spoken form in Devanagari (m.speak), said by the Hindi voice; the caption stays Roman */
     text: m.text, speak: typeof m.speak === 'string' ? m.speak : '', lang: typeof m.lang === 'string' && m.lang ? m.lang : s.lang,
     ms: typeof m.ms === 'number' && m.ms > 0 ? m.ms : 0,
+    /* how she says it (src/core/langs/tone.ts); vhSpeak takes the strongest of the lines said together */
+    tone: typeof m.tone === 'string' ? m.tone : '',
     st: 'queued', headAt: 0, heardAt: 0, loudAt: 0,
   };
   /* the line being said or played stays first; the ones still waiting are kept in seq order */
@@ -643,22 +788,39 @@ function lkQueueGate(s, now) {
   lkGateStep(s.gate, 'done', now, s.gate.key);
   lkGateTick(s, now);
 }
-/* stops everything she is saying or about to say (the call ended, or the person answered over her): the server is
-   told the browser's lines are over ('done' with the key of the last one; the server takes every earlier line as
-   over too) */
-function lkSpeakStop(s) {
+/* stops everything she is saying or about to say. The call ended, or the person spoke over a line with a recording:
+   the server is told the browser's lines are over ('done' with the key of the last one; the server takes every
+   earlier line as over too). how 'stopped': the person interrupted her (lkBargeIn): 'stopped' with the key of the
+   line she was on (the first of the lines said with it as one utterance; a line with a recording when she was
+   playing one between two lines this browser says); the server drops the rest of her turn. */
+function lkSpeakStop(s, how) {
   if (!s) return;
   if (s.vqWait) { clearTimeout(s.vqWait); s.vqWait = 0; }
   const h = s.tts; s.tts = null;
   const owed = s.vq.filter(x => !x.voiced && x.st !== 'done');
+  const on = (s.ttsOpen && s.ttsItem) || s.vq.find(x => x.st !== 'done') || null;
   s.vq.forEach(x => { x.st = 'done'; }); s.vq = [];
   if (h && h.cancel) h.cancel();
   if (lkTtsApi()) vhStop();
-  if (owed.length) {
+  if (how === 'stopped' && on) {
+    s.ttsOpen = false; s.ttsItem = null; s.lastRia = Date.now();
+    lkVoiceSay(s, 'stopped', on.key);
+  } else if (owed.length) {
     s.ttsOpen = false; s.ttsItem = null; s.lastRia = Date.now();
     lkVoiceSay(s, 'done', owed[owed.length - 1].key);
   }
   lkQueueGate(s, Date.now());
+}
+/* The person spoke (or typed) while this browser says her line, or in the moment after it while the microphone is
+   still held: she stops at once (lkSpeakStop 'stopped'), the microphone sent to the call opens now (not
+   LK_UNMUTE_MS later: the person is talking), and what follows is judged by its words only (her voice is gone, so
+   the time after it no longer marks echo). */
+function lkBargeIn(s) {
+  if (!s || s.ended) return;
+  const now = Date.now();
+  if (s.tts || s.vq.some(x => x.st !== 'done')) lkSpeakStop(s, 'stopped');
+  if (lkGateStep(s.gate, 'open', now) === 'unmute') lkMicOn(s, true);
+  s.lastRia = now - LK_ECHO_MS; s.hold = 0;
 }
 /* tells the server where this browser is with her line (LK_VOICE_TOPIC, reliable): it waits for 'done' before it
    listens again. Sent even while reconnecting: a lost message only means the server waits for its own timeout. */
@@ -695,21 +857,27 @@ function lkMicOn(s, on) {
     try { const p = on ? s.mic.unmute() : s.mic.mute(); if (p && p.catch) p.catch(() => { /* the track is gone */ }); } catch (e) { /* the track is gone */ }
   }
   const l = s.bar && s.bar.querySelector('#lkMicL');
-  if (l) l.textContent = on ? 'Your microphone' : 'Microphone paused while ' + lkName() + ' speaks';
+  if (l) l.textContent = on ? 'Your microphone' : lkName() + ' is speaking: speak to interrupt her';
   if (s.bar) s.bar.classList.toggle('is-held', !on);
-  if (on) {
-    s.srPausing = false;
-    if (!s.ended && s.joined && lkOffline()) lkListen(s);
-    return;
-  }
-  lkHearSet(s, 'lkHearNow', '');
-  lkEarlyStop(s);
-  /* stop(), not abort(): words the person was already saying when her line began still arrive as a final result
-     (onresult keeps those, see lkSpokeBefore) */
-  if (s.sr) { s.srPausing = true; s.srPauseAt = Date.now(); try { s.sr.stop(); } catch (e) { /* stopped */ } }
+  /* recognition is not paused (it hears an interruption); it is started if it is not running */
+  if (on && !s.ended && s.joined && lkOffline()) lkListen(s);
 }
-/* the person started this answer before her line (or its echo) began: only its words decide whether it is echo */
-function lkSpokeBefore(s, since) { return !!(s.srSpeechAt && since && s.srSpeechAt <= since); }
+/* her voice is in the room: she is speaking a line here (the microphone held), her call audio sounded a moment ago,
+   or she stopped less than LK_ECHO_MS ago. Recognised words then count only when they would stop her. */
+function lkNearVoice(s, now) { return s.gate.st !== 'open' || (s.hold || 0) > now || now - (s.lastRia || 0) < LK_ECHO_MS; }
+/* Recognised words (a final result, or words sent early): what is the customer's goes to the server; when this
+   browser is speaking her line, she stops first (lkBargeIn). An answer begun before her latest line started is
+   judged by its words only (no echo can come before her voice). Returns whether words were sent. */
+function lkHeard(s, text, began) {
+  const before = !!began && began <= (s.lastRiaStart || 0);
+  const part = lkCustomerPart(text, s.lines, !before && lkNearVoice(s, Date.now()));
+  if (!part) {
+    if (s.gate.st === 'open') lkLast(s, 'Not sent (it sounded like ' + lkName() + '\'s own voice): ' + text);
+    return false;
+  }
+  if (s.gate.st !== 'open') lkBargeIn(s);
+  return lkSend(s, { text: part, lang: s.lang, source: 'speech' });
+}
 /* Says one queued line in this browser: 'speaking' with its key, the microphone muted (it stays so until the
    queue has no line left for this browser), and 'done' when it ends. */
 function lkSpeakItem(s, h, more) {
@@ -726,6 +894,7 @@ function lkSpeakItem(s, h, more) {
   if (lkGateStep(s.gate, 'speak', Date.now(), h.key) === 'mute') lkMicOn(s, false);
   const x = lkTtsApi() && words ? vhSpeak(said || words, code, {
     ...(said && said !== words ? { caption: words } : {}),
+    tone: all.map(x => x.tone),
     onvoice: (v) => { if (!s.ended) lkVoiceUsed(s, code, v.voice, v.caption); },
     onend: (v) => {
       if (h.st !== 'speaking') return;
@@ -780,10 +949,12 @@ function lkSend(s, msg) {
     lkLast(s, 'Waiting for the connection: ' + text);
     return true;
   }
+  /* words typed or said while this browser speaks her line: she stops ('stopped', before the words, so the server
+     knows the words answer an interrupted turn); words said over a line with a recording (the microphone is open
+     then): her lines still waiting are not said, as the server stops on barge-in */
+  if (s.gate.st !== 'open') lkBargeIn(s);
+  else if (s.vq.length) lkSpeakStop(s);
   lkPublish(s, body);
-  /* words typed while she speaks, or said over a line with a recording (the microphone is open then): she stops,
-     as the server does on barge-in, and her lines still waiting are not said */
-  if (s.vq.length && (body.source === 'typed' || s.gate.st === 'open')) lkSpeakStop(s);
   return true;
 }
 function lkPublish(s, body) {
@@ -797,13 +968,9 @@ function lkFlush(s) {
   const q = s.queue; s.queue = [];
   q.forEach(b => { if (!s.ended) lkPublish(s, b); });
 }
-/* her own line heard back: words that come while she is speaking or just after, or that match one of her recent
-   lines (caption or spoken form, lkEchoOf) */
-function lkEcho(s, text) {
-  const now = Date.now();
-  if (now - s.lastRia < LK_ECHO_MS || (s.hold || 0) > now || s.gate.st !== 'open') return true;
-  return lkEchoOf(text, s.lines);
-}
+/* nothing of these words is the customer's: her own line heard back (lkCustomerPart), or, while her voice is in the
+   room, words too weak to stop her */
+function lkEcho(s, text) { return !lkCustomerPart(text, s.lines, lkNearVoice(s, Date.now())); }
 function lkSendTyped(s) {
   const inp = s.say && s.say.querySelector('#lkText'); if (!inp) return;
   if (!inp.value.trim()) { inp.focus(); return; }
@@ -827,11 +994,18 @@ function lkEarlyHas(s, rec, i) {
   const e = s.srEarly;
   return !!e && e.rec === rec && i >= e.first && i < (e.hit ? e.first + 1 : e.end);
 }
-/* a final result that is the one of the utterance sent early: by its index, or by the same words */
+/* a final result that is the one of the utterance sent early: by its index, or by the same words. A final at its
+   index that shares none of its words (a noise word, "हम्म", the recogniser put in that place, the real final then
+   coming one index on) is not sent either, and does not count as its final: the one with its words, when it comes,
+   is still known as already sent (else it would stop her as a barge-in and go to the server a second time). */
 function lkEarlyDup(s, rec, i, t) {
   const e = s.srEarly;
   if (!e || e.rec !== rec) return false;
-  if (lkEarlyHas(s, rec, i) || (!e.hit && lkNorm(t) === e.words)) { e.hit = true; return true; }
+  const n = lkNorm(t);
+  const mine = e.words.split(' ');
+  const shared = n ? n.split(' ').filter(w => mine.includes(w)).length : 0;
+  if (lkEarlyHas(s, rec, i)) { if (shared) e.hit = true; return true; }
+  if (!e.hit && n && (n === e.words || shared >= Math.max(2, Math.ceil(mine.length * 0.6)))) { e.hit = true; return true; }
   return false;
 }
 /* the words not yet final (the results after the last final one): timed again whenever they change */
@@ -849,28 +1023,29 @@ function lkEarlyWatch(s, rec, results) {
   lkEarlyStop(s);
   s.srStable = { rec, first, end: results.length, text, norm, timer: setTimeout(() => lkEarlyFire(s, rec), LK_EARLY_MS) };
 }
-/* unchanged for LK_EARLY_MS: sent as the person's words, unless it is her own voice (the same rule as a final
-   result: an answer begun before her latest line is judged by its words only) */
+/* unchanged for LK_EARLY_MS: the customer's part of it is sent as their words (the same rule as a final result,
+   lkHeard: her echo at the start taken off; while she speaks only words that stop her) */
 function lkEarlyFire(s, rec) {
   const st = s.srStable;
   if (!st || st.rec !== rec) return;
   s.srStable = null;
-  if (s.ended || s.sr !== rec || s.srPausing || s.gate.st !== 'open') return;
+  if (s.ended || s.sr !== rec) return;
   const began = s.srSpeechAt || Date.now();
-  const echo = began <= (s.lastRiaStart || 0) ? lkEchoOf(st.text, s.lines) : lkEcho(s, st.text);
-  if (echo) return;
+  const before = began <= (s.lastRiaStart || 0);
+  if (!lkCustomerPart(st.text, s.lines, !before && lkNearVoice(s, Date.now()))) return;
   s.srEarly = { rec, first: st.first, end: st.end, words: st.norm, hit: false };
   s.srSpeechAt = 0;
   lkHearSet(s, 'lkHearNow', '');
-  lkSend(s, { text: st.text, lang: s.lang, source: 'speech' });
+  lkHeard(s, st.text, began);
 }
 /* Recognition runs for the whole call, in the call's language; it stops by itself after a silence or an error,
-   so it is started again each time until the call ends. It is paused while this browser speaks her line (lkMicOn).
-   Interim results show as "Hearing: ..." while the person speaks; final results are sent, and words that stay the
-   same for LK_EARLY_MS before that (early finalize, above). */
+   so it is started again each time until the call ends. It keeps running while this browser speaks her line: words
+   that are the customer's (lkBargeWords, her echo taken off) stop her at once, already from the words not yet final.
+   Interim results show as "Hearing: ..." while the person speaks; final results are sent (lkHeard), and words that
+   stay the same for LK_EARLY_MS before that (early finalize, above). */
 function lkListen(s) {
   const SR = lkSpeechApi();
-  if (!SR || !s.mic || s.ended || s.srBlocked || s.sr || s.gate.st !== 'open') return;
+  if (!SR || !s.mic || s.ended || s.srBlocked || s.sr) return;
   let rec;
   try { rec = new SR(); } catch (e) { s.srBlocked = 'failing'; lkSrErr(s, 'Speech recognition could not start in this browser. Type your answer below.'); return; }
   rec.continuous = true; rec.interimResults = true; rec.maxAlternatives = 1;
@@ -878,43 +1053,37 @@ function lkListen(s) {
   s.srAt = Date.now(); s.srHeard = false;
   rec.onresult = ev => {
     if (s.sr !== rec) return;
-    /* paused for her line: keep only an answer the person had begun before the pause */
-    if (s.srPausing) {
-      for (let i = ev.resultIndex; i < ev.results.length; i++) {
-        const r = ev.results[i];
-        const t = r && r[0] ? String(r[0].transcript || '').trim() : '';
-        if (!t || !r.isFinal || lkEarlyDup(s, rec, i, t) || !lkSpokeBefore(s, s.srPauseAt)) continue;
-        if (lkEchoOf(t, s.lines)) continue;
-        s.srSpeechAt = 0;
-        lkSend(s, { text: t, lang: s.lang, source: 'speech' });
-      }
-      return;
-    }
     s.srFails = 0; s.srQuick = 0; s.srHeard = true; s.srNoSpeech = 0;
     /* it hears again: the error line goes (a note that it listens in another language stays) */
     if (!s.srErrKeep) lkSrErr(s, '');
-    let interim = '';
+    /* interim: the words not yet final; fresh: those of them not part of an utterance already sent early */
+    let interim = '', fresh = '';
     for (let i = ev.resultIndex; i < ev.results.length; i++) {
       const r = ev.results[i];
       const t = r && r[0] ? String(r[0].transcript || '').trim() : '';
       if (!t) continue;
-      if (!r.isFinal) { interim += (interim ? ' ' : '') + t; if (!s.srSpeechAt && !lkEarlyHas(s, rec, i)) s.srSpeechAt = Date.now(); continue; }
+      if (!r.isFinal) {
+        interim += (interim ? ' ' : '') + t;
+        if (!lkEarlyHas(s, rec, i)) { fresh += (fresh ? ' ' : '') + t; if (!s.srSpeechAt) s.srSpeechAt = Date.now(); }
+        continue;
+      }
       /* the final result of an utterance already sent early */
       if (lkEarlyDup(s, rec, i, t)) continue;
       const began = s.srSpeechAt || Date.now(); s.srSpeechAt = 0;
-      /* an answer begun before her latest line: judged by its words only, not by when it ended */
-      const echo = began <= (s.lastRiaStart || 0) ? lkEchoOf(t, s.lines) : lkEcho(s, t);
-      if (echo) { lkLast(s, 'Not sent (it sounded like ' + lkName() + '\'s own voice): ' + t); continue; }
-      lkSend(s, { text: t, lang: s.lang, source: 'speech' });
+      lkHeard(s, t, began);
     }
-    lkHearSet(s, 'lkHearNow', interim && !lkEcho(s, interim) ? 'Hearing: ' + interim : '');
+    /* the customer talks over her line: she stops now, at their first words; the words go when they are final (or
+       unchanged for LK_EARLY_MS) */
+    if (fresh && s.gate.st !== 'open' && lkCustomerPart(fresh, s.lines, s.srSpeechAt > (s.lastRiaStart || 0))) lkBargeIn(s);
+    const show = interim ? lkCustomerPart(interim, s.lines, lkNearVoice(s, Date.now())) : '';
+    lkHearSet(s, 'lkHearNow', show ? 'Hearing: ' + show : '');
     lkEarlyWatch(s, rec, ev.results);
   };
   rec.onerror = ev => {
     if (s.sr !== rec) return;
     const err = ev.error;
-    /* stopped by this page (her line started, the language changed, the call ended) */
-    if (s.srPausing || s.ended) return;
+    /* stopped by this page (the language changed, the call ended) */
+    if (s.ended) return;
     const plan = lkSrErrorPlan(err, { locale: rec.lang, lang: langName(s.lang), edge: vhIsEdge(), fails: s.srFails, noSpeech: s.srNoSpeech });
     if (plan.count === 'fail') s.srFails++;
     if (plan.count === 'nospeech') s.srNoSpeech++;
@@ -929,7 +1098,6 @@ function lkListen(s) {
     lkEarlyStop(s);
     lkHearSet(s, 'lkHearNow', '');
     if (s.ended || s.srBlocked) return;
-    if (s.srPausing) return;
     /* ending at once, having heard nothing, again and again: a loop (Edge's speech service failing) */
     if (!s.srHeard && Date.now() - s.srAt < LK_SR_QUICK_MS) {
       s.srQuick++;
@@ -955,15 +1123,20 @@ liveCallEvent = function (e) {
   const c = LC.calls[s.callId];
   if (c && c.lang) lkFollowLang(s, c.lang);
 };
-/* Recognition in the call's new language: the running recognizer is stopped and starts again (its onend) in the new
-   locale. Hindi and Hinglish share hi-IN, so a switch between them needs no restart. A language the browser
+/* Recognition in the call's new language, at once: the running recogniser is aborted and a new one starts in the new
+   locale in the same moment (waiting for its end could take a second, and the customer's first words in the new
+   language, said over her "Sure, let's continue in English", would be written in the old one: English in
+   Devanagari). Hindi and Hinglish share hi-IN, so a switch between them needs no restart. A language the browser
    could not recognise before may work in the new one, so that note is cleared. */
 function lkFollowLang(s, lang) {
   if (!s || s.ended || !lang || lang === s.lang) return;
   s.lang = lang;
   if (s.sr) {
     if (s.srLocale === lkSessLocale(s, lang)) return;
-    try { s.sr.stop(); } catch (err) { /* restarts on end */ }
+    const old = s.sr; s.sr = null;
+    lkEarlyStop(s); s.srSpeechAt = 0; s.srEarly = null;
+    try { old.abort(); } catch (err) { /* already ended */ }
+    lkListen(s);
   } else if (s.srBlocked.indexOf('lang:') === 0 && s.srBlocked !== 'lang:' + lkSessLocale(s, lang)) {
     s.srBlocked = ''; lkSrErr(s, ''); if (s.joined && lkOffline()) lkListen(s);
   }

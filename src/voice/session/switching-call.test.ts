@@ -106,10 +106,12 @@ describe('the product owner\'s call: switching English and Hindi any time, never
     expect(c.r.failure).toBeUndefined();
   });
 
-  it('a miss on which the customer changed language does not count: the rephrase comes in the new language, after the bridge', async () => {
+  it('a repair said in another language is not a miss: the question again in the new language, after the bridge', async () => {
     const c = await call('HD-MOT-2026-00122', 'hg', [
       'Yes, speaking',
-      'sorry I could not hear you properly', // English, not an answer: switch to English, ask again, not a miss
+      // English, and a repair ("say it again"): switch to English and say the pending question again; not a miss,
+      // so the three misses after it are the usual rephrase, choices, then a person
+      'sorry I could not hear you properly',
       'purple monkey dishwasher',
       'the blue elephant sings',
       'zzz qqq',
@@ -117,9 +119,44 @@ describe('the product owner\'s call: switching English and Hindi any time, never
     expect(c.switches).toEqual(['en:spoke']);
     expect(c.keys).toEqual([
       'open1@hg', 'open2@hg', 'confirmed@hg',
-      'switched@en', 'rephraseYesNo@en', 'choicesYesNo@en', 'unclear1@en', 'unclear2@en',
+      'switched@en', 'confirmed@en', 'rephraseYesNo@en', 'choicesYesNo@en', 'unclear2@en',
     ]);
     expect(c.r.result?.handover).toBe('unclear');
+  });
+
+  /* The product owner's call of 3 December (C-261203-1238-00122): the browser still listened in hi-IN after he asked for
+     English, so his English came out in Devanagari, with "थे" (Hindi "were", hi-IN's "the") in it. The request holds,
+     and the words are read as English: the call stays in English and goes on. */
+  const ECHO_AND_YES = 'यह कॉल रिकॉर्ड हो सकती है क्या मेरी बात नेहा गुप्ता जी से हो रही है एस यू आर टॉकिंग टू नेहा गुप्ता';
+  it('"talk to me in English", then English written in Devanagari: the call stays in English and "so tell me what is the matter" goes ahead', async () => {
+    const c = await call('HD-MOT-2026-00122', 'hg', [
+      ECHO_AND_YES,
+      'टॉक टू मी इन इंग्लिश',
+      'सो टेल मी व्हाट इस थे मैटर',
+      'यस प्लीज़ रिन्यू इट',
+      'व्हाट्सएप पर भेज दो', // Hindi words, once: not enough to leave the language he asked for
+    ]);
+    expect(c.intents).toEqual(['me', 'lang:en', 'go', 'renew', 'wa']);
+    expect(c.switches).toEqual(['en:asked']);
+    expect(c.keys).toEqual([
+      'open1@hg', 'open2@hg', 'confirmed@hg',
+      'switched@en', 'confirmed@en', 'offer1@en', 'offer2@en', 'renew1@en', 'renew2@en', 'linkDone@en',
+    ]);
+    expect(c.r.result?.outcome).toBe('renewal_agreed');
+    expect(c.r.result?.handover).toBeNull();
+  });
+
+  it('the rest of that call: "why were you not listening to me" in Devanagari is English and does not move the call', async () => {
+    const c = await call('HD-MOT-2026-00122', 'hg', [
+      ECHO_AND_YES,
+      'टॉक टू मी इन इंग्लिश',
+      'सो टेल मी व्हाट इस थे मैटर',
+      'व्हाय वेयर यू नॉट लिसनिंग टू में',
+    ]);
+    expect(c.switches).toEqual(['en:asked']);
+    const after = c.keys.slice(c.keys.indexOf('switched@en'));
+    expect(after.every((k) => k.endsWith('@en'))).toBe(true);
+    expect(c.r.langsUsed).toEqual(['hg', 'en']);
   });
 
   it('asking for a person hands over at once, in any language', async () => {

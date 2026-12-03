@@ -3,7 +3,7 @@
    Tamil pack. Ria uses the respectful നിങ്ങൾ form with polite verb endings (-ാമോ, -ൂ); "renew" in her lines is
    the everyday native verb പുതുക്കുക, as the Tamil pack uses புதுப்பி. */
 import { LINE_KEYS, MESSAGE_KEYS, REPLY_KEYS, type LangPack } from './pack.js';
-import { CONV_LINES_EN, CONV_REPLIES_EN } from './en.js';
+import { CONV_LINES_EN, CONV_REPLIES_EN, HUMAN_LINES_EN, HUMAN_REPLIES_EN } from './en.js';
 import { grp } from '../format.js';
 import { diffDays, istDate } from '../time.js';
 
@@ -93,6 +93,7 @@ export const ml: LangPack = {
     choicesSkip: 'ക്ഷമിക്കണം, ഒന്നുകൂടി പറയാമോ?',
     /* not translated yet: the English wording, listed as unreviewed */
     ...CONV_LINES_EN,
+    ...HUMAN_LINES_EN,
   },
   replies: {
     me: { says: 'അതെ, ഞാൻ തന്നെയാണ്.' },
@@ -133,6 +134,7 @@ export const ml: LangPack = {
     expskip: { says: 'കൃത്യമായി അറിയില്ല.' },
     lang: { says: 'ഭാഷ {{language}} ആക്കാമോ?' },
     ...CONV_REPLIES_EN,
+    ...HUMAN_REPLIES_EN,
   },
   messages: {
     payment: 'നമസ്കാരം {{customer_name}}, ഇത് {{broker_name}} ആണ്. നിങ്ങളുടെ {{vehicle}} വാഹനത്തിന്റെ (നമ്പർ അവസാനം {{registration_last4}}) ഇൻഷുറൻസ് പുതുക്കാനുള്ള സുരക്ഷിത ലിങ്ക്: {{payment_link}}. {{insurer}}, പ്രീമിയം ₹{{premium}}. കോളിലോ ചാറ്റിലോ ഞങ്ങൾ ഒരിക്കലും കാർഡ് വിവരങ്ങൾ, OTP, പാസ്‌വേഡ് എന്നിവ ചോദിക്കില്ല.',

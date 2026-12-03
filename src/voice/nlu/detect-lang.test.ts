@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clearSwitch, detectSpokenLang, hindiOrHinglish, sameSpokenLanguage } from './detect-lang.js';
+import { clearSwitch, detectSpokenLang, hindiOrHinglish, readDevanagari, sameSpokenLanguage } from './detect-lang.js';
 import { DEVANAGARI_ENGLISH } from './lexicon.js';
 import { devanagariEnglish, romanizeHindi } from './normalize.js';
 
@@ -149,5 +149,50 @@ describe('Hindi and Hinglish are one spoken language', () => {
       expect(clearSwitch(from, 'en', 'यस प्लीज़ रिन्यू इट')).toBe(true);
       expect(clearSwitch(from, 'en', 'yes please renew kar do')).toBe(false);
     }
+  });
+});
+
+/* After "talk to me in English" the browser may still listen in hi-IN: English comes out in Devanagari with words that
+   are also Hindi ("थे" were / "the", "में" in / "me", "है" is / "hey"). When English is expected they are English. */
+describe('English in Devanagari when English is expected (Hindi look-alikes)', () => {
+  const EN = { english: true };
+  const english: string[] = [
+    'सो टेल मी व्हाट इस थे मैटर', // the product owner's "so tell me what is the matter"
+    'व्हाय वेयर यू नॉट लिसनिंग टू में', // "why were you not listening to me"
+    'टॉक टू मी इन इंग्लिश',
+    'हे व्हाट इस द प्राइस',
+    'वेट वन मिनट',
+    'यस प्लीज़ रिन्यू इट',
+  ];
+  it.each(english)('%s -> en when English is expected, Hindi otherwise unless every word is English', (text) => {
+    expect(detectSpokenLang(text, ALL, EN)).toBe('en');
+    expect(clearSwitch('hg', 'en', text, EN)).toBe(true);
+  });
+  it('the look-alikes are Hindi when English is not expected', () => {
+    expect(detectSpokenLang('सो टेल मी व्हाट इस थे मैटर', ALL)).toBe('hi');
+    expect(readDevanagari('सो टेल मी व्हाट इस थे मैटर', false).strongHindi).toBe(3);
+    expect(readDevanagari('सो टेल मी व्हाट इस थे मैटर', true)).toMatchObject({ homographs: 3, hindiScore: 0 });
+  });
+  const hindi: string[] = [
+    'हाँ जी बोलिए',
+    'हाँ ठीक है',
+    'नहीं मुझे नहीं चाहिए',
+    'मुझे बाद में कॉल करो',
+    'रिन्यू कर दो',
+    'व्हाट्सएप पर भेज दो',
+    'हाँ बोलिए, अभी टाइम है',
+    'मुझे इंग्लिश में बात करनी है',
+    'यह कॉल रिकॉर्ड हो सकती है क्या मेरी बात नेहा गुप्ता जी से हो रही है एस यू आर टॉकिंग टू नेहा गुप्ता',
+  ];
+  it.each(hindi)('%s stays Hindi even when English is expected', (text) => {
+    expect(detectSpokenLang(text, ALL, EN)).toBe('hi');
+    expect(clearSwitch('hg', 'en', text, EN)).toBe(false);
+  });
+  it('Roman text and other scripts are read as before', () => {
+    expect(detectSpokenLang('renew kar do', ALL, EN)).toBe('hg');
+    expect(detectSpokenLang('please renew it', ALL, EN)).toBe('en');
+    expect(detectSpokenLang('ஆமாம், பேசுறேன்', ALL, EN)).toBe('ta');
+    // English not enabled for the call: nothing to read it as
+    expect(detectSpokenLang('सो टेल मी व्हाट इस थे मैटर', ['hi', 'hg'], EN)).toBe('hi');
   });
 });

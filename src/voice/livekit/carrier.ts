@@ -4,8 +4,9 @@
    of 16 kHz PCM16 in 20 ms frames, so the call session runs exactly as it does on any other carrier.
 
    Browser calls with offline speech: the browser speaks the lines Ria's side has no recording of, and says on
-   VOICE_TOPIC when it starts and finishes each; the stream offers that to the call session as `farEnd` and gives the
-   session silence instead of the customer's microphone while the browser speaks (see browser-voice.ts). The browser's
+   VOICE_TOPIC when it starts and finishes each, and when it stopped one because the customer spoke over Ria
+   ('stopped'); the stream offers that to the call session as `farEnd` and gives the session silence instead of the
+   customer's microphone while the browser speaks (see browser-voice.ts). The browser's
    final words (HEARD_TOPIC) go on the bus and are announced to the session (farEnd.onWords), which takes them as the
    customer's turn at once.
 
@@ -85,7 +86,7 @@ export function parseHeard(payload: Uint8Array): HeardMessage | null {
 
 const VOICE_MAX_BYTES = 1024;
 const voiceSchema = z.object({
-  state: z.enum(['speaking', 'done']),
+  state: z.enum(['speaking', 'done', 'stopped']),
   key: z.string().max(64).optional(),
   at: z.number().finite().optional(),
 });
@@ -412,6 +413,7 @@ export class LiveKitCarrier implements TelephonyProvider, InProcessCarrier, Carr
     const msg: LineMessage = {
       text: line.text, lang: line.lang, key, seq,
       ...(typeof line.voiced === 'boolean' ? { voiced: line.voiced } : {}),
+      ...(line.tone ? { tone: line.tone } : {}),
       ...(typeof line.speak === 'string' && line.speak ? { speak: line.speak, ...(line.speakLang ? { speakLang: line.speakLang } : {}) } : {}),
     };
     const payload = new TextEncoder().encode(JSON.stringify(msg));

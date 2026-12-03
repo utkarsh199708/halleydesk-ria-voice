@@ -72,7 +72,7 @@ describe('a renewal call answered in Hinglish, understood by the rules', () => {
   });
 
   it('is not interested', async () => {
-    const r = await converse(HG, [['Haan ji bolo', 'me'], ['Haan bataiye', 'go'], ['Interest nahi hai', 'notint']]);
+    const r = await converse(HG, [['Haan ji bolo', 'me'], ['Haan bataiye', 'go'], ['Interest nahi hai', 'notint'], ['Haan ji, sahi hai', 'right']]);
     expect(r.outcome).toBe('not_interested');
   });
 
@@ -135,7 +135,7 @@ describe('a renewal call answered in Hindi (Devanagari), understood by the rules
   });
 
   it('is not interested', async () => {
-    const r = await converse(HI, [['हाँ जी', 'me'], ['बोलिए', 'go'], ['मुझे इंटरेस्ट नहीं है', 'notint']]);
+    const r = await converse(HI, [['हाँ जी', 'me'], ['बोलिए', 'go'], ['मुझे इंटरेस्ट नहीं है', 'notint'], ['हाँ जी, सही है', 'right']]);
     expect(r.outcome).toBe('not_interested');
   });
 

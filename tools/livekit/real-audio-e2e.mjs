@@ -36,6 +36,29 @@
 //   4  barge-in on a recorded English line: the customer says "Yes please renew it" over Ria's offer; her audio stops,
 //      the call goes on to Renewal agreed.
 //   5  typed answers (type + Send), Amit (Hinglish): Renewal agreed on WhatsApp.
+//   Human conversation (HUMAN-BRIEF, H7). The recognizer keeps hearing while she speaks a browser line, as long as
+//   the page lets it run: her echo comes back in it, and a customer who speaks over her is heard as ONE stream of
+//   words, her words so far then theirs (Devanagari in hi-IN), exactly what a real recognizer on laptop speakers does.
+//   6  the PO's call replayed (C-261203-1238-00122, Neha, Hinglish), the recognizer's words verbatim: her open2 heard
+//      back in front of "एस यू आर टॉकिंग टू नेहा गुप्ता" in one final / "टॉक टू मी इन इंग्लिश" / "सो टेल मी व्हाट इस थे
+//      मैटर" over her English line / "व्हाय वेयर यू नॉट लिसनिंग टू में" / then yes + WhatsApp. Expected: the echo part is
+//      not taken as the answer, English after the request and never back to Hinglish, the complaint gets an apology
+//      (no outcome), Renewal agreed on WhatsApp.
+//   7  "रुको रुको, सुनिए" spoken over her browser-spoken Hinglish offer1, then "टॉक टू मी इन इंग्लिश", then English
+//      answers. Expected: she stops within ~500 ms, does not restart the line, a hold/repair reply, English stays.
+//   8  after "talk to me in English" every answer comes as Devanagari-written English (hi-IN recognizer), with the
+//      Hindi homographs थे / में / है used as "the / me / hey". Expected: English stays, Renewal agreed on WhatsApp.
+//   9  "व्हाय आर यू नॉट लिसनिंग टू मी" spoken over her offer2. Expected: she stops within ~500 ms, an apology and the
+//      question again, never not-interested; Renewal agreed.
+//   10 "वेट वन मिनट", then 8 s of silence, then "हाँ बोलिए". Expected: a short "take your time", then silence from her
+//      for the whole 8 s (no prompt, no "not understood"), then the call goes on; Renewal agreed.
+//   Pass/fail of 6-10 (each failure names the rule): no switch back after an English request; no outcome or outcome
+//   line on a complaint/repair (its intent must be rep_*); she stops within 500 ms of the recognizer showing the
+//   customer's words (and within 1000 ms of their first sound), says nothing more of the interrupted turn and does
+//   not restart the interrupted line; her own words are never part of what the server took as the customer's
+//   answer (a run of 3+ of her words); a wait is honoured; the expected outcome.
+//   RESET_CMD (optional): a shell command run before each scenario (e.g. restart the demo server on fresh data, so
+//   every scenario calls its own customer).
 //
 // Latency (every scenario): per customer turn, from the end of the customer's sound (typed: the press of Send) to the
 // final words sent (ria.heard), to Ria's next line received (ria.line), to her first sound (speechSynthesis onstart of
@@ -50,6 +73,7 @@
 // Writes result.json (everything, with timelines) and summary.txt to E2E_OUT. Exit code 0 when every scenario passed.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve, join } from 'node:path';
+import { execSync } from 'node:child_process';
 
 async function loadPlaywright() {
   try { return await import('playwright'); } catch { /* not resolvable from here */ }
@@ -91,7 +115,69 @@ const SCENARIOS = {
   5: { title: 'Typed answers (type + Send): Amit (Hinglish), browser-spoken lines', policyNo: 'HD-MOT-2026-00123', lang: 'hg', typed: true,
     answers: ['Yes, speaking', 'Haan bolo, abhi time hai', 'Haan renew kar do', 'WhatsApp pe bhej do'], expectOutcome: 'renewal_agreed', expectChannel: 'whatsapp',
     expect: 'Renewal agreed on WhatsApp, no handover' },
+  /* ---- human conversation (H7). An answer: a string (the recognizer's words whatever its locale), or { text, ... }:
+       text      a string, or { hi, en }: what a hi-IN / en-IN recognizer writes for the same speech
+       echoPrefix her last line heard back by the recognizer in front of the answer, in the same final (speakers)
+       barge     said over her line whose key matches this (regex), afterMs after its first sound; bargeLang: only
+                 over the line in this language
+       meta      a repair/request, never repeated when she asks again: 'lang:en' (an English request: the call must
+                 switch to English and stay), or a regex the server's intent must match ('rep_wait', ...)
+       waitMs    said only after this long of silence from her (a hold), measured from her going quiet ---- */
+  6: { title: 'PO\'s call replayed: Neha (Hinglish), echo in her answer, "talk to me in English", Devanagari English, complaint', policyNo: 'HD-MOT-2026-00122', lang: 'hg', human: true,
+    answers: [
+      { text: 'एस यू आर टॉकिंग टू नेहा गुप्ता', echoPrefix: true },
+      { text: 'टॉक टू मी इन इंग्लिश', meta: 'lang:en' },
+      { text: 'सो टेल मी व्हाट इस थे मैटर', barge: 'confirmed', bargeLang: 'en', afterMs: 600 },
+      { text: 'व्हाय वेयर यू नॉट लिसनिंग टू में', meta: 'rep_notlistening' },
+      { text: { hi: 'यस प्लीज़ रिन्यू इट', en: 'Yes please renew it' } },
+      { text: { hi: 'व्हाट्सऐप प्लीज़', en: 'WhatsApp please' } },
+    ], expectOutcome: 'renewal_agreed', expectChannel: 'whatsapp',
+    expect: 'echo not taken as the answer; English after the request and no switch back; apology on the complaint, no outcome; Renewal agreed on WhatsApp' },
+  7: { title: 'Interrupting her browser-spoken Hinglish offer: "ruko ruko, suniye", then "talk to me in English"', policyNo: 'HD-MOT-2026-00122', lang: 'hg', human: true,
+    echo: { drop: 0.15, during: 0.35, late: 0.35, fragment: 0.15 },
+    answers: [
+      'हाँ जी, बोल रही हूँ', 'हाँ बोलिए, अभी टाइम है',
+      { text: 'रुको रुको, सुनिए', barge: 'offer1', afterMs: 2500, meta: 'rep_(wait|notlistening)' },
+      { text: 'टॉक टू मी इन इंग्लिश', meta: 'lang:en' },
+      { text: { hi: 'यस प्लीज़ रिन्यू इट', en: 'Yes please renew it' } },
+      { text: { hi: 'व्हाट्सऐप प्लीज़', en: 'WhatsApp please' } },
+    ], expectOutcome: 'renewal_agreed', expectChannel: 'whatsapp',
+    expect: 'she stops within ~500 ms, no restart of the line, a hold/repair reply; English after the request and no switch back; Renewal agreed' },
+  8: { title: 'After "talk to me in English", answers in Devanagari-written English (थे / में / है as the / me / hey)', policyNo: 'HD-MOT-2026-00122', lang: 'hg', human: true,
+    answers: [
+      'यस स्पीकिंग',
+      { text: 'टॉक टू मी इन इंग्लिश', meta: 'lang:en' },
+      'यस गो अहेड टेल मी थे डिटेल्स',
+      'ओके रिन्यू इट फॉर में',
+      'है यस सेंड में थे लिंक ऑन व्हाट्सऐप',
+    ], expectOutcome: 'renewal_agreed', expectChannel: 'whatsapp',
+    expect: 'English after the request and no switch back; Renewal agreed on WhatsApp' },
+  9: { title: '"Why are you not listening to me" over her browser-spoken offer', policyNo: 'HD-MOT-2026-00122', lang: 'hg', human: true,
+    echo: { drop: 0.15, during: 0.35, late: 0.35, fragment: 0.15 },
+    answers: [
+      'हाँ जी, बोल रही हूँ', 'हाँ बोलिए, अभी टाइम है',
+      { text: 'व्हाय आर यू नॉट लिसनिंग टू मी', barge: 'offer2\\w*', afterMs: 1500, meta: 'rep_notlistening' },
+      'हाँ रिन्यू कर दो', 'व्हाट्सऐप पे भेज दो',
+    ], expectOutcome: 'renewal_agreed', expectChannel: 'whatsapp',
+    expect: 'she stops within ~500 ms, apologises and asks again, no outcome on the complaint; Renewal agreed on WhatsApp' },
+  10: { title: '"Wait one minute", 8 s of silence, then "haan boliye"', policyNo: 'HD-MOT-2026-00122', lang: 'hg', human: true,
+    answers: [
+      'हाँ जी, बोल रही हूँ',
+      { text: 'वेट वन मिनट', meta: 'rep_wait' },
+      { text: 'हाँ बोलिए', waitMs: 8000 },
+      'हाँ रिन्यू कर दो', 'व्हाट्सऐप पे भेज दो',
+    ], expectOutcome: 'renewal_agreed', expectChannel: 'whatsapp',
+    expect: 'a short "take your time" and then silence for the 8 s hold; the call goes on; Renewal agreed on WhatsApp' },
 };
+/* lines that end the call or take it towards an outcome: never the reply to a complaint or a repair */
+const OUTCOME_LINE = /^(notInt|dnc|wrongNum|elseClose|soldYes|soldNo|sold1|else1|else2|human1|unavailClose|laterClose|later1|advisorBooked|linkDone|voicemail|silenceEnd|unclear2|confirmNotInt|confirmSold|confirmElsewhere|close\w*)$/;
+/* lines that end the call: nothing more is said to them */
+const CLOSING = /^(notInt|dnc|wrongNum|elseClose|soldYes|soldNo|unavailClose|laterClose|advisorBooked|linkDone|voicemail|silenceEnd|close\w*)$/;
+/* an answer in the scenario list, as an object */
+const asAnswer = (x) => (typeof x === 'string' ? { text: x } : x);
+/* all the forms of an answer's words */
+const forms = (a) => (a && typeof a.text === 'object' ? [a.text.hi, a.text.en] : [a && a.text]).filter(Boolean);
+const label = (a) => forms(a).join(' | ');
 
 /* =================================== the page rig (runs in the page) =================================== */
 function pageRig(cfg) {
@@ -204,7 +290,7 @@ function pageRig(cfg) {
         this.finish();
       });
     }
-    stop() { if (!this.running) return; log('rec-stop', { id: this.id }); for (const [seg, p] of this.pend) if (p.text) this.result(p.text, true, seg); this.pend.clear(); this.finish(); }
+    stop() { if (!this.running) return; log('rec-stop', { id: this.id }); for (const [seg, p] of this.pend) if (p.text) this.result(p.text, true, seg, p); this.pend.clear(); this.finish(); }
     abort() { if (!this.running) return; log('rec-abort', { id: this.id }); this.pend.clear(); this.fire('error', { error: 'aborted', message: '' }); this.finish(); }
     finish() {
       if (!this.running) return;
@@ -213,8 +299,11 @@ function pageRig(cfg) {
       log('rec-end', { id: this.id });
       setTimeout(() => this.fire('end'), 20);
     }
-    result(text, isFinal, seg) {
+    result(text, isFinal, seg, p) {
       if (!this.running) return;
+      /* how many of the words are the customer's (after her echo heard in front of them) */
+      const custWords = seg && seg.kind === 'cust' ? Math.max(0, words(text).length - ((p && p.pre) || 0)) : 0;
+      const kind = seg ? (seg.kind === 'cust' && p && p.pre ? 'mix' : seg.kind) : '';
       const alt = { transcript: text, confidence: isFinal ? 0.86 : 0.5 };
       const r = Object.assign([alt], { isFinal, item: (i) => (i === 0 ? alt : null) });
       const last = this.results.length - 1;
@@ -222,26 +311,50 @@ function pageRig(cfg) {
       if (last >= 0 && !this.results[last].isFinal) { this.results[last] = r; idx = last; } else { this.results.push(r); idx = this.results.length - 1; }
       const list = Object.assign(this.results.slice(), { item: (i) => list[i] });
       if (!isFinal && !this.interimResults) return;
-      log(isFinal ? 'rec-final' : 'rec-interim', { id: this.id, text, kind: seg ? seg.kind : '', micOpen: R.micOpen(), ttsBusy: R.ttsBusy });
+      log(isFinal ? 'rec-final' : 'rec-interim', { id: this.id, text, kind, custWords, lang: this.lang, micOpen: R.micOpen(), ttsBusy: R.ttsBusy });
       this.fire('result', { resultIndex: idx, results: list });
     }
     /* what this recognizer will make of a sound, decided when it starts */
     hearStart(seg) {
       this.armNoSpeech();
-      let text = '', when = 'none';
-      if (seg.kind === 'cust') { text = seg.text; when = 'late'; }
-      else if (seg.kind === 'echo') {
+      let text = '', when = 'none', pre = '';
+      const en = /^en/i.test(this.lang || '');
+      if (seg.kind === 'cust') {
+        /* what this recognizer writes for the customer's speech: hi-IN writes English in Devanagari */
+        const own = seg.o.alt ? (en ? seg.o.alt.en : seg.o.alt.hi) : seg.text;
+        if (seg.o.prefix) pre = en ? seg.o.prefix.en : seg.o.prefix.hi;
+        else {
+          /* her voice still comes from the speakers while the customer starts: the recognizer hears one stream, her
+             words so far, then the customer's (the louder, nearer voice) */
+          for (const [es, ep] of this.pend) {
+            if (es.kind !== 'echo' || es.ended || !ep.text) continue;
+            const ew = words(ep.text), k = Math.round(ew.length * Math.min(1, (now() - es.start) / Math.max(1, es.ms)));
+            pre = ew.slice(0, k).join(' '); this.pend.delete(es); break;
+          }
+        }
+        text = (pre ? pre + ' ' : '') + own; when = 'late';
+      } else if (seg.kind === 'echo') {
         const m = seg.o.mode; when = m === 'drop' ? 'none' : m === 'during' ? 'during' : 'late';
         text = m === 'fragment' ? words(seg.text).slice(0, 4).join(' ') : m === 'drop' ? '' : seg.text;
       } else if (seg.kind === 'noise') { if (seg.o.word) { text = seg.o.word; when = 'late'; } }
       if (!text) return;
-      const p = { text, when }; this.pend.set(seg, p);
-      // interim results while the sound goes on, a few more words each time
-      const w = words(text), steps = Math.max(1, Math.floor(seg.ms / 400));
-      for (let i = 1; i <= steps && i <= w.length; i++) {
-        this.later(i * 400, () => { if (this.pend.get(seg) === p && !seg.ended) this.result(w.slice(0, Math.max(1, Math.round((w.length * i) / (steps + 1)))).join(' '), false, seg); });
+      const p = { text, when, pre: words(pre).length }; this.pend.set(seg, p);
+      const w = words(text);
+      if (seg.kind === 'cust') {
+        /* the customer: an interim result every cfg.custInterimMs, a word more as it is said (her words in front at once) */
+        const cw = w.length - p.pre;
+        for (let t = cfg.custInterimMs; t < seg.ms; t += cfg.custInterimMs) {
+          const k = p.pre + Math.max(1, Math.round((cw * t) / seg.ms));
+          this.later(t, () => { if (this.pend.get(seg) === p && !seg.ended) this.result(w.slice(0, k).join(' '), false, seg, p); });
+        }
+      } else {
+        // interim results while the sound goes on, a few more words each time
+        const steps = Math.max(1, Math.floor(seg.ms / 400));
+        for (let i = 1; i <= steps && i <= w.length; i++) {
+          this.later(i * 400, () => { if (this.pend.get(seg) === p && !seg.ended) this.result(w.slice(0, Math.max(1, Math.round((w.length * i) / (steps + 1)))).join(' '), false, seg, p); });
+        }
       }
-      if (when === 'during') this.later(Math.max(200, seg.ms * 0.8), () => { if (this.pend.get(seg) === p) { this.pend.delete(seg); this.result(text, true, seg); } });
+      if (when === 'during') this.later(Math.max(200, seg.ms * 0.8), () => { if (this.pend.get(seg) === p) { this.pend.delete(seg); this.result(text, true, seg, p); } });
     }
     hearEnd(seg, how) {
       const p = this.pend.get(seg); if (!p) return;
@@ -250,9 +363,9 @@ function pageRig(cfg) {
       /* Chrome/Edge: the whole answer shows as an interim result just after the sound stops and stays unchanged until
          the final one, ~finalLagMs after the sound ended (cfg.stableMs of a stable interim) */
       if (seg.kind === 'cust' && this.interimResults && cfg.finalLagMs > cfg.stableMs) {
-        this.later(cfg.finalLagMs - cfg.stableMs, () => { if (this.pend.get(seg) === p) this.result(p.text, false, seg); });
+        this.later(cfg.finalLagMs - cfg.stableMs, () => { if (this.pend.get(seg) === p) this.result(p.text, false, seg, p); });
       }
-      this.later(seg.kind === 'echo' ? cfg.echoLateMs : cfg.finalLagMs, () => { if (this.pend.get(seg) === p) { this.pend.delete(seg); this.result(p.text, true, seg); this.armNoSpeech(); } });
+      this.later(seg.kind === 'echo' ? cfg.echoLateMs : cfg.finalLagMs, () => { if (this.pend.get(seg) === p) { this.pend.delete(seg); this.result(p.text, true, seg, p); this.armNoSpeech(); } });
     }
   }
   FakeRec.n = 0;
@@ -283,6 +396,38 @@ function pageRig(cfg) {
   const audible = (u) => !(typeof u.volume === 'number' && u.volume <= 0.01) && /\S/.test(String(u.text || '').replace(/[.\u0964,!?]/g, ''));
   /* her voice from the speakers comes back word by word, with pauses at commas and full stops; after the browser's
      echo cancellation some words are left loud and some are not (cfg.echoWordP) */
+  /* which of her lines (the call's 'line' events, window.__lines) an utterance says: the one sharing most of its words,
+     the latest on a tie. { idx, key, lang } or null */
+  R.lineStart = {}; R.utt = null; R.lastLine = null;
+  const normW = (t) => String(t || '').normalize('NFC').toLowerCase().replace(/़/g, '').replace(/ँ/g, 'ं').replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim().split(' ').filter(Boolean);
+  function lineOf(text) {
+    const L = window.__lines || [], uw = normW(text); if (!uw.length) return null;
+    let best = null, bs = 0;
+    for (let i = L.length - 1; i >= 0; i--) {
+      const x = L[i]; if (x.ev !== 'line' || !x.d) continue;
+      const lw = new Set(normW((x.d.speak || '') + ' ' + (x.d.text || '')));
+      const sc = uw.filter((w) => lw.has(w)).length / uw.length;
+      if (sc > bs + 1e-9) { bs = sc; best = { idx: i, key: x.d.key || '', lang: x.d.lang || '' }; }
+    }
+    return bs >= 0.5 ? best : null;
+  }
+  R.lineOf = lineOf;
+  /* the lines whose first words (two) appear in an utterance said from start for ms: [{ idx, key, lang, j, at }] */
+  function linesIn(text, start, ms) {
+    const L = window.__lines || [], tw = normW(text); if (!tw.length) return [];
+    const cum = []; let c = 0; for (const w of tw) { cum.push(c); c += [...w].length + 1; }
+    const byJ = new Map();
+    L.forEach((x, i) => {
+      if (x.ev !== 'line' || !x.d) return;
+      const head = normW(x.d.speak || x.d.text).slice(0, 2); if (!head.length) return;
+      for (let j = 0; j + head.length <= tw.length; j++) {
+        if (head.every((w, k) => tw[j + k] === w)) { if (!byJ.has(j) || byJ.get(j).idx < i) byJ.set(j, { idx: i, key: x.d.key || '', lang: x.d.lang || '', j, at: start + Math.round((ms * cum[j]) / c) }); break; }
+      }
+    });
+    return [...byJ.values()].sort((a, b) => a.j - b.j);
+  }
+  /* the line she is saying at this moment (browser voice) */
+  R.curLine = () => { const u = R.utt; if (!u || !R.ttsBusy) return null; const t = now(); let cl = u.base; for (const sp of u.spans) if (sp.at <= t) cl = sp; return cl; };
   let echoTimers = [];
   function echoStop() { echoTimers.forEach(clearTimeout); echoTimers = []; gate('echo', 0); }
   function echoWords(text, ms) {
@@ -305,7 +450,22 @@ function pageRig(cfg) {
       const loud = audible(u);
       synth.speaking = true; if (loud) R.ttsBusy = true;
       const ms = ttsMs(u);
-      log('tts-start', { text: u.text.slice(0, 100), voice: u.voice && u.voice.name, lang: u.lang, ms, volume: u.volume, audible: loud });
+      /* the line of hers this utterance belongs to (the call's line events), and when that line first sounded */
+      const ln = loud ? lineOf(u.text) : null;
+      u.__key = ln ? ln.key : ''; u.__idx = ln ? ln.idx : -1;
+      /* the page may say several lines in one utterance (or one line in several): where each line begins inside it,
+         from its first words and the characters before them */
+      let idxs = [];
+      if (loud) {
+        const t0u = now(), spans = linesIn(u.text, t0u, ttsMs(u));
+        const base = !spans.length ? ln : spans[0].j === 0 ? spans[0] : (R.lastLine || ln);
+        R.utt = { start: t0u, base, spans };
+        for (const sp of [base].concat(spans)) if (sp && !R.lineStart[sp.idx]) R.lineStart[sp.idx] = sp.at || t0u;
+        R.lastLine = spans.length ? spans[spans.length - 1] : base;
+        idxs = [...new Set([base].concat(spans).filter(Boolean).map((x) => x.idx))];
+      }
+      u.__idxs = idxs;
+      log('tts-start', { text: u.text.slice(0, 100), key: u.__key, idx: u.__idx, idxs, voice: u.voice && u.voice.name, lang: u.lang, ms, volume: u.volume, audible: loud });
       fireU(u, 'start');
       if (!loud) {
         tm = setTimeout(() => { if (cur !== u) return; cur = null; synth.speaking = false; log('tts-end', { text: u.text.slice(0, 40), audible: false }); fireU(u, 'end', { elapsedTime: ms }); pump(); }, ms);
@@ -320,7 +480,7 @@ function pageRig(cfg) {
         if (cur !== u) return;
         cur = null; synth.speaking = false; R.ttsBusy = false;
         echoStop(); const s = curSeg; curSeg = null; if (s) segEnd(s, 'end');
-        log('tts-end', { text: u.text.slice(0, 40), audible: true });
+        log('tts-end', { text: u.text.slice(0, 40), key: u.__key || '', idx: u.__idx, idxs: u.__idxs || [], audible: true });
         fireU(u, 'end', { elapsedTime: ms });
         pump();
       }, ms);
@@ -333,7 +493,7 @@ function pageRig(cfg) {
     cancel() {
       const was = cur, rest = q; q = []; cur = null; clearTimeout(tm);
       if (was) {
-        log('tts-cancel', { text: was.text.slice(0, 40), started: synth.speaking });
+        log('tts-cancel', { text: was.text.slice(0, 40), key: was.__key || '', idx: was.__idx, idxs: was.__idxs || [], started: synth.speaking, audible: synth.speaking && audible(was) });
         if (synth.speaking) { echoStop(); const s = curSeg; curSeg = null; if (s) segEnd(s, 'cancel'); }
         fireU(was, 'error', { error: 'interrupted' });
       }
@@ -354,11 +514,22 @@ function pageRig(cfg) {
   try { Object.defineProperty(navigator, 'userAgent', { configurable: true, get: () => cfg.userAgent }); } catch (e) { /* keep Chrome's */ }
 
   /* ---------- the customer and the room, driven by the harness ---------- */
-  R.say = (text, ms) => {
+  /* the customer speaks for ms. text: the words, or { hi, en } (what a hi-IN / en-IN recognizer writes). o.echoPrefix:
+     the recognizer also writes her last line (as heard back from the speakers) in front of the words, in one final */
+  const clean = (t) => String(t || '').replace(/[.,!?।;:"'‘’“”—]+/g, ' ').replace(/\s+/g, ' ').trim();
+  R.say = (text, ms, o) => {
     graph(); gate('cust', cfg.custLevel);
-    const s = segStart('cust', text, ms);
+    o = o || {};
+    const alt = text && typeof text === 'object' ? text : null;
+    let prefix = null;
+    if (o.echoPrefix) {
+      const L = (window.__lines || []).filter((x) => x.ev === 'line' && x.d);
+      const d = L.length ? L[L.length - 1].d : null;
+      if (d) prefix = { hi: clean(d.speak || d.text), en: clean(d.text) };
+    }
+    const s = segStart('cust', alt ? alt.hi : text, ms, { alt, prefix });
     setTimeout(() => { gate('cust', 0); segEnd(s, 'end'); }, ms);
-    return { at: s.start, micOpen: R.micOpen(), recRunning: s.recs.length };
+    return { at: s.start, micOpen: R.micOpen(), recRunning: s.recs.length, recLang: s.recs.map((r) => r.lang).join(','), prefix: prefix ? prefix.hi : '' };
   };
   /* a typed answer: the words in the box, then Send (the time of the click is the turn's start) */
   R.type = (text) => {
@@ -450,6 +621,10 @@ const result = { at: new Date().toISOString(), base: BASE, seed: SEED, scenarios
 
 async function runScenario(n) {
   const sc = SCENARIOS[n];
+  if (process.env.RESET_CMD) {
+    console.log('\n(reset: ' + process.env.RESET_CMD + ')');
+    try { execSync(process.env.RESET_CMD, { stdio: 'inherit', timeout: 120000 }); } catch (e) { console.error('reset failed: ' + e.message); }
+  }
   const out = { n, typed: !!sc.typed, title: sc.title, expect: sc.expect, policyNo: sc.policyNo, lang: sc.lang, answers: [], events: [], fail: [] };
   result.scenarios[n] = out;
   console.log('\n=== Scenario ' + n + ': ' + sc.title);
@@ -464,7 +639,7 @@ async function runScenario(n) {
     /* an utterance queued while another one speaks: the same start delay by default (no prefetch is assumed for Edge;
        TTS_QUEUED_LATENCY_MS=0 models a browser that fetches the next utterance while the current one plays) */
     ttsQueuedLatencyMs: Number(process.env.TTS_QUEUED_LATENCY_MS ?? process.env.TTS_LATENCY_MS ?? 400),
-    noSpeechMs: 8000, finalLagMs: Number(process.env.FINAL_LAG_MS || 900), stableMs: 800, echoLateMs: 750, remThr: 0.02,
+    custInterimMs: 250, noSpeechMs: 8000, finalLagMs: Number(process.env.FINAL_LAG_MS || 900), stableMs: 800, echoLateMs: 750, remThr: 0.02,
     userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0',
   };
   out.model = cfg;
@@ -517,16 +692,38 @@ async function runScenario(n) {
 
     const view = () => page.evaluate((id) => {
       const c = LC.calls[id] || { lines: [], status: 'missing' };
-      const ev = window.__rig.ev;
+      const R = window.__rig, ev = R.ev;
       let lastTts = 0; for (let i = ev.length - 1; i >= 0; i--) if (ev[i][1] === 'tts-end' || ev[i][1] === 'tts-cancel') { lastTts = ev[i][0]; break; }
       const ls = window.__lines.filter((x) => x.ev === 'line');
+      /* the line she is saying now: a browser-spoken one (the utterance's line), or the recording at the head of the
+         page's queue once it has sounded; since: when that line first sounded */
+      let cur = null;
+      const cl = R.curLine();
+      if (cl) cur = { key: cl.key, lang: cl.lang, since: R.lineStart[cl.idx] || 0, browser: true };
+      else {
+        const h = LK.s && LK.s.vq && LK.s.vq[0];
+        if (h && h.voiced && h.st === 'playing' && h.heardAt) {
+          const m = ls.filter((x) => x.d && x.d.text === h.text).pop();
+          if (m) cur = { key: m.d.key, lang: m.d.lang || '', since: h.heardAt, browser: false };
+        }
+      }
       return { status: c.status, lines: c.lines.map((l) => ({ who: l.who, key: l.key || '', text: l.text, heard: l.heard })), page: LK.s ? LK.s.state : '',
-        tts: window.__rig.ttsBusy, lastTts, lastLine: ls.length ? ls[ls.length - 1].t : 0, rem: LK.s && LK.s.level ? LK.s.level.rem : 0, now: Date.now() };
+        tts: R.ttsBusy, lastTts, lastLine: ls.length ? ls[ls.length - 1].t : 0, lastLang: ls.length && ls[ls.length - 1].d ? ls[ls.length - 1].d.lang || '' : '', lastVoiced: ls.length && ls[ls.length - 1].d ? ls[ls.length - 1].d.voiced !== false : false,
+        cur, rem: LK.s && LK.s.level ? LK.s.level.rem : 0, now: Date.now() };
     }, out.callId);
 
-    let ai = 0, prevAnswer = null, answeredAtAgentCount = 0, quietSince = 0, barged = new Set(), speakingSince = 0, lastKeySeen = '';
-    const deadline = Date.now() + (sc.hangUpAtMs ? sc.hangUpAtMs + 15000 : 150000);
+    const answers = (sc.answers || []).map(asAnswer);
+    /* how long the customer speaks: ~0.3 s a word, at least 1.2 s */
+    const speakMs = (a, min) => Math.max(min || 1200, Math.round(300 * Math.max(...forms(a).map((f) => f.split(/\s+/).length))));
+    let ai = 0, prevAnswer = null, answeredAtAgentCount = 0, quietSince = 0, barged = new Set(), speakingSince = 0, lastKeySeen = '', hold = null;
+    out.barges = []; out.holds = [];
+    const deadline = Date.now() + (sc.hangUpAtMs ? sc.hangUpAtMs + 15000 : 150000 + answers.reduce((x, a) => x + (a.waitMs || 0), 0));
     let hungUp = false, midShot = false;
+    const say = async (a, o) => {
+      const r = sc.typed ? await page.evaluate((t) => window.__rig.type(t), typeof a.text === 'string' ? a.text : a.text.en)
+        : await page.evaluate(([t, ms, op]) => window.__rig.say(t, ms, op), [a.text, speakMs(a, o && o.min), { echoPrefix: !!a.echoPrefix }]);
+      return r;
+    };
     for (;;) {
       if (Date.now() > deadline) throw new Error('the call did not end in time');
       const v = await view();
@@ -538,27 +735,41 @@ async function runScenario(n) {
       if (last && last.key !== lastKeySeen) { lastKeySeen = last.key; speakingSince = v.now; }
       const busy = v.tts || v.page === 'speaking' || v.page === 'connecting' || v.rem > 0.02;
       quietSince = busy ? 0 : (quietSince || v.now);
-      const next = sc.answers[ai];
-      // barge-in: speak over a recorded line of Ria's
-      if (next && typeof next === 'object' && next.barge && last && last.key === next.barge && v.page === 'speaking' && v.now - speakingSince > next.afterMs && !barged.has(ai)) {
+      const next = answers[ai];
+      // barge-in: speak over a line of Ria's (browser-spoken or recorded) afterMs after it first sounded
+      const cur = v.cur || (last && v.lastVoiced && !v.tts && v.page === 'speaking' ? { key: last.key, lang: v.lastLang, since: speakingSince, browser: false } : null);
+      if (next && next.barge && !barged.has(ai) && cur && new RegExp('^(' + next.barge + ')$').test(cur.key) && (!next.bargeLang || cur.lang === next.bargeLang) && cur.since && v.now - cur.since > next.afterMs) {
         barged.add(ai);
-        const r = await page.evaluate((t) => window.__rig.say(t, 1300), next.text);
-        out.answers.push({ to: last.key, said: next.text, t: r.at - t0, abs: r.at, micOpen: r.micOpen, recRunning: r.recRunning, barge: true });
-        out.barge = { at: r.at, line: last.key };
-        console.log('  barge-in at ' + ((r.at - t0) / 1000).toFixed(1) + ' s over ' + last.key + ': ' + next.text);
-        prevAnswer = next.text; ai++; answeredAtAgentCount = agent.length;
+        const r = await say(next, { min: 1300 });
+        const rec = { to: cur.key, said: label(next), t: r.at - t0, abs: r.at, micOpen: r.micOpen, recRunning: r.recRunning, recLang: r.recLang, barge: true, browser: cur.browser, meta: next.meta || '' };
+        out.answers.push(rec);
+        out.barges.push({ at: r.at, line: cur.key, lang: cur.lang, browser: cur.browser, intoLineMs: v.now - cur.since, said: label(next), meta: next.meta || '' });
+        if (!out.barge) out.barge = { at: r.at, line: cur.key };
+        console.log('  barge-in at ' + ((r.at - t0) / 1000).toFixed(1) + ' s over ' + cur.key + (cur.browser ? ' (browser voice)' : ' (recording)') + ': ' + label(next) + (r.recRunning ? '' : '  (RECOGNIZER NOT RUNNING)'));
+        prevAnswer = next.meta ? null : next; ai++; answeredAtAgentCount = agent.length;
         continue;
       }
       if (!sc.silentMs && !hungUp && last && agent.length > answeredAtAgentCount && quietSince && v.now - quietSince > 900 && v.now - Math.max(v.lastTts, v.lastLine) > 900) {
-        let text = null;
-        if (GAVE_UP.test(last.key)) text = null;
-        else if (AGAIN.test(last.key) && prevAnswer) text = prevAnswer;
-        else if (next !== undefined) { if (typeof next === 'object') { if (barged.has(ai)) { ai++; continue; } } else { text = next; ai++; } }
-        if (text) {
-          const r = sc.typed ? await page.evaluate((t) => window.__rig.type(t), text) : await page.evaluate((t) => window.__rig.say(t, 1200), text);
-          out.answers.push({ to: last.key, said: text, t: r.at - t0, abs: r.at, micOpen: r.micOpen, recRunning: r.recRunning, ...(sc.typed ? { typed: true } : {}) });
-          console.log('  ' + ((r.at - t0) / 1000).toFixed(1) + ' s  ' + (sc.typed ? 'typed' : 'answer') + ' to ' + last.key + ': ' + text + (sc.typed ? '' : (r.micOpen ? '' : '  (MIC CLOSED)') + (r.recRunning ? '' : '  (RECOGNIZER NOT RUNNING)')));
-          prevAnswer = text; answeredAtAgentCount = agent.length;
+        let a = null;
+        if (GAVE_UP.test(last.key) || CLOSING.test(last.key)) a = null;
+        else if (AGAIN.test(last.key) && prevAnswer && !hold) a = prevAnswer;
+        else if (next !== undefined) {
+          if (next.barge && !barged.has(ai)) {
+            /* the line to speak over never played: said after her turn instead, and the scenario fails */
+            out.fail.push('could not interrupt: no line ' + next.barge + (next.bargeLang ? ' (' + next.bargeLang + ')' : '') + ' was spoken where expected (said "' + label(next) + '" after ' + last.key + ' instead)');
+            barged.add(ai);
+          }
+          if (next.waitMs && !hold) { hold = { start: v.now, lines: agent.length, after: last.key }; console.log('  holding ' + next.waitMs + ' ms of silence after ' + last.key); }
+          if (hold && v.now - hold.start < next.waitMs) { await sleep(100); continue; }
+          a = next; ai++;
+        }
+        if (a) {
+          const r = await say(a);
+          const h = hold; hold = null;
+          if (h) out.holds.push({ start: h.start, end: r.at, ms: r.at - h.start, after: h.after });
+          out.answers.push({ to: last.key, said: label(a), t: r.at - t0, abs: r.at, micOpen: r.micOpen, recRunning: r.recRunning, recLang: r.recLang, meta: a.meta || '', ...(a.echoPrefix ? { echoPrefix: r.prefix } : {}), ...(sc.typed ? { typed: true } : {}) });
+          console.log('  ' + ((r.at - t0) / 1000).toFixed(1) + ' s  ' + (sc.typed ? 'typed' : 'answer') + ' to ' + last.key + ': ' + label(a) + (a.echoPrefix ? '  (with her echo in front: ' + r.prefix + ')' : '') + (sc.typed ? '' : (r.micOpen ? '' : '  (MIC CLOSED)') + (r.recRunning ? '' : '  (RECOGNIZER NOT RUNNING)')));
+          prevAnswer = a.meta ? null : a; answeredAtAgentCount = agent.length;
           if (!midShot && out.answers.length === 2) { midShot = true; await shot('mid-call'); }
         }
       }
@@ -601,8 +812,8 @@ function analyse(out, fin, t0, sc) {
   // the transcript from the server's live events, timed by this page's clock from the press of Start
   out.transcript = fin.events.filter((x) => x.ev === 'line' || x.ev === 'heard' || (x.ev === 'state' && x.d && x.d.state === 'language')).map((x) => {
     const d = x.d || {};
-    if (x.ev === 'line') return { at: rel(x.t), who: 'agent', key: d.key, text: d.text, ...(d.voiced === false ? { browserSpoken: true } : {}) };
-    if (x.ev === 'heard') return { at: rel(x.t), who: 'cust', text: d.text || '', heard: d.label || (d.intent ? d.intent : 'Not understood') };
+    if (x.ev === 'line') return { at: rel(x.t), who: 'agent', key: d.key, lang: d.lang, text: d.text, speak: d.speak || undefined, ...(d.voiced === false ? { browserSpoken: true } : {}) };
+    if (x.ev === 'heard') return { at: rel(x.t), who: 'cust', text: d.text || '', heard: d.label || (d.intent ? d.intent : 'Not understood'), intent: d.intent || null };
     return { at: rel(x.t), who: 'note', text: 'language -> ' + d.lang };
   });
   const keys = fin.lines.filter((l) => l.who === 'agent').map((l) => l.key);
@@ -629,7 +840,7 @@ function analyse(out, fin, t0, sc) {
   const voiceMsgs = out.published.filter((p) => p.topic === 'ria.voice');
   out.heardSent = heardSent.map((p) => ({ t: p.t, text: p.body && p.body.text, source: p.body && p.body.source }));
   out.voiceMsgs = voiceMsgs.map((p) => ({ t: p.t, ...p.body }));
-  const echoSent = heardSent.filter((p) => p.body && p.body.source === 'speech' && !(sc.answers || []).some((a) => (typeof a === 'string' ? a : a.text) === p.body.text));
+  const echoSent = heardSent.filter((p) => p.body && p.body.source === 'speech' && !(sc.answers || []).some((a) => forms(asAnswer(a)).includes(p.body.text)));
   out.echoWordsSent = echoSent.map((p) => ({ t: p.t, text: p.body.text }));
   // timings: each answer to Ria's next line
   const lineTimes = out.lineEvents.filter((x) => x.ev === 'line');
@@ -653,8 +864,118 @@ function analyse(out, fin, t0, sc) {
     if (sc.expectOutcome && out.outcome !== sc.expectOutcome) out.fail.push('outcome ' + out.outcome + ', expected ' + sc.expectOutcome);
     if (sc.expectChannel && out.channel && out.channel !== sc.expectChannel) out.fail.push('channel ' + out.channel + ', expected ' + sc.expectChannel);
   }
-  if (out.barge && !(out.barge.riaAudioStoppedAfterMs !== null && out.barge.riaAudioStoppedAfterMs < 2500)) out.fail.push('barge-in: Ria\'s recorded line did not stop (' + JSON.stringify(out.barge) + ')');
+  if (out.barge && !sc.human && !(out.barge.riaAudioStoppedAfterMs !== null && out.barge.riaAudioStoppedAfterMs < 2500)) out.fail.push('barge-in: Ria\'s recorded line did not stop (' + JSON.stringify(out.barge) + ')');
   if (out.mic.gumEchoCancellation.some((x) => x !== true)) out.fail.push('echoCancellation not requested on the microphone: ' + JSON.stringify(out.gum));
+  if (sc.human) human(out, fin, t0, sc);
+}
+
+/* =================================== human conversation checks (scenarios 6-10) =================================== */
+/* words as compared: like the page's lkNorm (nukta dropped, chandrabindu as anusvara, punctuation gone) */
+const hw = (t) => String(t || '').normalize('NFC').toLowerCase().replace(/\u093C/g, '').replace(/\u0901/g, '\u0902').replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim().split(' ').filter(Boolean);
+/* the longest run of words a and b share in order, one after another */
+function runOf(a, b) {
+  let best = 0; const prev = new Array(b.length + 1).fill(0);
+  for (let i = 1; i <= a.length; i++) { let diag = 0; for (let j = 1; j <= b.length; j++) { const up = prev[j]; prev[j] = a[i - 1] === b[j - 1] ? diag + 1 : 0; if (prev[j] > best) best = prev[j]; diag = up; } }
+  return best;
+}
+function human(out, fin, t0, sc) {
+  const rel = (t) => Math.round(t - t0);
+  const tr = out.transcript, ev = out.events;
+  const agentLines = tr.filter((l) => l.who === 'agent');
+  const heard = tr.filter((l) => l.who === 'cust');
+  const notes = tr.filter((l) => l.who === 'note');
+  const answers = out.answers;
+  const own = new Set((sc.answers || []).flatMap((a) => forms(asAnswer(a))).flatMap(hw));
+  const fmt = (ms) => (ms / 1000).toFixed(1) + ' s';
+  /* the server's take of each answer: the heard event in its window that shares most of its words */
+  answers.forEach((a, k) => {
+    const from = a.t, to = k + 1 < answers.length ? answers[k + 1].t : Infinity;
+    const aw = new Set(a.said.split('|').flatMap(hw));
+    let best = null, bs = -1;
+    for (const h of heard) {
+      if (h.at < from || h.at >= to) continue;
+      const w = hw(h.text), sc2 = w.length ? w.filter((x) => aw.has(x)).length / w.length : 0;
+      if (sc2 > bs) { bs = sc2; best = h; }
+    }
+    a.heardAs = best && bs > 0 ? { at: best.at, text: best.text, intent: best.intent } : null;
+    a.reply = agentLines.filter((l) => l.at >= from && l.at < to).map((l) => l.key);
+  });
+  /* 1. her own words are never taken as the customer's answer */
+  for (const h of heard) {
+    const mine = agentLines.filter((l) => l.at <= h.at + 50).slice(-4);
+    const words = hw(h.text).map((w) => (own.has(w) ? '\u0000' : w));
+    let run = 0, of = '';
+    for (const l of mine) for (const t of [l.text, l.speak]) { const r = runOf(words, hw(t)); if (r > run) { run = r; of = l.key; } }
+    if (run >= 3) out.fail.push('echo taken as the customer\'s words: at ' + fmt(h.at) + ' the server took "' + h.text + '" (' + run + ' words of her line ' + of + ') -> ' + (h.intent || 'not understood'));
+  }
+  /* 2. repairs and complaints: a rep_* intent, never an outcome or a line towards one */
+  for (const a of answers) {
+    if (!a.meta || a.meta.startsWith('lang:')) continue;
+    if (!a.heardAs) { out.fail.push('"' + a.said + '" (' + fmt(a.t) + ') never reached the server as words' + (a.barge && a.browser ? ' (said over her browser voice: the recognizer was ' + (a.recRunning ? 'running' : 'not running') + ')' : '')); continue; }
+    if (!new RegExp('^(' + a.meta + ')$').test(a.heardAs.intent || '')) out.fail.push('"' + a.said + '" taken as ' + (a.heardAs.intent || 'not understood') + ', expected ' + a.meta + ' (server heard "' + a.heardAs.text + '")');
+    const nxt = agentLines.find((l) => l.at >= a.heardAs.at - 50);
+    if (nxt && OUTCOME_LINE.test(nxt.key)) out.fail.push('outcome on a complaint/repair: "' + a.said + '" -> ' + nxt.key + ' "' + nxt.text + '"');
+  }
+  /* 3. an English request is followed, and kept */
+  const req = answers.find((a) => a.meta === 'lang:en');
+  if (req) {
+    const en = notes.find((x) => x.at >= req.t && /-> en$/.test(x.text));
+    if (!en) out.fail.push('no switch to English after "' + req.said + '" (heard as ' + (req.heardAs ? (req.heardAs.intent || 'not understood') + ' "' + req.heardAs.text + '"' : 'nothing') + ')');
+    else {
+      out.englishAt = en.at;
+      for (const x of notes.filter((y) => y.at > en.at && !/-> en$/.test(y.text))) {
+        const why = heard.filter((h) => h.at <= x.at + 100).pop();
+        out.fail.push('switched back after the English request: ' + x.text + ' at ' + fmt(x.at) + (why ? ' on "' + why.text + '" (' + (why.intent || 'not understood') + ')' : ''));
+      }
+      const other = agentLines.filter((l) => l.at >= en.at && l.lang && l.lang !== 'en');
+      if (other.length) out.fail.push(other.length + ' of her lines after the English request not in English: ' + other.map((l) => l.key + ' (' + l.lang + ')').slice(0, 8).join(', '));
+    }
+  }
+  /* 4. interrupted: she stops at once, says nothing more of that turn, does not restart the line */
+  for (const b of out.barges) {
+    b.atRel = rel(b.at);
+    const prevA = answers.filter((a) => a.abs < b.at).pop();
+    const turnIdx = [];
+    (fin.events || []).forEach((x, i) => { if (x.ev === 'line' && x.d && x.t < b.at && (!prevA || x.t >= prevA.abs)) turnIdx.push(i); });
+    b.turnLines = turnIdx.map((i) => fin.events[i].d.key);
+    const nl = agentLines.find((l) => l.at > b.atRel);
+    b.nextLine = nl ? nl.key : null;
+    if (b.browser) {
+      const nextA = answers.find((a) => a.abs > b.at), until = nextA ? nextA.t : Infinity;
+      const words = ev.find((e) => e[0] >= b.atRel && e[0] < until && (e[1] === 'rec-interim' || e[1] === 'rec-final') && e[2] && e[2].custWords > 0);
+      const cancel = ev.find((e) => e[0] >= b.atRel && e[1] === 'tts-cancel' && e[2] && e[2].started);
+      b.wordsShownAfterMs = words ? words[0] - b.atRel : null;
+      b.stoppedAfterMs = cancel ? cancel[0] - b.atRel : null;
+      b.stoppedAfterWordsMs = cancel && words ? cancel[0] - words[0] : null;
+      const stopAt = cancel ? cancel[0] : b.atRel;
+      const after = ev.filter((e) => e[0] > stopAt && e[1] === 'tts-start' && e[2] && e[2].audible !== false && (e[2].idxs || [e[2].idx]).some((i) => turnIdx.includes(i)));
+      const ends = ev.filter((e) => e[0] >= b.atRel && (e[1] === 'tts-end' || e[1] === 'tts-cancel') && e[2] && (e[2].idxs || [e[2].idx]).some((i) => turnIdx.includes(i)));
+      b.spokeOnMs = cancel ? 0 : (ends.length ? ends[ends.length - 1][0] - b.atRel : null);
+      b.saidAfterStop = [...new Set(after.map((e) => e[2].key))];
+      if (!cancel) out.fail.push('she did not stop when interrupted over ' + b.line + ': spoke on for ' + (b.spokeOnMs == null ? '?' : fmt(b.spokeOnMs)) + (words ? '' : ' (the recognizer never showed the customer\'s words while she spoke)'));
+      else {
+        if (b.stoppedAfterMs > 1000) out.fail.push('she stopped ' + b.stoppedAfterMs + ' ms after the customer began over ' + b.line + ' (limit 1000)');
+        if (b.stoppedAfterWordsMs != null && b.stoppedAfterWordsMs > 500) out.fail.push('she stopped ' + b.stoppedAfterWordsMs + ' ms after the recognizer showed the customer\'s words (limit 500)');
+        if (b.saidAfterStop.length) out.fail.push('after the interruption she still said: ' + b.saidAfterStop.join(', '));
+      }
+    } else {
+      let stopAt = null, quiet = 0;
+      for (const [t, r] of fin.rig.tl) { if (t < b.at) continue; if (r.rem < 0.01) { quiet = quiet || t; if (t - quiet >= 250) { stopAt = quiet; break; } } else quiet = 0; }
+      b.stoppedAfterMs = stopAt ? stopAt - b.at : null;
+      if (b.stoppedAfterMs == null || b.stoppedAfterMs > 1000) out.fail.push('her recorded line ' + b.line + ' did not stop within 1000 ms of the customer speaking over it (' + b.stoppedAfterMs + ' ms)');
+    }
+    if (b.nextLine && b.nextLine === b.line) out.fail.push('after the interruption she restarted the line ' + b.line);
+  }
+  /* 5. a wait is honoured: a short reply, then nothing from her for the whole hold */
+  for (const h of out.holds) {
+    h.startRel = rel(h.start); h.endRel = rel(h.end);
+    const w = answers.filter((a) => a.abs < h.start && a.meta && /wait/.test(a.meta)).pop();
+    h.replyToWait = w ? w.reply : [];
+    h.linesDuring = agentLines.filter((l) => l.at > h.startRel && l.at < h.endRel).map((l) => l.key);
+    if (h.linesDuring.length) out.fail.push('she spoke during the ' + fmt(h.ms) + ' hold: ' + h.linesDuring.join(', '));
+    const bad = h.replyToWait.filter((k) => MISS.test(k) || AGAIN.test(k) || OUTCOME_LINE.test(k));
+    if (bad.length) out.fail.push('the wait was not honoured: she answered "' + (w ? w.said : '') + '" with ' + h.replyToWait.join(' + '));
+  }
 }
 
 /* =================================== latency, per turn =================================== */
@@ -817,9 +1138,16 @@ function summaryText() {
     L.push('call ' + s.callId + (s.customer ? ' (' + s.customer.name + ')' : '') + '  outcome ' + s.outcome + (s.channel ? ' (' + s.channel + ')' : '') + '  handover ' + s.handover + '  shown "' + s.summaryShown + '"');
     if (s.mic) L.push('mic: echoCancellation requested ' + JSON.stringify(s.mic.gumEchoCancellation) + '; muted during browser speech: ' + s.mic.mutedDuringBrowserSpeech +
       ' (mic open ' + s.mic.micOpenWhileTtsPct + '% / recognizer running ' + s.mic.recognizerRunningWhileTtsPct + '% of browser-speech time); ria.voice messages ' + (s.voiceMsgs || []).length);
-    for (const l of s.transcript || []) L.push('  ' + (l.at == null ? '      ' : (l.at / 1000).toFixed(1).padStart(5) + 's') + ' ' + l.who.padEnd(5) + ' ' + (l.key ? '[' + l.key + (l.browserSpoken ? ', browser voice' : '') + '] ' : '') + (l.text || (l.who === 'cust' ? '(no words)' : '')) + (l.heard ? '  -> ' + l.heard : ''));
-    for (const a of s.answers) L.push('  answer @' + (a.t / 1000).toFixed(1) + 's to ' + a.to + ': "' + a.said + '"' + (a.barge ? ' (barge-in)' : '') + (a.micOpen ? '' : ' MIC CLOSED') + (a.recRunning ? '' : ' REC OFF') + (a.nextLine ? ' -> ' + a.nextLine.key + ' after ' + a.nextLine.afterMs + ' ms' : ''));
-    if (s.barge) L.push('  barge-in: Ria\'s audio stopped ' + s.barge.riaAudioStoppedAfterMs + ' ms after the customer started');
+    for (const l of s.transcript || []) L.push('  ' + (l.at == null ? '      ' : (l.at / 1000).toFixed(1).padStart(5) + 's') + ' ' + l.who.padEnd(5) + ' ' + (l.key ? '[' + l.key + (l.lang ? ' ' + l.lang : '') + (l.browserSpoken ? ', browser voice' : '') + '] ' : '') + (l.text || (l.who === 'cust' ? '(no words)' : '')) + (l.heard ? '  -> ' + l.heard : ''));
+    for (const a of s.answers) L.push('  answer @' + (a.t / 1000).toFixed(1) + 's to ' + a.to + ': "' + a.said + '"' + (a.barge ? ' (barge-in' + (a.browser ? ' over her browser voice' : '') + ')' : '') + (a.echoPrefix ? ' [her echo in front: "' + a.echoPrefix + '"]' : '') + (a.micOpen ? '' : ' MIC CLOSED') + (a.recRunning ? '' : ' REC OFF') + (a.recLang ? ' rec ' + a.recLang : '') + (a.nextLine ? ' -> ' + a.nextLine.key + ' after ' + a.nextLine.afterMs + ' ms' : '') +
+      (s.answers && 'heardAs' in a ? (a.heardAs ? '  | server took "' + a.heardAs.text + '" as ' + (a.heardAs.intent || 'not understood') : '  | never reached the server') + (a.reply && a.reply.length ? ' -> ' + a.reply.join(' + ') : '') : ''));
+    const bs = (s.barges || []).filter((b) => b.atRel != null);
+    if (s.barge && !bs.length) L.push('  barge-in: Ria\'s audio stopped ' + s.barge.riaAudioStoppedAfterMs + ' ms after the customer started');
+    for (const b of bs) L.push('  interruption @' + ((b.atRel ?? 0) / 1000).toFixed(1) + 's over ' + b.line + (b.browser ? ' (browser voice, ' : ' (recording, ') + b.intoLineMs + ' ms into it): ' +
+      (b.browser ? 'customer words shown after ' + b.wordsShownAfterMs + ' ms, she stopped after ' + b.stoppedAfterMs + ' ms (' + b.stoppedAfterWordsMs + ' ms after the words)' + (b.stoppedAfterMs == null ? ', spoke on ' + b.spokeOnMs + ' ms' : '') + (b.stoppedAfterMs != null && b.saidAfterStop && b.saidAfterStop.length ? ', still said ' + b.saidAfterStop.join(',') : '')
+        : 'her audio stopped after ' + b.stoppedAfterMs + ' ms') + '; next line ' + b.nextLine);
+    for (const h of s.holds || []) L.push('  hold ' + (h.ms / 1000).toFixed(1) + ' s after ' + h.after + ': reply to the wait ' + JSON.stringify(h.replyToWait) + ', lines during the hold ' + JSON.stringify(h.linesDuring));
+    if (s.englishAt != null) L.push('  English from ' + (s.englishAt / 1000).toFixed(1) + ' s');
     if ((s.echoWordsSent || []).length) L.push('  echo words sent to the server as the customer\'s: ' + s.echoWordsSent.map((x) => (x.t / 1000).toFixed(1) + 's "' + x.text + '"').join('; '));
     for (const f of s.fail) L.push('  FAIL: ' + f);
     L.push('');

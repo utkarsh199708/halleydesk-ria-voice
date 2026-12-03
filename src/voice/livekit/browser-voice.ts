@@ -17,9 +17,14 @@
    sent) is taken as about the oldest line it can be about, and a line starting or finishing means every earlier line
    is over, and a line finishing with another queued behind it means the browser has gone on to that one. A 'speaking'
    never followed by 'done' (the page was closed, its voice stopped) stops counting after SPEAKING_MAX_MS for each line
-   it still had to say, so the customer is never shut out for good. */
+   it still had to say, so the customer is never shut out for good.
+
+   Barge-in: the page keeps recognising while it speaks, takes Ria's own voice out of what it hears, and when the
+   customer says something over her it stops her ('stopped' with the key of the line it stopped) and drops the lines it
+   still had queued. That line is cut, the ones behind it were never said (lines()), the microphone is heard again at
+   once (no echo tail: the customer is speaking), and the session goes straight to the customer's words. */
 import type { Clock } from '../runtime/clock.js';
-import type { FarEndVoice, FarEndLine } from '../session/types.js';
+import type { FarEndVoice, FarEndLine, FarEndLineState } from '../session/types.js';
 import type { VoiceMessage } from './contracts.js';
 
 /** a line the browser has been speaking for longer than this no longer holds back the customer's microphone */
@@ -30,7 +35,10 @@ export const ECHO_TAIL_MS = 120;
 /** unvoiced lines remembered per call */
 const KEEP_LINES = 20;
 
-interface SentLine { key: string; state: Exclude<FarEndLine, 'none'>; startedAt: number }
+interface SentLine { key: string; state: FarEndLineState; startedAt: number }
+
+/** a line the browser is still to finish */
+const open = (l: SentLine): boolean => l.state === 'queued' || l.state === 'speaking';
 
 /** the customer's final words arrived from the browser (spoken or typed) */
 export interface WordsArrived { source: 'speech' | 'typed' }
@@ -81,13 +89,28 @@ export class BrowserVoice implements FarEndVoice {
     this.heardFrom = true;
     const now = this.clock.now();
     let i = m.key ? this.lines.findIndex((l) => l.key === m.key) : -1;
-    if (i < 0) {
+    // a line over already (said, or cut) is not stopped again: the stop is about the one the browser is on now
+    if (m.state === 'stopped' && i >= 0 && !open(this.lines[i])) i = this.lines.findIndex((l, j) => j > i && open(l));
+    else if (i < 0) {
       i = m.state === 'speaking'
         ? this.lines.findIndex((l) => l.state === 'queued')
-        : this.lines.findIndex((l) => l.state !== 'done');
+        : this.lines.findIndex(open);
     }
+    if (m.state === 'stopped') {
+      if (i >= 0) {
+        for (let j = 0; j < i; j++) if (open(this.lines[j])) this.lines[j].state = 'done';
+        this.lines[i].state = 'cut';
+        for (let j = i + 1; j < this.lines.length; j++) if (open(this.lines[j])) this.lines[j].state = 'dropped';
+      }
+      // the customer is speaking: their microphone is heard again at once
+      this.quietUntil = 0;
+      this.changed();
+      return;
+    }
+    // a late 'done' for a line the customer cut short changes nothing (and holds back no microphone: they are speaking)
+    if (i >= 0 && (this.lines[i].state === 'cut' || this.lines[i].state === 'dropped')) return;
     if (i >= 0) {
-      for (let j = 0; j < i; j++) this.lines[j].state = 'done';
+      for (let j = 0; j < i; j++) if (open(this.lines[j])) this.lines[j].state = 'done';
       const line = this.lines[i];
       if (m.state === 'speaking' && line.state === 'queued') { line.state = 'speaking'; line.startedAt = now; }
       else if (m.state === 'done') {
@@ -101,11 +124,18 @@ export class BrowserVoice implements FarEndVoice {
     this.changed();
   }
 
-  /** the last line sent; still queued behind a line the browser is speaking, it counts as being spoken */
+  /** the last line sent; still queued behind a line the browser is speaking, it counts as being spoken; cut or dropped
+      after the customer spoke over Ria, it is 'stopped' */
   lastLine(): FarEndLine {
     if (!this.lines.length) return 'none';
     const last = this.lines[this.lines.length - 1].state;
+    if (last === 'cut' || last === 'dropped') return 'stopped';
     return last === 'queued' && this.lines.some((l) => l.state === 'speaking') ? 'speaking' : last;
+  }
+
+  /** the states of the last n lines sent to be spoken here, oldest first */
+  recent(n: number): FarEndLineState[] {
+    return n > 0 ? this.lines.slice(-n).map((l) => l.state) : [];
   }
 
   onChange(cb: () => void): () => void {

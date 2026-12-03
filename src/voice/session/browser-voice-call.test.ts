@@ -363,7 +363,7 @@ describe('interrupting Ria on a browser call', () => {
     expect(r.transcript.some((t) => t.t === 'note' && /spoke over Ria/.test(t.text))).toBe(true);
   });
 
-  it('a line the browser speaks itself is not cut short on the server (the browser would go on speaking it)', async () => {
+  it('a page that does not stop its voice: a line the browser speaks is not cut short on the server (it goes on speaking it)', async () => {
     const r = await interruptCall([]);
     expect(r.result?.outcome).toBe('renewal_agreed');
     expect(r.transcript.some((t) => t.key === 'offer2')).toBe(true);

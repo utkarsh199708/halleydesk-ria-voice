@@ -84,6 +84,40 @@ export const CONV_REPLIES_EN = {
   yesSend: { says: 'Yes, please send them.' },
 } as const;
 export const CONV_REPLY_KEYS = Object.keys(CONV_REPLIES_EN) as (keyof typeof CONV_REPLIES_EN)[];
+
+/* Repair, confirmation before a closing outcome, empathy and the closings that name the next step. New in the
+   product (not recorded): listed in meta.unreviewed; packs without a translation use these, also unreviewed. */
+export const HUMAN_LINES_EN = {
+  repSorry: 'Sorry about that. I\'m listening.',
+  repConfused: 'Sorry, let me put it more simply.',
+  repWait: 'Sure, take your time.',
+  repWaitBack: 'I\'m still here, whenever you\'re ready.',
+  repHello: 'Yes, I\'m here.',
+  repSlow: 'Of course, I\'ll go slower.',
+  confirmNotInt: 'Just to confirm, you don\'t want to renew this time?',
+  confirmSold: 'Just to confirm, you\'ve sold this vehicle?',
+  confirmElsewhere: 'Just to confirm, you\'ve already renewed this policy somewhere else?',
+  empathy1: 'I understand.',
+  empathy2: 'Sorry for the trouble.',
+  notIntClose: 'No problem at all. If you change your mind, just call us back on this number. Thank you for your time, and have a good day.',
+  laterCloseWarm: 'Thank you. I\'ll call you then, as agreed. Have a good day.',
+} as const;
+export const HUMAN_LINE_KEYS = Object.keys(HUMAN_LINES_EN) as (keyof typeof HUMAN_LINES_EN)[];
+export const HUMAN_REPLIES_EN = {
+  rep_notlistening: { says: 'You\'re not listening to me.' },
+  rep_wait: { says: 'Wait a minute.' },
+  rep_repeat: { says: 'Sorry, what did you say?' },
+  rep_slow: { says: 'Please speak slowly.' },
+  rep_hello: { says: 'Hello? Are you there?' },
+  rep_confused: { says: 'I don\'t understand.' },
+  yesConfirm: { says: 'Yes, that\'s right.' },
+  noConfirm: { says: 'No, that\'s not what I meant.' },
+} as const;
+export const HUMAN_REPLY_KEYS = Object.keys(HUMAN_REPLIES_EN) as (keyof typeof HUMAN_REPLIES_EN)[];
+const HUMAN_LABELS: Record<keyof typeof HUMAN_REPLIES_EN, string> = {
+  rep_notlistening: 'Asks Ria to listen', rep_wait: 'Asks Ria to wait', rep_repeat: 'Asks Ria to repeat', rep_slow: 'Asks Ria to speak slowly',
+  rep_hello: 'Hello, are you there?', rep_confused: 'Asks what Ria means', yesConfirm: 'Yes, that\'s right', noConfirm: 'No, not what I meant',
+};
 const CONV_LABELS: Record<keyof typeof CONV_REPLIES_EN, string> = {
   faq_who: 'Asks who is calling', faq_number: 'How did you get my number?', faq_fraud: 'Is this a fraud call?', faq_idv: 'What is IDV?',
   faq_ncb: 'What is NCB?', faq_claim_ncb: 'Will a claim cost my NCB?', faq_price_up: 'Why higher than last year?', faq_cover: 'What does it cover?',
@@ -96,7 +130,7 @@ export const en: LangPack = {
   meta: {
     code: 'en', name: 'English', nativeName: 'English', providerCode: 'en-IN', status: 'reviewed',
     unreviewed: ['unclear1', 'unclear2', 'silence1', 'silenceEnd', 'reply.notRight', 'reply.otherTime', 'reply.insOther', 'reply.lang', 'endEarly', 'message.reminder', 'switched', 'rephraseIdentity', 'rephraseYesNo', 'rephraseRenew', 'rephraseChannel', 'rephraseTime', 'rephraseQuote', 'choicesYesNo', 'choicesChannel', 'choicesTime', 'choicesQuote', 'choicesSkip',
-      ...CONV_LINE_KEYS, ...CONV_REPLY_KEYS.map(k => 'reply.' + k)],
+      ...CONV_LINE_KEYS, ...CONV_REPLY_KEYS.map(k => 'reply.' + k), ...HUMAN_LINE_KEYS, ...HUMAN_REPLY_KEYS.map(k => 'reply.' + k)],
   },
   words: {
     greeting: { morning: 'Good morning', afternoon: 'Good afternoon', evening: 'Good evening' },
@@ -165,6 +199,7 @@ export const en: LangPack = {
     choicesQuote: 'First, or second?',
     choicesSkip: 'That\'s fine, you can also just say skip.',
     ...CONV_LINES_EN,
+    ...HUMAN_LINES_EN,
   },
   replies: {
     me: { label: 'Yes, speaking', sub: 'Confirms identity', says: 'Yes, speaking.' },
@@ -205,6 +240,7 @@ export const en: LangPack = {
     expskip: { label: 'Not sure', says: 'I\'m not sure.' },
     lang: { label: 'Asks for {{language}}', says: 'Can we speak in {{language}}?' },
     ...Object.fromEntries(CONV_REPLY_KEYS.map(k => [k, { label: CONV_LABELS[k], says: CONV_REPLIES_EN[k].says }])) as Record<keyof typeof CONV_REPLIES_EN, { label: string; says: string }>,
+    ...Object.fromEntries(HUMAN_REPLY_KEYS.map(k => [k, { label: HUMAN_LABELS[k], says: HUMAN_REPLIES_EN[k].says }])) as Record<keyof typeof HUMAN_REPLIES_EN, { label: string; says: string }>,
   },
   messages: {
     payment: 'Hello {{customer_name}}, this is {{broker_name}}. Here is your secure link to renew insurance for your {{vehicle}} (ending {{registration_last4}}), {{insurer}}, premium ₹{{premium}}: {{payment_link}}. We never ask for card details, OTP or passwords on calls or chat.',

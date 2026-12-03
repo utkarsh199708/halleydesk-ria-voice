@@ -23,7 +23,9 @@ const STOP: RegExp[] = [
   /\b(inimel|inime|ini mel)\b.*\b(koopid|kooppid|kupid)\w*\b/,
   /\b(mera|my) number (hata|hatao|hata do|delete|remove|nikal)\w*\b/,
   /\b(remove|delete|erase|hata\w*)\s+(my|mera|this|the)\s+(mobile |phone )?(number|name|details|data)\b/,
-  /\b(baar baar|roz roz|har din)\b.{0,20}\b(call|phone)\b.{0,20}\b(mat|band|nahi|na)\b/,
+  // "baar baar call mat karo", "roz roz call karna band karo"; the "nahi" of "baar baar call karte ho, sunte hi nahi
+  // ho" belongs to the complaint about listening (a repair), not to the calls
+  /\b(baar baar|roz roz|har din)\b.{0,20}\b(call|phone)\w*\s+(?:(?:karna|karne|kar|ka|ki)\s+)?(mat|mut|band|bandh|nahi|na)\b/,
   /\b(pareshan|disturb|tang)\s+(mat|na)\s+(karo|kijiye|karna|kariye|karein)\b/,
   /\b(calls?|phone) (band|bandh) (karo|kar do|kijiye|karein)\b/,
   /\b(never|kabhi) (ever )?(call|phone|contact)\b/,
@@ -36,6 +38,9 @@ const STOP_NATIVE: RegExp[] = [/கூப்பிடாதீங்க|கூ�
 const HINGLISH_NOT_NOW = /\b(call|phone) (mat|mut|nahi|na)\b/;
 const HINGLISH_LATER = /\b(abhi|kal|parso|shaam|sham|subah|dopahar|raat|baad|baje|busy|meeting|thodi der)\b/;
 const HINGLISH_EVER = /\b(dobara|kabhi|phir|fir|aage se|band|baar baar|number)\b/;
+/* "why did you not call me back?", "aapne phir se call nahi kiya": a complaint that a call did not come, not a request
+   to stop calling (unless the request is said too) */
+const NOT_CALLED = /^(?!.*\b(do not|dont|never|stop|mat|band|hata\w*|remove|delete)\b.{0,25}\b(call|phone|calling|contact)\w*\b)(?:.*\b(why|did|didn|kyun)\b.{0,25}\bnot (call|phone|ring|contact)\w*\b|.*\b(call|phone)\s+(nahi|nahin|na)\s+(kiya|kia|aaya|aya|ki|kara|karaya|karwaya|lagaya|mila)\b)/;
 
 const HUMAN: RegExp[] = [
   /\b(speak|talk|connect|transfer|put me through|pass me|hand me over|give the phone)\b.{0,30}\b(person|human|someone|somebody|agent|executive|representative|manager|staff|officer|advisor|adviser|customer care|operator|real person|team)\b/,
@@ -99,7 +104,7 @@ export function detectOverride(english: string, native = ''): OverrideKind | nul
   const stopHit = STOP.some(r => r.test(e)) || STOP_NATIVE.some(r => r.test(n));
   const onlyNotNow = (/\b(do not|dont) (call|phone)\b/.test(e) && LATER_WORDS.test(e) && !/\b(again|anymore|any more|ever|never|stop)\b/.test(e))
     || (HINGLISH_NOT_NOW.test(e) && HINGLISH_LATER.test(e) && !HINGLISH_EVER.test(e));
-  if (stopHit && !onlyNotNow) return 'stop';
+  if (stopHit && !onlyNotNow && !NOT_CALLED.test(e)) return 'stop';
   if (!/\bare you (a |an )?(real )?(person|human)\b/.test(e) && !OWN_PEOPLE.test(e) && (HUMAN.some(r => r.test(e)) || HUMAN_NATIVE.some(r => r.test(n)))) return 'human';
   if (WHO.some(r => r.test(e)) || WHO_NATIVE.some(r => r.test(n))) return 'who';
   if (REPEAT.some(r => r.test(e)) || REPEAT_NATIVE.some(r => r.test(n)) || /^(sorry|what|pardon)\s*\?$/.test(raw)) return 'repeat';
@@ -110,7 +115,7 @@ export const DEFAULT_OVERRIDE_IDS: Record<OverrideKind, string[]> = {
   stop: ['stop', 'dnc', 'do_not_call', 'dont_call', 'optout', 'opt_out'],
   human: ['human', 'person', 'agent', 'transfer', 'handover', 'wants_human'],
   who: ['who', 'robot', 'identity', 'who_is_calling', 'are_you_robot', 'bot', 'machine', 'faq_who'],
-  repeat: ['repeat', 'again', 'say_again', 'pardon'],
+  repeat: ['rep_repeat', 'repeat', 'again', 'say_again', 'pardon'],
 };
 
 /** which offered option stands for an override: by id, or because its own examples are that request */

@@ -133,6 +133,24 @@ export const LINES = {
   /* Renewal agreed with the channel in the same answer ("yes, send it on WhatsApp"): no channel question */
   renewSms:          { personal: false, detail: false, about: 'Will send a secure payment link by SMS' },
   payWarn:           { personal: false, detail: false, about: 'No card, OTP or password on the call (when the channel question is skipped)' },
+  /* Repair, like a person on the phone: something went wrong in the talk itself ("you're not listening", "what?",
+     "hello?", "wait"). Ria owns it briefly and asks the pending question again; never a miss, never an outcome. */
+  repSorry:          { personal: false, detail: false, about: 'The customer says Ria is not listening: a brief apology, "I\'m listening"' },
+  repConfused:       { personal: false, detail: false, about: 'The customer did not understand: a brief apology, will say it more simply' },
+  repWait:           { personal: false, detail: false, about: 'The customer asks Ria to wait: "take your time"; she then waits longer, silently' },
+  repWaitBack:       { personal: false, detail: false, about: 'Still silent after waiting: says she is still on the line (the pending question follows)' },
+  repHello:          { personal: false, detail: false, about: '"Hello? Are you there?": yes, she is here (the pending question follows)' },
+  repSlow:           { personal: false, detail: false, about: 'The customer asks her to speak slowly: acknowledges (the pending question follows)' },
+  /* Grounding before an outcome that ends the call: asked once, before closing */
+  confirmNotInt:     { personal: false, detail: false, about: 'Before closing as not interested: checks the customer does not want to renew this time' },
+  confirmSold:       { personal: false, detail: false, about: 'Before closing as vehicle sold, when the answer was not clearly understood: checks it' },
+  confirmElsewhere:  { personal: false, detail: false, about: 'Before closing as renewed elsewhere, when the answer was not clearly understood: checks it' },
+  /* Empathy, once a call, when the customer sounds frustrated (a complaint, or two repairs in a row) */
+  empathy1:          { personal: false, detail: false, about: 'Empathy for a frustrated customer ("I understand.")' },
+  empathy2:          { personal: false, detail: false, about: 'Apology for a frustrated customer ("Sorry for the trouble.")' },
+  /* Closings that say the next step, thank and wish well */
+  notIntClose:       { personal: false, detail: false, about: 'Not interested, confirmed: how to come back if they change their mind, thanks, good wishes, closing' },
+  laterCloseWarm:    { personal: false, detail: false, about: 'Callback agreed: she will call at that time, thanks, good wishes, closing' },
 } as const satisfies Record<string, LineInfo>;
 export type LineKey = keyof typeof LINES;
 export const LINE_KEYS = Object.keys(LINES) as LineKey[];
@@ -144,6 +162,7 @@ export const REPLY_KEYS = [
   'skip', 'ok', 'eve', 'mor', 'slot', 'otherTime', 'ins', 'insOther', 'expsame', 'expskip', 'lang',
   'faq_who', 'faq_number', 'faq_fraud', 'faq_idv', 'faq_ncb', 'faq_claim_ncb', 'faq_price_up', 'faq_cover', 'faq_addons',
   'faq_pay', 'faq_docs', 'faq_link', 'faq_lapse', 'faq_switch', 'think', 'ask_family', 'salary', 'lastdate', 'dealer', 'agent', 'yesSend',
+  'rep_notlistening', 'rep_wait', 'rep_repeat', 'rep_slow', 'rep_hello', 'rep_confused', 'yesConfirm', 'noConfirm',
 ] as const;
 export type ReplyKey = typeof REPLY_KEYS[number];
 export interface Reply {

@@ -5,7 +5,7 @@
    (ତରଫରୁ, ଠାରୁ) rather than case endings joined to a name the pack never sees.
    Ria's name in Odia script is ରିଆ; it comes from rules.agentNameByLang.or. */
 import { LINE_KEYS, MESSAGE_KEYS, REPLY_KEYS, type LangPack } from './pack.js';
-import { CONV_LINES_EN, CONV_REPLIES_EN } from './en.js';
+import { CONV_LINES_EN, CONV_REPLIES_EN, HUMAN_LINES_EN, HUMAN_REPLIES_EN } from './en.js';
 import { grp } from '../format.js';
 import { diffDays, istDate } from '../time.js';
 
@@ -100,6 +100,7 @@ export const or: LangPack = {
     choicesSkip: 'କ୍ଷମା କରିବେ, ଆଉ ଥରେ କହିବେ କି?',
     /* not translated yet: the English wording, listed as unreviewed */
     ...CONV_LINES_EN,
+    ...HUMAN_LINES_EN,
   },
   replies: {
     me: { says: 'ହଁ, ମୁଁ କହୁଛି।' },
@@ -140,6 +141,7 @@ export const or: LangPack = {
     expskip: { says: 'ଠିକ୍ ଜାଣିନି।' },
     lang: { says: '{{language}} ଭାଷାରେ କଥା ହୋଇପାରିବା କି?' },
     ...CONV_REPLIES_EN,
+    ...HUMAN_REPLIES_EN,
   },
   messages: {
     payment: 'ନମସ୍କାର {{customer_name}}, {{broker_name}} ତରଫରୁ। ଆପଣଙ୍କ {{vehicle}} (ନମ୍ବର ଶେଷରେ {{registration_last4}}) ଇନସ୍ୟୁରାନ୍ସ ରିନ୍ୟୁ କରିବା ପାଇଁ ସୁରକ୍ଷିତ ଲିଙ୍କ: {{payment_link}}। {{insurer}}, ପ୍ରିମିୟମ ₹{{premium}}। ଆମେ କଲ କିମ୍ବା ଚାଟରେ କେବେ ବି କାର୍ଡ ବିବରଣୀ, OTP କିମ୍ବା ପାସୱାର୍ଡ ମାଗୁନାହିଁ।',

@@ -65,8 +65,10 @@ export interface LineMessage {
 /** what the customer's browser sends on VOICE_TOPIC, JSON-encoded: it started ('speaking') or finished ('done')
     speaking a line itself. `key` is the LineMessage's key when the browser has it; `at` is the browser's own clock
     (ms since the epoch), for diagnostics only. The browser may report every line, or only 'speaking' for the first of
-    the lines it has queued and 'done' for the last: 'done' with the key of the last line sent means all are spoken. */
-export interface VoiceMessage { state: 'speaking' | 'done'; key?: string; at?: number }
+    the lines it has queued and 'done' for the last: 'done' with the key of the last line sent means all are spoken.
+    'stopped': the customer spoke over the line `key` and the browser stopped it there and dropped the lines queued
+    behind it (barge-in); the customer's words follow on HEARD_TOPIC and are the answer. */
+export interface VoiceMessage { state: 'speaking' | 'done' | 'stopped'; key?: string; at?: number }
 
 /** what the browser needs to join a call */
 export interface LiveKitJoin {

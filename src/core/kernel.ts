@@ -150,6 +150,9 @@ export interface IntentData {
   /** a second answer in the same words ("yes, renew it, send it on WhatsApp"): the script applies it where the
       next question would ask for it, instead of asking */
   then?: { id: string; data?: IntentData };
+  /** how sure the understanding was of this answer (0 to 1), when it says; the script confirms an answer that would
+      end the call (vehicle sold, renewed elsewhere) before acting on it when this is below 0.8 */
+  confidence?: number;
 }
 export interface Turn {
   say: SpokenLine[];

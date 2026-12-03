@@ -24,6 +24,8 @@ import { buildNative, type BuiltVoice } from '../../src/server/wiring/voice.js';
 import { LINE_TOPIC, type LineMessage } from '../../src/voice/livekit/contracts.js';
 import type { LiveKitCarrier } from '../../src/voice/livekit/carrier.js';
 import { detectSpokenLang } from '../../src/voice/nlu/detect-lang.js';
+import { paceFor } from '../../src/voice/providers/sarvam/tts.js';
+import { TONES } from '../../src/core/langs/tone.js';
 import type { VoiceEvent } from '../../src/voice/index.js';
 import { FIXED_NOW } from './call-fixture.js';
 import { startFakeSarvam, type FakeSarvam, type FakeUtterance } from './fake-sarvam.js';
@@ -185,8 +187,11 @@ describe.skipIf(!hasLiveKitServer())('the Sarvam path over LiveKit (real wiring,
       /* Bulbul: the agent's speaker and pace, 16 kHz for LiveKit, and each line in its own language (Hinglish as
          hi-IN): every request whose words say clearly which language they are in was sent in that language */
       expect(sarvam.tts.length).toBeGreaterThanOrEqual(lines.length);
+      // the agent's pace, times the line's tone (src/core/langs/tone.ts): an apology a little slower, a greeting quicker
+      const paces = TONES.map((t) => paceFor(PACE, t));
       for (const q of sarvam.tts) {
-        expect(q).toMatchObject({ model: 'bulbul:v3', speaker: SPEAKER, pace: PACE, speech_sample_rate: 16000, output_audio_codec: 'wav' });
+        expect(q).toMatchObject({ model: 'bulbul:v3', speaker: SPEAKER, speech_sample_rate: 16000, output_audio_codec: 'wav' });
+        expect(paces).toContain(q.pace);
         expect(['en-IN', 'hi-IN']).toContain(q.language_code);
         const said = detectSpokenLang(q.text, ['en', 'hg']);
         if (said) expect(q.language_code, 'Bulbul language for "' + q.text + '"').toBe(said === 'en' ? 'en-IN' : 'hi-IN');

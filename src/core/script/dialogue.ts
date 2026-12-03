@@ -13,12 +13,16 @@ import { fmtShort } from '../format.js';
 import { BASE_LANG, getPack, hasPack } from '../langs/index.js';
 import { LINES, type LangPack, type LineKey, type ReplyKey, type Vars } from '../langs/pack.js';
 import { insurerName, renderLine, renderOffer2, renderQuote, replyLabel, replyText, type LineArgs, type LineCtx } from '../langs/render.js';
-import { FAQ_INTENTS, IDENTITY_SAFE_FAQ, INTENT_META, isSideIntent, SOFT_OBJECTIONS } from './intents.js';
+import { FAQ_INTENTS, IDENTITY_SAFE_FAQ, INTENT_META, isRepair, isSideIntent, REPAIR_INTENTS, SOFT_OBJECTIONS, type RepairIntent } from './intents.js';
 
 /** how long Ria waits for an answer before treating it as silence */
 export const LISTEN_MS = 7000;
 /** a little longer when the customer has to think of a time */
 export const LISTEN_TIME_MS = 10000;
+/** how long Ria waits, silently, after the customer asked her to wait ("ek minute", "hold on") */
+export const HOLD_MS = 20000;
+/** below this confidence an answer that would end the call (vehicle sold, renewed elsewhere) is checked first */
+export const CONFIRM_BELOW = 0.8;
 
 type StepKey = LineKey | 'offer2';
 interface Step { key: StepKey; args?: LineArgs }
@@ -35,6 +39,8 @@ interface Point {
   name: string; prompt: Step[]; opts: Opt[]; listenMs: number; bargeIn: boolean;
   /** what Ria says to come back to this question after answering one of the customer's (default: BACK) */
   back?: Step[];
+  /** at a confirmation ("Just to confirm, you don't want to renew this time?"): the question it came from */
+  from?: Point;
 }
 /** one call into the engine from outside, kept so a copy of the conversation can be rebuilt for peek() */
 type Op =
@@ -70,6 +76,9 @@ const LIKELY: Readonly<Record<string, readonly string[]>> = {
   elseExp: ['expsame', 'expskip'],
   sold: ['no', 'yes'],
   family: ['eve', 'mor'],
+  confirmNotInt: ['right', 'no'],
+  confirmSold: ['right', 'no'],
+  confirmElsewhere: ['right', 'no'],
 };
 
 /* Not understood, like a person would: the first miss at a point asks again in simpler words that name the choices,
@@ -90,6 +99,9 @@ const ASK_AGAIN: Readonly<Record<string, readonly [LineKey, LineKey]>> = {
   family: ['rephraseTime', 'choicesTime'],
   callbackTime: ['rephraseTime', 'choicesTime'],
   advisorTime: ['rephraseTime', 'choicesTime'],
+  confirmNotInt: ['rephraseYesNo', 'choicesYesNo'],
+  confirmSold: ['rephraseYesNo', 'choicesYesNo'],
+  confirmElsewhere: ['rephraseYesNo', 'choicesYesNo'],
 };
 const ASK_AGAIN_OTHER: readonly [LineKey, LineKey] = ['unclear1', 'choicesSkip'];
 
@@ -106,6 +118,9 @@ const OBJECTION_POINTS: ReadonlySet<string> = new Set(['goAhead', 'offer', 'quot
 const ACKS: readonly LineKey[] = ['ack1', 'ack2', 'ack3'];
 /** answers that name a time to call (as the second answer in the same words: "too high, call me tomorrow") */
 const TIME_ANSWERS: ReadonlySet<string> = new Set(['time', 'later', 'busy']);
+/** the answers of the question still taken while Ria checks a closing answer ("call me later then"); the rest come
+    after a "no", which goes back to the question. None of them may be a plain yes: "yes" here confirms the check. */
+const KEEP_AT_CONFIRM: ReadonlySet<string> = new Set(['later', 'details', 'q1', 'q2']);
 /** misses in a row at one point before Ria hands over to a person */
 export const MISSES_BEFORE_HANDOVER = 3;
 
@@ -131,6 +146,8 @@ class ScriptDialogue implements SwitchingDialogue {
   private readonly history: Op[] = [];
   /** the steps of the lines said in the latest turn, to render them again in English */
   private lastSaid: Step[] = [];
+  /** the key of the last line said, so a line is not said twice in a row */
+  private lastKey: string | null = null;
   /** the customer moved the call into another language: the next turn opens with the switched line, once */
   private bridge = false;
   /** the language changed on the answer being handled: if it is still not understood, that is not a miss */
@@ -139,6 +156,14 @@ class ScriptDialogue implements SwitchingDialogue {
   private ackN = 0;
   /** the second answer in the customer's words was applied by the answer being handled */
   private thenUsed = false;
+  /** the customer asked Ria to wait: the point to go back to (the point on offer meanwhile also takes "go on") */
+  private holdFrom: Point | null = null;
+  /** repairs in a row ("what?", then "hello?"): the second one means the customer is getting frustrated */
+  private repairRun = 0;
+  /** the empathy line is said once a call */
+  private empathyUsed = false;
+  /** times the customer said they are not interested: the second time closes without asking again */
+  private notIntN = 0;
   private readonly r = {
     identityConfirmed: false, quote: null as Quote | null, slot: null as CallbackSlot | null, channel: null as Channel | null,
     doNotCall: false, humanAsked: false, handover: null as CallResult['handover'], objection: false, detailsRequested: false,
@@ -263,6 +288,8 @@ class ScriptDialogue implements SwitchingDialogue {
     const p = this.live();
     const opt = this.resolve(p, intentId, data);
     if (!opt) return this.doUnclear(data?.text);
+    this.endHold();
+    if (!isRepair(opt.id)) this.repairRun = 0;
     this.heard(opt, data);
     const next = data?.then;
     /* a question asked together with another answer ("what is IDV? ok, renew it"; "yes renew, is the link safe?"):
@@ -302,6 +329,8 @@ class ScriptDialogue implements SwitchingDialogue {
   }
 
   private doUnclear(heard?: string): Turn {
+    this.endHold();
+    this.repairRun = 0;
     const p = this.live();
     if (heard) this.log.push({ t: 'line', who: 'cust', text: heard, heard: 'Not understood', lang: this.lang });
     // something was said, even if it matched nothing: a later silence is a dropped call, not a missed one
@@ -309,6 +338,11 @@ class ScriptDialogue implements SwitchingDialogue {
     this.silenceN = 0;
     /* an answer on which the call changed language was in a language Ria was not speaking: she asks again in the
        new one, and it does not count towards the handover */
+    /* "SMS please" / "WhatsApp pe bhej do" to "shall I renew it?": a person hears a yes with the channel */
+    if (p.name === 'offer' && heard) {
+      const ch = offerChannel(heard);
+      if (ch) { this.note('Heard a channel for the link at the offer: taken as a yes to the renewal'); return this.renew({ text: heard, then: { id: ch } }); }
+    }
     if (!this.switchedNow) this.unclearN++;
     if (this.unclearN >= MISSES_BEFORE_HANDOVER) {
       this.note('Not understood ' + this.unclearN + ' times in a row: handing over to a person', 'warn');
@@ -324,6 +358,13 @@ class ScriptDialogue implements SwitchingDialogue {
 
   private doSilence(): Turn {
     const p = this.live();
+    /* asked to wait and still quiet after the longer wait: she says she is still there and asks again; that
+       silence is not one of the two that end the call */
+    if (this.holdFrom) {
+      const from = this.holdFrom;
+      this.endHold();
+      return { ...this.turn([{ key: 'repWaitBack' }, ...this.backSteps(from)], from), bargeIn: true };
+    }
     this.silenceN++;
     if (this.silenceN === 1) return this.turn([{ key: 'silence1' }], p);
     this.note('No response from the customer', 'warn');
@@ -429,9 +470,9 @@ class ScriptDialogue implements SwitchingDialogue {
       { id: 'renew', reply: 'renew', run: d => this.renew(d) },
       { id: 'price', reply: 'price', run: d => this.price(undefined, d) },
       { id: 'later', reply: 'later', run: d => this.later(d) },
-      { id: 'elsewhere', reply: 'elsewhere', run: d => this.elsewhere(d) },
-      { id: 'sold', reply: 'sold', run: () => this.sold() },
-      { id: 'notint', reply: 'notint', run: () => this.notInterested() },
+      { id: 'elsewhere', reply: 'elsewhere', run: d => this.unsure(d) ? this.confirmEnd('elsewhere', this.live(), () => this.elsewhere(d)) : this.elsewhere(d) },
+      { id: 'sold', reply: 'sold', run: d => this.unsure(d) ? this.confirmEnd('sold', this.live(), () => this.sold()) : this.sold() },
+      { id: 'notint', reply: 'notint', run: d => this.notInterested(d) },
     ] });
   }
 
@@ -493,7 +534,7 @@ class ScriptDialogue implements SwitchingDialogue {
         { id: 'q2', reply: 'q2', run: d2 => this.pickQuote(1, d2) },
         { id: 'details', reply: 'details', run: d2 => { this.r.detailsRequested = true; return this.askCallback([{ key: 'sendDetails' }], d2, () => [this.ack()]); } },
         { id: 'discount', reply: 'discount', run: () => this.discount() },
-        { id: 'notint', reply: 'notint', run: () => this.notInterested() },
+        { id: 'notint', reply: 'notint', run: d2 => this.notInterested(d2) },
       ] });
   }
 
@@ -537,7 +578,7 @@ class ScriptDialogue implements SwitchingDialogue {
   private confirmCallback(s: CallbackSlot, lead: Step[] = []): Turn {
     const confirm: Step = { key: 'laterConfirm', args: { slot: s } };
     return this.enter({ name: 'callbackConfirm', prompt: [...lead, confirm], back: [confirm], listenMs: LISTEN_MS, bargeIn: true, opts: [
-      { id: 'right', reply: 'right', run: () => this.end([{ key: 'laterClose' }], 'callback_requested') },
+      { id: 'right', reply: 'right', run: () => this.end([{ key: 'laterCloseWarm' }], 'callback_requested') },
       { id: 'no', reply: 'notRight', hint: 'The time Ria repeated is not right; wants another time', run: () => { this.r.slot = null; return this.askCallback([{ key: 'later1' }]); } },
     ] });
   }
@@ -604,9 +645,49 @@ class ScriptDialogue implements SwitchingDialogue {
     ] });
   }
 
-  private notInterested(): Turn {
+  /** Not interested ends the call, so it is checked once first ("Just to confirm, you don't want to renew this
+      time?"), as a person would; a misheard "no" must not close the call. Said a second time (or confirmed), the
+      call closes with the way back if they change their mind. */
+  private notInterested(d?: IntentData): Turn {
+    this.notIntN++;
+    const p = this.point;
+    const sure = this.notIntN >= 2 || d?.then?.id === 'notint' || !p || p.name === 'confirmNotInt';
+    if (d?.then?.id === 'notint') this.thenUsed = true;
+    if (!sure) return this.confirmEnd('notint', p, () => this.notInterested());
     this.stageNow = 'NOT_INTERESTED';
-    return this.end([{ key: 'notInt' }], 'not_interested');
+    return this.end([{ key: 'notIntClose' }], 'not_interested');
+  }
+
+  /** an answer that ends the call, said with low confidence: checked first (understanding not sure of it) */
+  private unsure(d?: IntentData): boolean { return typeof d?.confidence === 'number' && d.confidence < CONFIRM_BELOW; }
+
+  /** Asks the customer to confirm an answer that would end the call. Yes (or the same answer again) goes on to it;
+      no goes back to the question it came from, or straight to a second answer said with it ("no, call me
+      tomorrow"); a few answers of that question that are not a plain yes stay on offer (KEEP_AT_CONFIRM). */
+  private confirmEnd(kind: 'notint' | 'sold' | 'elsewhere', from: Point, then: () => Turn): Turn {
+    const key: LineKey = kind === 'notint' ? 'confirmNotInt' : kind === 'sold' ? 'confirmSold' : 'confirmElsewhere';
+    const what = kind === 'notint' ? 'does not want to renew this time' : kind === 'sold' ? 'has sold the vehicle' : 'has already renewed elsewhere';
+    const keep = from.opts.filter(o => KEEP_AT_CONFIRM.has(o.id));
+    this.note('Checking before closing: the customer ' + what + '?');
+    return this.enter({ name: key, prompt: [{ key }], listenMs: LISTEN_MS, bargeIn: true, from, opts: [
+      { id: 'right', reply: 'yesConfirm', hint: 'Confirms: ' + what, run: () => then() },
+      { id: 'no', reply: 'noConfirm', hint: 'Says that is not what they meant; the call goes on', run: d => {
+        // "no, send me the quotes": the second answer is taken at the question it belongs to
+        const next = d?.then && d.then.id !== kind ? this.resolve(from, d.then.id, d.then.data) : null;
+        if (next) { this.thenUsed = true; this.point = from; this.resetMisses(); return next.run(d!.then!.data); }
+        return this.resume(from, [this.ack(), ...this.backSteps(from)]);
+      } },
+      // the same answer again is a yes (also where the question had no such answer: "no" to the advisor)
+      { id: kind, reply: kind, run: () => then() },
+      ...keep,
+    ] });
+  }
+
+  /** back at an earlier question (its answers on offer again), saying `steps` */
+  private resume(from: Point, steps: Step[]): Turn {
+    this.point = from;
+    this.resetMisses();
+    return this.turn(steps, from);
   }
 
   private doNotCall(): Turn {
@@ -652,7 +733,69 @@ class ScriptDialogue implements SwitchingDialogue {
     if (this.r.identityConfirmed && OBJECTION_POINTS.has(p.name)) {
       for (const id of SOFT_OBJECTIONS) if (!has(id)) out.push({ id, reply: id, run: d => this.softObjection(id, d) });
     }
+    // repair of the talk itself, at every point (the identity check too: they say nothing about the policy)
+    for (const id of REPAIR_INTENTS) if (!has(id)) out.push({ id, reply: id, run: () => this.repair(id) });
     return out;
+  }
+
+  /* ---------- Repair: the talk itself went wrong ---------- */
+
+  /** Like a person on the phone: owns it briefly and asks the pending question again. Not a miss (it ends a run of
+      misses, as an understood question does) and never an outcome. A complaint ("you're not listening") or a second
+      repair in a row gets an empathy line first, once a call. */
+  private repair(id: RepairIntent): Turn {
+    const p = this.live();
+    this.resetMisses();
+    this.repairRun++;
+    const lead: Step[] = [];
+    if ((id === 'rep_notlistening' || this.repairRun >= 2) && !this.empathyUsed) {
+      this.empathyUsed = true;
+      lead.push({ key: id === 'rep_notlistening' ? 'empathy1' : 'empathy2' });
+    }
+    let steps: Step[];
+    switch (id) {
+      case 'rep_wait': {
+        // "take your time", then a longer, silent wait; "go on" is understood meanwhile at any question
+        const wait: Step[] = this.lastKey === 'repWait' && !lead.length ? [this.ack(), { key: 'repWait' }] : [...lead, { key: 'repWait' }];
+        this.hold(p);
+        return { ...this.turn(wait, this.point!), listenMs: HOLD_MS, bargeIn: true };
+      }
+      case 'rep_notlistening': steps = [{ key: 'repSorry' }, ...this.backSteps(p)]; break;
+      case 'rep_hello': steps = [{ key: 'repHello' }, ...this.backSteps(p)]; break;
+      // "let me put it more simply" must be followed by the simpler question, not the same sentence again
+      case 'rep_confused': steps = [{ key: 'repConfused' }, ...this.backSteps(p)]; break;
+      case 'rep_slow': steps = [{ key: 'repSlow' }, ...this.repeatSteps(p)]; break;
+      case 'rep_repeat':
+        // at "Just to confirm, you don't want to renew this time?", "tell me the amount again" / "what?" goes back to
+        // the offer, said again in full (the amount), with its answers on offer; a second no then closes (G1). The
+        // other confirmations (sold, renewed elsewhere) are about a fact the customer gave: their question again.
+        if (p.from && p.name === 'confirmNotInt') return { ...this.resume(p.from, [...lead, ...(lead.length ? [] : [this.ack()]), ...this.repeatSteps(p.from)]), bargeIn: true };
+        steps = [...(lead.length ? [] : [this.ack()]), ...this.repeatSteps(p)]; break;
+    }
+    return { ...this.turn([...lead, ...steps], p), bargeIn: true };
+  }
+
+  /** The pending question as it was asked, for "what did you say?": the question line itself with what it is about
+      (the premium, the quotes), not the lines that led to it */
+  private repeatSteps(p: Point): Step[] {
+    if (p.name === 'quotes') return p.prompt.filter(s => s.key === 'quote' || s.key === 'priceAsk');
+    if (p.back) return p.back;
+    const last = [...p.prompt].reverse().find(s => !ACKS.includes(s.key as LineKey) && s.key !== 'switched');
+    return last ? [last] : this.backSteps(p);
+  }
+
+  /** waits at point p: the same answers are on offer, and "go on" brings back the pending question */
+  private hold(p: Point): void {
+    this.holdFrom = p;
+    if (p.opts.some(o => o.id === 'go')) return;
+    const go: Opt = { id: 'go', reply: 'go', hint: 'Back after asking Ria to wait: ready to go on', run: () => this.resume(p, [this.ack(), ...this.repeatSteps(p)]) };
+    this.point = { ...p, opts: [...p.opts, go] };
+  }
+
+  private endHold(): void {
+    if (!this.holdFrom) return;
+    this.point = this.point && this.point.name === this.holdFrom.name ? this.holdFrom : this.point;
+    this.holdFrom = null;
   }
 
   /** the answer to a FAQ, then back to the same question. An understood question is not a miss, and it ends a run
@@ -790,7 +933,9 @@ class ScriptDialogue implements SwitchingDialogue {
   private bridged(steps: Step[]): Step[] {
     // the bridge goes first, unless the turn repeats the opening: the AI disclosure must stay the first thing
     // said in the new language, and the greeting itself already shows the switch
-    const out = this.bridge && steps[0]?.key !== 'open1' ? [{ key: 'switched' as const }, ...steps] : steps;
+    // the bridge ("Sure, let's continue in English.") is itself the acknowledgement: no "Sure." straight after it
+    const rest = this.bridge && ACKS.includes(steps[0]?.key as LineKey) ? steps.slice(1) : steps;
+    const out = this.bridge && steps[0]?.key !== 'open1' ? [{ key: 'switched' as const }, ...rest] : steps;
     this.bridge = false;
     this.switchedNow = false;
     return out;
@@ -853,6 +998,7 @@ class ScriptDialogue implements SwitchingDialogue {
       this.log.push({ t: 'line', who: 'agent', text: line.text, lang: line.lang, key: line.key });
       out.push(line);
       said.push(s);
+      this.lastKey = key;
     }
     this.lastSaid = said;
     return out;
@@ -869,3 +1015,12 @@ class ScriptDialogue implements SwitchingDialogue {
 
 export const createDialogue: CreateDialogue = (input: DialogueInput) => new ScriptDialogue(input);
 export type { ScriptDialogue };
+
+/** a reply at the offer that only names a channel for the link ("SMS please", "WhatsApp pe bhej do"), with no "no" in it */
+export function offerChannel(heard: string): 'wa' | 'sms' | null {
+  const t = String(heard || '').toLowerCase();
+  if (/\b(no|not|don'?t|nahi|nahin|mat|na)\b|नहीं|नही|मत/u.test(t)) return null;
+  if (/\bsms\b|\btext\b|\bmessage\b|एसएमएस|मैसेज/u.test(t)) return 'sms';
+  if (/whats\s?app|व्हाट्स|वॉट्स|वाट्स/u.test(t)) return 'wa';
+  return null;
+}

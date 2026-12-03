@@ -2,7 +2,7 @@
    message is listed in meta.unreviewed until that review. Insurer and brand names stay in English, as in the
    Tamil pack. Ria uses the respectful మీరు form and గారు after the customer's name throughout. */
 import { LINE_KEYS, MESSAGE_KEYS, REPLY_KEYS, type LangPack } from './pack.js';
-import { CONV_LINES_EN, CONV_REPLIES_EN } from './en.js';
+import { CONV_LINES_EN, CONV_REPLIES_EN, HUMAN_LINES_EN, HUMAN_REPLIES_EN } from './en.js';
 import { grp } from '../format.js';
 import { diffDays, istDate } from '../time.js';
 
@@ -94,6 +94,7 @@ export const te: LangPack = {
     choicesSkip: 'క్షమించండి, మళ్ళీ ఒకసారి చెప్తారా?',
     /* not translated yet: the English wording, listed as unreviewed */
     ...CONV_LINES_EN,
+    ...HUMAN_LINES_EN,
   },
   replies: {
     me: { says: 'అవునండి, నేనే మాట్లాడుతున్నాను.' },
@@ -134,6 +135,7 @@ export const te: LangPack = {
     expskip: { says: 'సరిగ్గా తెలియదండి.' },
     lang: { says: '{{language}}లో మాట్లాడొచ్చా?' },
     ...CONV_REPLIES_EN,
+    ...HUMAN_REPLIES_EN,
   },
   messages: {
     payment: 'నమస్కారం {{customer_name}} గారు, ఇది {{broker_name}}. మీ {{vehicle}} వాహనం (నంబర్ చివర {{registration_last4}}) ఇన్సూరెన్స్ రెన్యూ చేయడానికి సురక్షితమైన లింక్: {{payment_link}}. {{insurer}}, ప్రీమియం ₹{{premium}}. కాల్‌లో గానీ చాట్‌లో గానీ మేము కార్డ్ వివరాలు, OTP లేదా పాస్‌వర్డ్ ఎప్పుడూ అడగము.',

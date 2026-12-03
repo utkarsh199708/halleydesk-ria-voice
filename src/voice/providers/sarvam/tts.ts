@@ -10,6 +10,18 @@ import { readWav, WavError } from '../../audio/wav.js';
 import { ProviderError, requestWithRetry } from '../http.js';
 import { baseUrl, requireKey, type SarvamCommon } from './config.js';
 import { base, SARVAM_TTS_LANGS, toSarvamCode } from './languages.js';
+import { isTone, type LineTone } from '../../../core/langs/tone.js';
+
+declare module '../../contracts.js' {
+  interface SynthRequest {
+    /** how the line is said (src/core/langs/tone.ts): a voice that can, changes its pace for it; absent is neutral */
+    tone?: LineTone;
+  }
+  interface TextToSpeech {
+    /** a voice that says tones differently names the tone's audio apart; one that does not ignores `tone` */
+    voiceId(lang: LangCode, tone?: LineTone): string;
+  }
+}
 
 export type BulbulModel = 'bulbul:v3' | 'bulbul:v4-flash';
 
@@ -35,6 +47,21 @@ export interface SarvamVoiceOptions extends SarvamCommon {
 
 /** the product's voice: Ishita on Bulbul v3 speaks all 11 of Sarvam's languages */
 export const DEFAULT_SARVAM_VOICE: SarvamVoiceSettings = { model: 'bulbul:v3', speaker: 'ishita', pace: 1.0, preprocessing: true };
+
+/* Bulbul's pace per tone, as a factor on the configured pace. Only `pace` is used: it is the one prosody setting
+   whose effect Sarvam documents (0.8 to 0.9 relaxed, 1.0 default, 1.1 to 1.2 brisk, as for IVR); pitch and loudness
+   are accepted by bulbul:v3 too, but their scale is not described, and a louder or shifted voice on a phone line
+   risks clipping or sounding processed. The factors match the browser's rates (web-src/js/live/voice-human.js):
+   apology and figures slower, greetings a little quicker. */
+export const SARVAM_TONE_PACE: Readonly<Record<LineTone, number>> = {
+  neutral: 1, warm: 0.95, apology: 0.92, important: 0.9, question: 1, bright: 1.05,
+};
+
+/** the pace Bulbul is asked for: the voice's own pace times the tone's factor, inside Sarvam's 0.5 to 2.0 */
+export function paceFor(pace: number, tone?: LineTone): number {
+  const f = isTone(tone) ? SARVAM_TONE_PACE[tone] : 1;
+  return Math.round(Math.min(2, Math.max(0.5, pace * f)) * 100) / 100;
+}
 
 const MAX_CHARS = 2500;
 const TtsResponse = z.object({ audios: z.array(z.string().min(1)).min(1), request_id: z.string().nullable().optional() });
@@ -94,9 +121,11 @@ export class SarvamVoice implements TextToSpeech {
     return s;
   }
 
-  voiceId(lang: LangCode): string {
+  /** with a tone, the id of the audio said in that tone: a different pace is different audio (a neutral line keeps
+      the id it always had, so audio already cached stays valid) */
+  voiceId(lang: LangCode, tone?: LineTone): string {
     const s = this.settingsFor(lang);
-    const parts = ['sarvam', s.model, s.speaker, 'pace=' + s.pace, 'pre=' + (s.preprocessing ? 1 : 0), toSarvamCode(lang)];
+    const parts = ['sarvam', s.model, s.speaker, 'pace=' + paceFor(s.pace, tone), 'pre=' + (s.preprocessing ? 1 : 0), toSarvamCode(lang)];
     if (s.temperature !== undefined) parts.push('temp=' + s.temperature);
     if (s.loudness !== undefined) parts.push('loud=' + s.loudness);
     if (s.pitch !== undefined) parts.push('pitch=' + s.pitch);
@@ -110,7 +139,8 @@ export class SarvamVoice implements TextToSpeech {
     if (!text) throw new RangeError('no text to speak');
     const t0 = performance.now();
     const pieces: Buffer[] = [];
-    for (const part of splitForRequest(text)) pieces.push(await this.one(key, part, req.lang, s, req.format));
+    const said = { ...s, pace: paceFor(s.pace, req.tone) };
+    for (const part of splitForRequest(text)) pieces.push(await this.one(key, part, req.lang, said, req.format));
     return { audio: Buffer.concat(pieces), format: req.format, chars: [...text].length, ms: Math.round(performance.now() - t0) };
   }
 

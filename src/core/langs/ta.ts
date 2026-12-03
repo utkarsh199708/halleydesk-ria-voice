@@ -2,7 +2,7 @@
    Lines listed in meta.unreviewed are new in the product and are drafts until a native speaker reviews them.
    Insurer and brand names stay in English, as in the demo. */
 import type { LangPack } from './pack.js';
-import { CONV_LINE_KEYS, CONV_REPLY_KEYS } from './en.js';
+import { CONV_LINE_KEYS, CONV_REPLY_KEYS, HUMAN_LINE_KEYS, HUMAN_REPLY_KEYS } from './en.js';
 import { grp } from '../format.js';
 import { diffDays, istDate } from '../time.js';
 
@@ -21,7 +21,7 @@ export const ta: LangPack = {
   meta: {
     code: 'ta', name: 'Tamil', nativeName: 'தமிழ்', providerCode: 'ta-IN', status: 'reviewed',
     unreviewed: ['unclear1', 'unclear2', 'silence1', 'silenceEnd', 'reply.notRight', 'reply.otherTime', 'reply.insOther', 'reply.lang', 'endEarly', 'message.reminder', 'switched', 'rephraseIdentity', 'rephraseYesNo', 'rephraseRenew', 'rephraseChannel', 'rephraseTime', 'rephraseQuote', 'choicesYesNo', 'choicesChannel', 'choicesTime', 'choicesQuote', 'choicesSkip',
-      ...CONV_LINE_KEYS, ...CONV_REPLY_KEYS.map(k => 'reply.' + k)],
+      ...CONV_LINE_KEYS, ...CONV_REPLY_KEYS.map(k => 'reply.' + k), ...HUMAN_LINE_KEYS, ...HUMAN_REPLY_KEYS.map(k => 'reply.' + k)],
   },
   words: {
     greeting: { morning: 'வணக்கம்', afternoon: 'வணக்கம்', evening: 'வணக்கம்' },
@@ -132,6 +132,19 @@ export const ta: LangPack = {
     backCompare: 'புதுப்பிப்பு விவரங்களை அனுப்பவா?',
     renewSms: 'சரி. இந்த எண்ணுக்கு SMS-ல் பாதுகாப்பான பணம் செலுத்தும் லிங்க் அனுப்புகிறேன்.',
     payWarn: 'கார்டு விவரம், OTP, கடவுச்சொல் எதையும் இந்த அழைப்பில் சொல்ல வேண்டாம்.',
+    repSorry: 'மன்னிக்கவும், நான் கேட்டுக்கொண்டிருக்கிறேன்.',
+    repConfused: 'மன்னிக்கவும், எளிமையாகச் சொல்கிறேன்.',
+    repWait: 'சரி, நிதானமாக. நான் லைனில் இருக்கிறேன்.',
+    repWaitBack: 'நான் லைனில்தான் இருக்கிறேன், நீங்கள் தயாரானதும் சொல்லுங்கள்.',
+    repHello: 'ஆமாம், நான் லைனில் இருக்கிறேன்.',
+    repSlow: 'சரி, மெதுவாகச் சொல்கிறேன்.',
+    confirmNotInt: 'ஒருமுறை உறுதி செய்துகொள்கிறேன், இந்த முறை புதுப்பிக்க வேண்டாமா?',
+    confirmSold: 'ஒருமுறை உறுதி செய்துகொள்கிறேன், இந்த வாகனத்தை விற்றுவிட்டீர்களா?',
+    confirmElsewhere: 'ஒருமுறை உறுதி செய்துகொள்கிறேன், இந்த பாலிசியை வேறு இடத்தில் ஏற்கெனவே புதுப்பித்துவிட்டீர்களா?',
+    empathy1: 'புரிகிறது.',
+    empathy2: 'சிரமத்துக்கு மன்னிக்கவும்.',
+    notIntClose: 'பரவாயில்லை. மனம் மாறினால், இதே எண்ணில் எங்களை அழைக்கலாம். நேரம் ஒதுக்கியதற்கு நன்றி, இனிய நாளாக அமையட்டும்.',
+    laterCloseWarm: 'நன்றி. பேசியபடி அந்த நேரத்தில் அழைக்கிறேன். இனிய நாளாக அமையட்டும்.',
   },
   replies: {
     me: { says: 'ஆமாம், நான்தான் பேசுறேன்.' },
@@ -192,6 +205,14 @@ export const ta: LangPack = {
     dealer: { says: 'டீலர் இதைவிட கம்மியா தர்றாங்க.' },
     agent: { says: 'என் ஏஜென்ட் தான் இதெல்லாம் பார்த்துக்கிறார்.' },
     yesSend: { says: 'சரி, அனுப்புங்க.' },
+    rep_notlistening: { says: 'நீங்க நான் சொல்றதைக் கேட்கவே இல்லை.' },
+    rep_wait: { says: 'ஒரு நிமிஷம் இருங்க.' },
+    rep_repeat: { says: 'என்ன சொன்னீங்க? திரும்ப சொல்லுங்க.' },
+    rep_slow: { says: 'கொஞ்சம் மெதுவா பேசுங்க.' },
+    rep_hello: { says: 'ஹலோ? லைன்ல இருக்கீங்களா?' },
+    rep_confused: { says: 'எனக்குப் புரியலை.' },
+    yesConfirm: { says: 'ஆமாம், சரிதான்.' },
+    noConfirm: { says: 'இல்லை, நான் அப்படிச் சொல்லலை.' },
   },
   messages: {
     payment: 'வணக்கம் {{customer_name}}, இது {{broker_name}}. உங்கள் {{vehicle}} ({{registration_last4}} முடிவு) வாகன காப்பீட்டைப் புதுப்பிக்க பாதுகாப்பான லிங்க்: {{payment_link}}. {{insurer}}, பிரீமியம் ரூ {{premium}}. அழைப்பிலோ சாட்டிலோ கார்டு விவரம், OTP, கடவுச்சொல் நாங்கள் கேட்க மாட்டோம்.',

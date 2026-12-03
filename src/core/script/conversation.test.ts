@@ -219,7 +219,8 @@ describe('FAQ at every point', () => {
     const d = dlg(); play(d, ['me', 'go']);
     d.setLang('hi', 'spoke');
     const t = d.handle('faq_ncb');
-    expect(keys(t)).toEqual(['switched', 'ack1', 'faqNcb', 'backOffer']);
+    // the switch line is the acknowledgement: no "Ji." straight after "Ji bilkul, Hindi mein baat karte hain."
+    expect(keys(t)).toEqual(['switched', 'faqNcb', 'backOffer']);
     expect(t.say.every(l => l.lang === 'hi')).toBe(true);
     expect(keys(d.handle('faq_pay'))).toEqual(['ack2', 'faqPay', 'backOffer']);
   });
@@ -326,8 +327,12 @@ describe('soft objections', () => {
     const { d, t } = from('agent');
     expect(keys(t)).toEqual(['ack1', 'objAgent']);
     expect(t.say[1].text).toBe('If you\'d like to compare, shall I send you our renewal details by message?');
-    const end = d.handle('no');
-    expect(keys(end)).toEqual(['notInt']);
+    // a no ends the call as not interested: checked once first, then closed with the way back
+    const check = d.handle('no');
+    expect(keys(check)).toEqual(['confirmNotInt']);
+    expect(check.end).toBeUndefined();
+    const end = d.handle('right');
+    expect(keys(end)).toEqual(['notIntClose']);
     expect(end.end).toMatchObject({ outcome: 'not_interested' });
   });
 
@@ -404,8 +409,10 @@ describe('two answers in one', () => {
     const c = offer();
     expect(keys(c.handle('faq_idv', { then: { id: 'faq_ncb' } }))).toEqual(['ack1', 'faqIdv', 'faqNcb', 'backOffer']);
     const e = offer();
-    const end = e.handle('faq_pay', { then: { id: 'notint' } });
-    expect(keys(end)).toEqual(['ack1', 'faqPay', 'notInt']);
+    const check = e.handle('faq_pay', { then: { id: 'notint' } });
+    expect(keys(check)).toEqual(['ack1', 'faqPay', 'confirmNotInt']);
+    const end = e.handle('right');
+    expect(keys(end)).toEqual(['notIntClose']);
     expect(end.end).toMatchObject({ outcome: 'not_interested' });
   });
 

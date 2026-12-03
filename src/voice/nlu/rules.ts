@@ -3,8 +3,9 @@
    the language model or treat the reply as unclear. */
 import type { IntentData, IntentOption, NluInput } from '../contracts.js';
 import { BEATS, CUE_ONLY, FALLBACK, cueText, findCues, type CueHit } from './cues.js';
-import { romanizeHindi, tokenize, weight, type Tokens } from './normalize.js';
+import { cleanEnglish, romanizeHindi, tokenize, weight, type Tokens } from './normalize.js';
 import { DEFAULT_OVERRIDE_IDS, detectOverride, optionForOverride, overrideOfOption, type OverrideKind } from './overrides.js';
+import { detectRepair, IS_REPAIR, REPAIR_FALLBACK, type Repair, type RepairId } from './repair.js';
 import { parseAmounts, parseLanguage, parseOrdinal, parsePriceChoice, parseTime, resolveTime, timeFit, type TimeRef } from './values.js';
 
 export type Polarity = 'yes' | 'no' | null;
@@ -21,7 +22,22 @@ export interface RulesOutcome {
   override?: { kind: OverrideKind; id: string };
   /** nothing but fillers or silence was heard */
   empty: boolean;
+  /** a repair was heard ("you're not listening", "wait", "hello?", see repair.ts): the option chosen for it, if any
+      was on offer. A strong repair with nothing on offer for it is not understood as anything else. */
+  repair?: { id: RepairId; weak: boolean; target?: string };
 }
+
+/** answers that end the call or close the renewal: understood only from their own clear words (a cue), one of their
+    examples said word for word, or a bare "no" as the whole answer. A "not" or "nahi" inside a longer sentence
+    ("why were you not listening to me") is never one of them. */
+export const TERMINAL = /^(notint|not_interested|dnc|stop|do_not_call|sold|elsewhere|wrongnum)$/;
+/** the most an ending may score when the answer also held a repair or only a bare "no": the script confirms it */
+const UNSURE_END = 0.75;
+/** endings the script confirms when understanding is not sure of them (do not call and wrong number are honoured at once) */
+const HEDGED_END = /^(notint|not_interested|sold|elsewhere)$/;
+/** the customer is not sure of what they say: "I think", "maybe", "not sure", "shayad", "pata nahi" */
+const HEDGE = /\b(?:i think|i guess|i believe|i suppose|maybe|may be|perhaps|probably|possibly|not sure|not certain|i am not sure|no idea|do not know|dont know|shayad|shaayad|lagta hai|lagta h|pata nahi|pata nahin|maloom nahi|malum nahi|confirm nahi|sure nahi)\b/i;
+const BARE_NO = /^(?:(?:rehne do|rehne dijiye|rahne do|rahne dijiye|chhodo|chhod do|chodo|jaane do|jane do|leave it|no|nope|nah|nahi|nahin|nai|na|not|never|ji|sir|madam|maam|bhai|yaar|thanks|thank|you|sorry|please|really|illa|illai|illainga|vendam|venda|venaam|வேண்டாம்|வேணாம்|இல்லை|இல்ல|இல்லைங்க|ங்க)\s*)+$/u;
 
 interface Profile {
   option: IntentOption;
@@ -107,7 +123,7 @@ function offeredTimes(line: string): TimeRef[] {
   return out;
 }
 
-export function classifyByRules(input: NluInput, overrideIds: Record<OverrideKind, string[]> = DEFAULT_OVERRIDE_IDS, now: Date = new Date()): RulesOutcome {
+export function classifyByRules(input: NluInput, overrideIds: Record<OverrideKind, string[]> = DEFAULT_OVERRIDE_IDS, now: Date = new Date(), opts: { repair?: boolean } = {}): RulesOutcome {
   /* Hindi in Devanagari is read through its Roman spelling (the Hinglish words); words in any script other than
      Roman are also read as the customer's own words, also when speech to text gave no separate English (the
      browser's recognition, a typed reply) */
@@ -115,12 +131,25 @@ export function classifyByRules(input: NluInput, overrideIds: Record<OverrideKin
   const english = romanizeHindi(heardEnglish);
   const native = input.heard.text && input.heard.text !== heardEnglish ? input.heard.text : /[^\p{Script=Latin}\P{L}]/u.test(heardEnglish) ? heardEnglish : '';
   const whole = tokenize(english, native);
-  if (whole.empty || !input.options.length) return { ranked: [], empty: whole.empty };
+  if (!input.options.length) return { ranked: [], empty: whole.empty };
 
   const ctext = cueText(heardEnglish, native);
   const hits = findCues(ctext);
   const offered = new Set(input.options.map(o => o.id));
   const kind = detectOverride(english, native);
+  // do not call and a request for a person come first, whatever else was said (compliance)
+  if (kind === 'stop' || kind === 'human') {
+    const o = optionForOverride(kind, input.options, overrideIds);
+    if (o) return { ranked: [{ id: o.id, score: 0.95 }], override: { kind, id: o.id }, empty: false };
+  }
+  let unsureEnd = false;
+  const repair = opts.repair === false ? null : detectRepair(heardEnglish, native);
+  if (repair) {
+    const r = byRepair(input, repair, hits, offered, overrideIds, now);
+    if (r) return r;
+    unsureEnd = true;
+  }
+  if (whole.empty) return { ranked: [], empty: true };
   if (kind) {
     const o = optionForOverride(kind, input.options, overrideIds);
     // a specific question ("how did you get my number?") is answered as asked, not as a general "who is this?"
@@ -248,14 +277,81 @@ export function classifyByRules(input: NluInput, overrideIds: Record<OverrideKin
   });
   // "which one is cheaper" among quotes picks one; it is not a price objection
   const choosing = priceChoice && (quoteGroup.length > 1 || profiles.some(p => p.option.takes === 'quote_choice'));
-  applyCues(scored, profiles, choosing ? hits.filter(h => h.id !== 'price') : hits, offered, ctext, whole.clean);
+  const cued = applyCues(scored, profiles, choosing ? hits.filter(h => h.id !== 'price') : hits, offered, ctext, whole.clean);
+  // a bare "no" as the whole answer ("no", "nahi ji", "no thanks"); "nahi woh wala nahi" says more than no
+  const bareNo = pure && pol === 'no' && BARE_NO.test(cleanEnglish(english));
+  for (const x of scored) {
+    const p = profiles.find(q => q.option.id === x.id)!;
+    const exact = p.phrases.some(ph => ph.clean === whole.clean);
+    // a repair is understood by detectRepair (above) or one of its examples word for word, never by shared words
+    // ("the second one" shares "second" with "one second")
+    if (IS_REPAIR.test(x.id)) x.score = exact ? 0.9 : 0;
+    else if (TERMINAL.test(x.id) && !p.override) {
+      // as sure as its clearest words: the cue's own strength ("not interested this time" is less sure than "not
+      // interested"), an example word for word, or a bare "no"
+      const own = Math.max(cued.get(x.id) ?? 0, exact ? 0.95 : 0, bareNo && p.polarity === 'no' ? UNSURE_END : 0);
+      x.score = own ? Math.min(x.score, Math.max(own, Math.min(0.99, (cued.get(x.id) ?? 0) + 0.06))) : Math.min(x.score, 0.5);
+    }
+  }
   scored.sort((a, b) => b.score - a.score);
+  // "I think my brother sold it, not sure": an ending said with a hedge is taken, and confirmed before the call closes
+  if (!unsureEnd && scored[0] && HEDGED_END.test(scored[0].id) && HEDGE.test(english + ' ' + romanizeHindi(native))) unsureEnd = true;
+  if (unsureEnd && scored[0] && TERMINAL.test(scored[0].id)) unsure(scored);
   const top = scored[0];
   if (top && top.score >= 0.55 && !(top.data?.time || top.data?.slotIndex !== undefined)) {
     const then = followUp(top.id, hits, heardTime, now, profiles.find(p => p.option.id === top.id)!, ctext, offered);
     if (then) top.data = { ...(top.data ?? {}), then };
   }
-  return { ranked: scored, empty: false };
+  return { ranked: scored, empty: false, ...(repair ? { repair: { id: repair.id, weak: repair.weak } } : {}) };
+}
+
+/* ---------- repair (repair.ts): the conversation went wrong ---------- */
+
+/** the best (an ending) lowered to UNSURE_END, still clear of the rest, so it is taken and the script confirms it */
+function unsure(ranked: Scored[]): void {
+  const [top, ...rest] = ranked;
+  top.score = Math.min(top.score, UNSURE_END);
+  for (const x of rest) x.score = Math.min(x.score, top.score - 0.15);
+}
+
+/** what a repair decides; undefined when the answer is read as usual (a weak repair with nothing on offer for it, or
+    "I don't understand what IDV is", which is the question) */
+function byRepair(input: NluInput, rep: Repair, hits: CueHit[], offered: Set<string>,
+  overrideIds: Record<OverrideKind, string[]>, now: Date): RulesOutcome | undefined {
+  // "what do you mean by IDV?", "say again, what is the NCB?": the question is answered (it says the same thing)
+  if ((rep.id === 'rep_confused' || rep.id === 'rep_repeat') && hits.some(h => h.s >= 0.9 && offered.has(h.id) && h.id.startsWith('faq_'))) return undefined;
+  // its own intent, or the nearest on offer (saying the question again; never for "wait", which wants silence)
+  const near = rep.id === 'rep_wait' ? [] : [...REPAIR_FALLBACK[rep.id], ...overrideIds.repeat];
+  const target = offered.has(rep.id) ? rep.id : near.find(f => offered.has(f));
+  const info = { id: rep.id, weak: rep.weak, ...(target ? { target } : {}) };
+  const chosen = (score: number): RulesOutcome => ({
+    ranked: [{ id: target!, score }, ...input.options.filter(o => o.id !== target).map(o => ({ id: o.id, score: 0 }))], empty: false, repair: info,
+  });
+  if (!rep.weak) {
+    if (target) return chosen(0.95);
+    // "why were you not listening to me" with nothing on offer for it: not understood, and never an ending
+    return { ranked: input.options.map(o => ({ id: o.id, score: 0 })), empty: false, repair: info };
+  }
+  /* a lead-in ("wait, ...", "listen, ...", "hello? ...") followed by a clear answer: the answer is what the customer
+     means. A bare yes or no after "hello?" or "ek minute" is a backchannel, not a decision ("haan haan hello hello");
+     after "I told you" it is the answer said again ("I said yes", "I said no"). An ending needs its own clear words
+     (or that no said again) and is confirmed (UNSURE_END). */
+  if (rep.residue) {
+    const sub = classifyByRules({ ...input, heard: { ...input.heard, text: rep.residue, english: rep.residue }, options: input.options.filter(o => !IS_REPAIR.test(o.id)) }, overrideIds, now, { repair: false });
+    const [a, b] = sub.ranked;
+    const t = tokenize(rep.residue).tokens;
+    const bare = t.every(x => POLARITY.has(x) || x === '#not' || x === '#thanks');
+    const ending = !!a && TERMINAL.test(a.id) && !sub.override;
+    // "I said no" after "I told you" is the no said again (and confirmed); after "hello?" it is not
+    const saidAgain = rep.id === 'rep_notlistening' && bare;
+    if (!sub.empty && a && a.score >= 0.7 && a.score - (b?.score ?? 0) >= 0.1 && (!ending || a.score >= 0.84 || saidAgain)
+      && (!target || !bare || rep.id === 'rep_notlistening')) {
+      if (ending) unsure(sub.ranked);
+      return { ...sub, repair: info };
+    }
+  }
+  if (target) return chosen(0.9);
+  return undefined;
 }
 
 /* ---------- cues (cues.ts): phrasings that say one intent clearly ---------- */
@@ -263,7 +359,7 @@ export function classifyByRules(input: NluInput, overrideIds: Record<OverrideKin
 const BUT = /\b(?:but|however|lekin|magar|par abhi|lekin abhi)\b/g;
 
 /** what each cue heard does to the scores: the clearest cue on offer wins and the rest stay below it */
-function applyCues(scored: Scored[], profiles: Profile[], hits: CueHit[], offered: Set<string>, text: string, said: string): void {
+function applyCues(scored: Scored[], profiles: Profile[], hits: CueHit[], offered: Set<string>, text: string, said: string): Map<string, number> {
   let butAt = -1;
   for (let m = BUT.exec(text); m; m = BUT.exec(text)) butAt = m.index;
   BUT.lastIndex = 0;
@@ -280,14 +376,14 @@ function applyCues(scored: Scored[], profiles: Profile[], hits: CueHit[], offere
     if (!prev) live.push({ target, s, at: h.at, end: h.end, own: target === h.id });
     else if (s > prev.s) Object.assign(prev, { s, at: h.at, end: h.end, own: target === h.id });
   }
-  const hitTargets = new Set(live.map(e => e.target));
+  const hitTargets = new Map(live.map(e => [e.target, e.s] as [string, number]));
   for (const x of scored) {
     // a question or soft objection is understood by its cue, or by one of its examples said word for word
     // (shared words are not enough: "I will never renew" and "What if the link does not work?" share "not" and "renew")
     if (CUE_ONLY.test(x.id) && !hitTargets.has(x.id) && !profiles.find(q => q.option.id === x.id)?.phrases.some(ph => ph.clean === said)) x.score = Math.min(x.score, 0.5);
     if (beaten.has(x.id) && !hitTargets.has(x.id)) x.score = Math.min(x.score, 0.45);
   }
-  if (!live.length) return;
+  if (!live.length) return hitTargets;
   // the strongest cue; between two as strong, the one said first ("too high, call me tomorrow" is the price first)
   let winner = live.reduce((a, b) => (b.s > a.s + 0.005 || (Math.abs(b.s - a.s) <= 0.005 && b.at < a.at) ? b : a));
   /* a question asked along with a decision ("okay renew it, can I pay by UPI?"): the decision is the answer and the
@@ -304,6 +400,7 @@ function applyCues(scored: Scored[], profiles: Profile[], hits: CueHit[], offere
     if (p && (p.option.takes || p.time) && x.score >= ws) continue;
     x.score = Math.min(x.score, ws - (hitTargets.has(x.id) ? 0.11 : 0.15));
   }
+  return hitTargets;
 }
 
 /** intents after which a channel said in the same breath is worth keeping ("yes renew it, on WhatsApp") */

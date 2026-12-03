@@ -120,8 +120,58 @@ describe('what the browser says about its own voice', () => {
     expect(got).toEqual(['typed']);
   });
 
+  it('"stopped" (the customer spoke over Ria): that line is cut, the ones queued behind it dropped, the microphone heard at once', async () => {
+    const clock = new VirtualClock();
+    const v = new BrowserVoice(clock);
+    const [a, b, c] = [v.sent(false), v.sent(false), v.sent(false)];
+    v.message({ state: 'speaking', key: a });
+    v.message({ state: 'done', key: a });
+    expect(v.recent(3)).toEqual(['done', 'speaking', 'queued']);
+    let changes = 0;
+    v.onChange(() => changes++);
+    v.message({ state: 'stopped', key: b, at: 5 });
+    expect(changes).toBe(1);
+    expect(v.recent(3)).toEqual(['done', 'cut', 'dropped']);
+    expect(v.lastLine()).toBe('stopped');
+    // no echo tail: the customer is talking
+    expect(v.speaking).toBe(false);
+    // the page's late 'done' for the line it cancelled changes nothing and holds back no microphone
+    v.message({ state: 'done', key: b });
+    v.message({ state: 'done', key: c });
+    expect(v.recent(3)).toEqual(['done', 'cut', 'dropped']);
+    expect(v.speaking).toBe(false);
+    // the next turn's lines are followed as before
+    const d = v.sent(false);
+    expect(v.lastLine()).toBe('queued');
+    v.message({ state: 'speaking', key: d });
+    v.message({ state: 'done', key: d });
+    expect(v.lastLine()).toBe('done');
+    expect(v.recent(0)).toEqual([]);
+  });
+
+  it('"stopped" naming a line already said, or no line, stops the one the browser is on', () => {
+    const v = new BrowserVoice(new VirtualClock());
+    const [a, b] = [v.sent(false), v.sent(false)];
+    v.message({ state: 'speaking', key: a });
+    v.message({ state: 'done', key: a });
+    v.message({ state: 'stopped', key: a });
+    expect(v.recent(2)).toEqual(['done', 'cut']);
+    const w = new BrowserVoice(new VirtualClock());
+    w.sent(false); w.sent(false);
+    w.message({ state: 'stopped' });
+    expect(w.recent(2)).toEqual(['cut', 'dropped']);
+    // nothing being said: nothing to stop
+    const x = new BrowserVoice(new VirtualClock());
+    const k = x.sent(false);
+    x.message({ state: 'done', key: k });
+    x.message({ state: 'stopped', key: k });
+    expect(x.lastLine()).toBe('done');
+    expect([a, b]).toEqual(['L1', 'L2']);
+  });
+
   it('parseVoice takes only the agreed shape', () => {
     expect(parseVoice(enc({ state: 'speaking', key: 'L3', at: 1764661234000 }))).toEqual({ state: 'speaking', key: 'L3', at: 1764661234000 });
+    expect(parseVoice(enc({ state: 'stopped', key: 'L4', at: 1764661235000 }))).toEqual({ state: 'stopped', key: 'L4', at: 1764661235000 });
     expect(parseVoice(enc({ state: 'done' }))).toEqual({ state: 'done' });
     expect(parseVoice(enc({ state: 'paused' }))).toBeNull();
     expect(parseVoice(enc({ state: 'done', key: 'x'.repeat(65) }))).toBeNull();
@@ -165,6 +215,21 @@ describe('the LiveKit carrier and the browser\'s own voice', () => {
     await c.clock.advance(ECHO_TAIL_MS);
     c.sdk.customerAudio(c.room, loud());
     expect(c.frames[2].equals(Buffer.alloc(640))).toBe(false);
+  });
+
+  it('a "stopped" from the page gives the customer\'s microphone back at once', async () => {
+    const c = await liveCall();
+    c.carrier.sendLine('C1', { text: 'Namaste', lang: 'hg', voiced: false });
+    c.carrier.sendLine('C1', { text: 'Kya baat ho rahi hai?', lang: 'hg', voiced: false });
+    const key = (JSON.parse(c.sdk.room(c.room).sent[0].text) as { key: string }).key;
+    c.sdk.customerSends(c.room, { state: 'speaking', key }, VOICE_TOPIC);
+    c.sdk.customerAudio(c.room, loud());
+    expect(c.frames[0].equals(Buffer.alloc(640))).toBe(true);
+    c.sdk.customerSends(c.room, { state: 'stopped', key }, VOICE_TOPIC);
+    expect(c.stream.farEnd!.lastLine()).toBe('stopped');
+    expect(c.stream.farEnd!.recent!(2)).toEqual(['cut', 'dropped']);
+    c.sdk.customerAudio(c.room, loud());
+    expect(c.frames[1].equals(Buffer.alloc(640))).toBe(false);
   });
 
   it('a typed answer taken as the turn by the session plays no sound into the customer\'s side', async () => {

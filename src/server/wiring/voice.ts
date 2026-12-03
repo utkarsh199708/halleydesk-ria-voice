@@ -157,13 +157,14 @@ export function buildNative(config: AppConfig, log: ServerDeps['log'], o: Native
     // the customer's browser shows what Ria says (captions, and the lines the voice pack has no recording of)
     native.runtime.onEvent((e) => {
       if (e.type !== 'line') return;
-      const line = e.data as { text?: unknown; lang?: unknown; voiced?: unknown; speak?: unknown };
+      const line = e.data as { text?: unknown; lang?: unknown; voiced?: unknown; speak?: unknown; key?: unknown };
       if (typeof line.text === 'string' && typeof line.lang === 'string') {
         // the caption, and (Hinglish) the Devanagari words a browser speaking the line must say
         livekit.sendLine(e.callId, lineMessage({
           text: line.text, lang: line.lang,
           ...(typeof line.voiced === 'boolean' ? { voiced: line.voiced } : {}),
           ...(typeof line.speak === 'string' ? { speak: line.speak } : {}),
+          ...(typeof line.key === 'string' ? { key: line.key } : {}),
         }));
       }
     });

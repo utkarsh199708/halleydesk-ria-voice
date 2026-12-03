@@ -21,7 +21,18 @@
       long at its commas), with no pause added between the pieces: Chrome stops some voices after about 15
       seconds of one utterance, and speechSynthesis.resume() is called while she speaks for the same reason.
       The pace is tuned to the kind of voice: natural voices at their own pace, older voices a little slower.
-   4. The first word. vhWarm asks the voice for a silent utterance (volume 0, a lone full stop) when the call
+   4. The tone. Each line comes with the tone a person would say it in (ria.line `tone`, from
+      src/core/langs/tone.ts): an apology a little slower and softer, amounts and dates slower so each figure is
+      heard once, a question with a touch more lift (its rise comes from the question mark), a greeting or thanks
+      a little quicker and brighter. The changes are small on purpose (rate within 0.85 to 1.1, pitch within 0.95
+      to 1.05 of the voice's own): natural voices sound processed when pushed further. Lines said together in one
+      utterance take the tone that matters most (an apology is never said brightly, figures never hurried).
+      Pauses: nothing is added before her first line of a reply (the recognizer's final result already comes
+      well after the person stops, longer than the gap people leave between turns), and between lines said back
+      to back at most VH_GAP_MAX_MS (after an apology or a warm line, before figures); lines said in one
+      utterance pause at their own full stops, which costs no time. No words are added: acknowledgements are the
+      script's own approved lines (ack1..3, empathy1..2).
+   5. The first word. vhWarm asks the voice for a silent utterance (volume 0, a lone full stop) when the call
       joins, so an online voice has its connection open before her first line; it says nothing and is not a line.
 
    Hinglish (hg): the caption is in Roman letters, but the server sends each script line's spoken form in
@@ -106,6 +117,78 @@ function vhTune(v) {
   if (q >= 2) return { rate: 1, pitch: 1 };
   if (q === 1) return { rate: 0.93, pitch: f ? 1.03 : 1 };
   return { rate: 0.9, pitch: 1 };
+}
+
+/* ---------- the tone ---------- */
+/* rate, pitch and volume per tone, multiplied with the voice's own (vhTune). Why these values:
+   - natural voices (Edge "Online (Natural)", whose rate and pitch become the synthesizer's relative prosody, and
+     Google's network voices in Chrome) keep their quality for small changes, a few per cent, and start to sound
+     stretched or processed beyond about 10 % in rate and 5 % in pitch, so every tone stays inside that;
+   - apology 0.93 / 0.97 / volume 0.9: slower, a little lower and softer is how a person sounds sorry, and a lower
+     volume also gives the microphone less of her voice to hear back from laptop speakers;
+   - important 0.92: about 8 % slower, so an amount, a date or the last digits are heard the first time; the pitch
+     stays, as emphasis by pitch on a natural voice sounds put on;
+   - warm 0.96 / 0.99: a shade slower and lower, unhurried;
+   - question pitch 1.02: the rise itself comes from the question mark (natural voices model it); a touch of lift
+     keeps a question from sounding like a statement on older voices;
+   - bright 1.04 / 1.03: greetings and thanks a little quicker and higher, as people sound when they smile. */
+const VH_TONE = {
+  neutral: { rate: 1, pitch: 1, volume: 1 },
+  warm: { rate: 0.96, pitch: 0.99, volume: 1 },
+  apology: { rate: 0.93, pitch: 0.97, volume: 0.9 },
+  important: { rate: 0.92, pitch: 1, volume: 1 },
+  question: { rate: 1, pitch: 1.02, volume: 1 },
+  bright: { rate: 1.04, pitch: 1.03, volume: 1 },
+};
+/* which tone carries lines said as one utterance: the one that matters most to the person hearing it (the same
+   order as joinTones in src/core/langs/tone.ts) */
+const VH_TONE_WEIGHT = { neutral: 0, bright: 1, question: 2, warm: 3, important: 4, apology: 5 };
+const VH_RATE_MIN = 0.85, VH_RATE_MAX = 1.1, VH_PITCH_MIN = 0.95, VH_PITCH_MAX = 1.05;
+/* the most silence ever added between two of her lines said back to back, and how soon after the last one ended a
+   line counts as following it (later than that the person has spoken or time has passed: nothing is added) */
+const VH_GAP_MAX_MS = 150;
+const VH_BACK_TO_BACK_MS = 400;
+
+function vhIsTone(t) { return typeof t === 'string' && Object.prototype.hasOwnProperty.call(VH_TONE, t); }
+/* one tone for a line, or for lines said together (an array); neutral for anything not known */
+function vhJoinTone(t) {
+  const list = Array.isArray(t) ? t : [t];
+  let best = 'neutral';
+  list.forEach(x => { if (vhIsTone(x) && VH_TONE_WEIGHT[x] > VH_TONE_WEIGHT[best]) best = x; });
+  return best;
+}
+function vhClamp(v, lo, hi) { return Math.round(Math.min(hi, Math.max(lo, v)) * 100) / 100; }
+/* rate, pitch and volume for a voice saying a line in a tone */
+function vhProsody(v, tone) {
+  const base = vhTune(v), t = VH_TONE[vhJoinTone(tone)];
+  return {
+    rate: vhClamp(base.rate * t.rate, VH_RATE_MIN, VH_RATE_MAX),
+    pitch: vhClamp(base.pitch * t.pitch, VH_PITCH_MIN, VH_PITCH_MAX),
+    volume: t.volume,
+  };
+}
+/* the text as the tone wants it said: a question that lost its question mark gets it back (the voice's rise
+   comes from it); in a line of figures a semicolon or a colon becomes a comma, where every voice takes a breath.
+   Words are never added or changed. */
+function vhToneText(t, tone) {
+  let s = String(t || '').trim();
+  if (!s) return s;
+  const k = vhJoinTone(tone);
+  if (k === 'question' && !/[.?!।…"'”’)]$/.test(s)) s += '?';
+  if (k === 'important') s = s.replace(/\s*;\s*/g, ', ').replace(/(\D):\s+/g, '$1, ');
+  return s;
+}
+/* the silence before a line that follows another of hers said a moment ago (prev: that line's tone; null when
+   nothing was said just before, which is the start of a reply: no pause, the person is waiting). After an apology
+   or a warm line the words are given a moment to land; before figures a short breath. Never more than
+   VH_GAP_MAX_MS. */
+function vhGapMs(prev, next) {
+  if (!prev) return 0;
+  const p = vhJoinTone(prev), n = vhJoinTone(next);
+  let ms = 0;
+  if (p === 'apology' || p === 'warm') ms = 150;
+  else if (n === 'important') ms = 120;
+  return Math.min(VH_GAP_MAX_MS, ms);
 }
 
 /* ---------- the words ---------- */
@@ -204,9 +287,10 @@ function vhClauses(s, max) {
   return fin;
 }
 /* what is spoken: the whole line as one piece when it is up to `max` characters, else pieces of whole sentences
-   of at most `max` characters (a sentence longer than that cut at its commas); no pause between pieces */
-function vhChunks(text, lang, max) {
-  const lim = max || VH_MAX_CHUNK, t = vhSpeechText(text, lang);
+   of at most `max` characters (a sentence longer than that cut at its commas); no pause between pieces. `tone`
+   (optional) as in vhToneText. */
+function vhChunks(text, lang, max, tone) {
+  const lim = max || VH_MAX_CHUNK, t = vhToneText(vhSpeechText(text, lang), tone);
   if (!t) return [];
   if ([...t].length <= lim) return [{ text: t }];
   const out = [];
@@ -251,7 +335,8 @@ function vhNoteText(used, edge, who) {
 }
 
 /* ---------- speaking (needs the page) ---------- */
-const VH = { current: null, cancelledAt: 0, waiting: [], warm: null };
+/* last: { at, tone } of the line that ended last (not one that was cancelled), for the pause before the next */
+const VH = { current: null, cancelledAt: 0, waiting: [], warm: null, last: null };
 function vhApi() { return typeof window !== 'undefined' && window.speechSynthesis && window.SpeechSynthesisUtterance ? window.speechSynthesis : null; }
 function vhVoices() { const t = vhApi(); try { return (t && t.getVoices()) || []; } catch (e) { return []; } }
 function vhIsEdge() { return typeof navigator !== 'undefined' && /\bEdg\//.test(navigator.userAgent || ''); }
@@ -328,17 +413,20 @@ function vhWarm(lang) {
    language; handle.caption true when the caption is read instead, see below), onstart(handle) when the first
    piece starts, onend(handle) when the last one ends or speaking fails (handle.error), never after cancel().
    o.caption: the line as shown (Hinglish in Roman letters), read by the English voice when the browser has no
-   voice for the spoken form's language. */
+   voice for the spoken form's language. o.tone: the line's tone (ria.line `tone`), or the tones of the lines said
+   together in this utterance (an array); neutral when absent. */
 function vhSpeak(text, lang, o) {
   const tts = vhApi(); if (!tts) return null;
   const opts = o || {};
-  let chunks = vhChunks(text, lang); if (!chunks.length) return null;
+  const tone = vhJoinTone(opts.tone);
+  let chunks = vhChunks(text, lang, 0, tone); if (!chunks.length) return null;
   if (VH.current) VH.current.cancel();
-  const h = { voice: null, done: false, cancelled: false, started: false, caption: false, error: '', u: null, timer: 0, watch: 0, keep: 0, lang };
+  const h = { voice: null, done: false, cancelled: false, started: false, caption: false, error: '', u: null, timer: 0, watch: 0, keep: 0, lang, tone, gapMs: 0 };
   const clear = () => { clearTimeout(h.timer); clearTimeout(h.watch); clearInterval(h.keep); };
   const finish = () => {
     if (h.done || h.cancelled) return;
     h.done = true; clear(); if (VH.current === h) VH.current = null;
+    VH.last = { at: Date.now(), tone };
     if (opts.onend) opts.onend(h);
   };
   h.cancel = () => {
@@ -355,10 +443,10 @@ function vhSpeak(text, lang, o) {
     if (i >= chunks.length) { finish(); return; }
     const c = chunks[i];
     const u = new window.SpeechSynthesisUtterance(c.text);
-    const tune = vhTune(h.voice);
+    const tune = vhProsody(h.voice, tone);
     u.lang = h.voice ? h.voice.lang : h.caption ? 'en-IN' : vhLocale(lang);
     if (h.voice) u.voice = h.voice;
-    u.rate = tune.rate; u.pitch = tune.pitch; u.volume = 1;
+    u.rate = tune.rate; u.pitch = tune.pitch; u.volume = tune.volume;
     let settled = false;
     const go = () => {
       if (settled) return; settled = true; clearTimeout(h.watch);
@@ -385,15 +473,18 @@ function vhSpeak(text, lang, o) {
     if (h.cancelled) return;
     h.voice = vhPickVoice(lang);
     if (!h.voice && opts.caption) {
-      const alt = vhFallbackVoice(lang), said = alt ? vhChunks(opts.caption, lang) : [];
+      const alt = vhFallbackVoice(lang), said = alt ? vhChunks(opts.caption, lang, 0, tone) : [];
       if (alt && said.length) { h.voice = alt; h.caption = true; chunks = said; }
     }
     /* Ria keeps this voice for the language on this page */
     if (h.voice && !h.caption) VH['lock:' + vhVoiceLang(lang)] = h.voice.name;
     if (opts.onvoice) opts.onvoice(h);
     h.keep = setInterval(() => { try { if (!h.cancelled && !h.done) tts.resume(); } catch (e) { /* nothing paused */ } }, VH_RESUME_MS);
-    /* Chrome can drop an utterance given in the same moment as a cancel */
-    const wait = Math.max(0, 60 - (Date.now() - VH.cancelledAt));
+    /* Chrome can drop an utterance given in the same moment as a cancel; a line right after another of hers
+       keeps the short pause its tones ask for (vhGapMs), counted from the end of that line */
+    const now = Date.now(), last = VH.last, since = last ? now - last.at : Infinity;
+    h.gapMs = since < VH_BACK_TO_BACK_MS ? Math.max(0, vhGapMs(last.tone, tone) - since) : 0;
+    const wait = Math.max(h.gapMs, 60 - (now - VH.cancelledAt));
     if (wait > 0) h.timer = setTimeout(() => next(0), wait); else next(0);
   });
   return h;

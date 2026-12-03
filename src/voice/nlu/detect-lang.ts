@@ -11,10 +11,16 @@
    - Anything short or ambiguous ("ok", "yes", "WhatsApp", "haan ji") -> null: not enough to follow.
    Only languages enabled for the call are returned (an empty list means any).
 
+   When English is expected (the call is in English, or the customer asked for it) and the browser still listens in
+   hi-IN, English comes out in Devanagari with words that are also Hindi words: "सो टेल मी व्हाट इस थे मैटर" ("so tell
+   me what is the matter": थे is Hindi "were" and the hi-IN spelling of "the"). With `expect.english` such words
+   (HOMOGRAPHS) count as English, and so do English words the shared table does not have yet; the words are English
+   when most of them are English and clear Hindi words are few (readDevanagari).
+
    Hindi ('hi') and Hinglish ('hg') are one spoken language: the recogniser, not the customer, chooses the script.
    The session never moves between them on the words alone (sameSpokenLanguage); only a request does. */
 import type { LangCode } from '../../core/kernel.js';
-import { devanagariEnglish } from './normalize.js';
+import { devanagariEnglish, romanizeHindi } from './normalize.js';
 
 /** the call languages that are the same spoken Hindi, told apart only by how Ria's lines are written */
 export const HINDI_FAMILY: ReadonlySet<LangCode> = new Set(['hi', 'hg']);
@@ -65,6 +71,80 @@ const ENGLISH = new Set([
   'insurance', 'insurer', 'claim', 'card', 'bank', 'otp', 'cover', 'english', 'hindi', 'tamil', 'language', 'pm', 'am', 'oclock', 'six', 'five', 'four',
   'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'skip', 'connect', 'hello', 'great', 'nope', 'quite', 'understand', 'sending',
 ]);
+
+/* Devanagari words that are Hindi words and also how hi-IN writes an English word ("थे" were / "the", "में" in /
+   "me"). They count as English only when English is expected, and as Hindi otherwise. */
+const HOMOGRAPHS: Readonly<Record<string, string>> = {
+  'थे': 'the', 'दी': 'the', 'में': 'me', 'मे': 'me', 'है': 'hey', 'हे': 'hey', 'इस': 'is', 'इन': 'in', 'सो': 'so', 'से': 'say',
+  'ही': 'he', 'नो': 'no', 'आई': 'i', 'वो': 'who', 'हू': 'who',
+};
+/* English words in Devanagari that come up when a customer talks to Ria in English but are not in the shared table
+   (lexicon.ts DEVANAGARI_ENGLISH); detection only */
+const MORE_ENGLISH: Readonly<Record<string, string>> = {
+  'मैटर': 'matter', 'वेयर': 'where', 'व्हेयर': 'where', 'वेर': 'where', 'लिसन': 'listen', 'लिसनिंग': 'listening', 'एस': 'yes', 'वेट': 'wait',
+  'रिपीट': 'repeat', 'स्लो': 'slow', 'स्लोली': 'slowly', 'अंडरस्टैंड': 'understand', 'प्रॉब्लम': 'problem', 'प्रोब्लम': 'problem', 'आर': 'are',
+  'व्हाय': 'why', 'वाय': 'why', 'व्हाई': 'why', 'वेन': 'when', 'व्हेन': 'when', 'हाउ': 'how', 'कैन': 'can', 'प्लीज': 'please', 'सॉरी': 'sorry',
+  'डोंट': 'dont', 'नीड': 'need', 'वांट': 'want', 'अबाउट': 'about', 'एक्सप्लेन': 'explain', 'ऐनी': 'any', 'थैंक': 'thank', 'थैंक्स': 'thanks',
+};
+/** a Devanagari spelling that is English whatever the table says: the vowel sign ॉ / ऑ (talk, call, not) or "-ing" */
+const LOAN_SHAPE = /[ॉऑ]|िंग$/u;
+
+export interface DevanagariReading {
+  /** English words: in the shared table, MORE_ENGLISH, of an English shape, or homographs when English is expected */
+  english: number;
+  /** homographs among them */
+  homographs: number;
+  /** Hindi words: strong ones count 1, weak ones ("हाँ", "जी") 0.5 */
+  hindiScore: number;
+  strongHindi: number;
+  /** words that are neither (names: "नेहा", "गुप्ता") */
+  unknown: number;
+}
+
+/** how English and how Hindi a text with Devanagari words is, reading Roman words as readRoman does */
+export function readDevanagari(text: string, expectEnglish: boolean): DevanagariReading {
+  const out: DevanagariReading = { english: 0, homographs: 0, hindiScore: 0, strongHindi: 0, unknown: 0 };
+  for (const w of wordsOf(text)) {
+    if (LATIN_WORD.test(w)) {
+      const bare = w.replace(/'/g, '');
+      if (STRONG_HINDI.has(bare)) { out.hindiScore += 1; out.strongHindi++; }
+      else if (WEAK_HINDI.has(bare)) out.hindiScore += 0.5;
+      else if (ENGLISH.has(bare) || ENGLISH.has(w)) out.english++;
+      continue;
+    }
+    if (!/[ऀ-ॿ]/u.test(w)) continue;
+    const homograph = HOMOGRAPHS[w] ?? HOMOGRAPHS[w.normalize('NFD').replace(/\u093C/g, '').normalize('NFC')];
+    if (homograph !== undefined) {
+      if (expectEnglish) { out.english++; out.homographs++; }
+      else { out.hindiScore += 1; out.strongHindi++; }
+      continue;
+    }
+    if (devanagariEnglish(w) !== null || MORE_ENGLISH[w] !== undefined) { out.english++; continue; }
+    const roman = romanizeHindi(w);
+    if (roman !== w) {
+      /* a word of the Hindi table, read by its Roman spelling; the table also has English loan words ("वैल्यू" value),
+         but a short spelling such as "do" (दो) is the Hindi word */
+      const rs = wordsOf(roman);
+      if (rs.some((x) => STRONG_HINDI.has(x))) { out.hindiScore += 1; out.strongHindi++; }
+      else if (rs.some((x) => WEAK_HINDI.has(x))) out.hindiScore += 0.5;
+      else if (rs.length && rs.every((x) => x.length >= 3 && ENGLISH.has(x))) out.english++;
+      else { out.hindiScore += 1; out.strongHindi++; }
+      continue;
+    }
+    if (LOAN_SHAPE.test(w)) { if (expectEnglish) out.english++; else out.unknown++; continue; }
+    out.unknown++;
+  }
+  return out;
+}
+
+/** English in Devanagari when English is expected: two English words at least, twice as many as the Hindi ones, and
+    at most one clear Hindi word */
+function devanagariIsEnglish(r: DevanagariReading): boolean {
+  return r.english >= 2 && r.english >= 2 * r.hindiScore && r.strongHindi <= 1;
+}
+
+/** what the session expects to hear: English (the call is in English, or the customer asked for it) */
+export interface LangExpectation { english?: boolean }
 
 /* script ranges, and the call languages each may be (the first one enabled wins) */
 const SCRIPTS: Array<[RegExp, LangCode[]]> = [
@@ -119,9 +199,14 @@ export function isRomanHindi(r: RomanReading): boolean {
 }
 
 /** the call language of what the customer said, or null when the words do not say clearly */
-export function detectSpokenLang(text: string, enabled: readonly LangCode[] = []): LangCode | null {
+export function detectSpokenLang(text: string, enabled: readonly LangCode[] = [], expect: LangExpectation = {}): LangCode | null {
   const said = String(text ?? '').normalize('NFC');
   if (!said.trim()) return null;
+  // English expected, and the recogniser wrote it in Devanagari with Hindi look-alikes in it (see the top of the file)
+  if (expect.english && /[ऀ-ॿ]/u.test(said) && devanagariIsEnglish(readDevanagari(said, true))) {
+    const en = pick(['en'], enabled);
+    if (en) return en;
+  }
   // English in Devanagari is read as the English words (and is then Roman text below)
   const t = devanagariEnglish(said) ?? said;
   // another script decides at once, even for one word ("हाँ"), unless it is only a word or two among many in
@@ -152,9 +237,12 @@ export function detectSpokenLang(text: string, enabled: readonly LangCode[] = []
 /** Whether a switch the words point to is clear enough to follow. Hindi and Hinglish speakers use short English
     phrases all the time ("yes, correct", "SMS please"), so a Hindi or Hinglish call moves to English only on an
     answer of three English words or more with no Hindi word in it ("yes I am speaking", "यस प्लीज़ रिन्यू इट").
-    Every other switch the detector reports is clear enough. */
-export function clearSwitch(from: LangCode, to: LangCode, text: string): boolean {
+    Every other switch the detector reports is clear enough. With `expect.english` (the customer asked for English) a
+    Devanagari answer is read with readDevanagari. */
+export function clearSwitch(from: LangCode, to: LangCode, text: string, expect: LangExpectation = {}): boolean {
   if (HINDI_FAMILY.has(from) && to === 'en') {
+    // the customer asked for English: English in Devanagari with Hindi look-alikes is clear enough to go back to it
+    if (expect.english && /[ऀ-ॿ]/u.test(text)) return devanagariIsEnglish(readDevanagari(text, true));
     const r = readRoman(devanagariEnglish(text) ?? text);
     return r.english >= 3 && r.hindiScore === 0;
   }

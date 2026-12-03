@@ -11,17 +11,21 @@ interface FakeVoice { name: string; lang: string; localService?: boolean; defaul
 interface Utt { text: string; lang: string; voice: FakeVoice | null; rate: number; pitch: number; volume: number;
   onstart?: (e: unknown) => void; onend?: (e: unknown) => void; onerror?: (e: { error: string }) => void }
 interface Chunk { text: string }
-interface Handle { cancel(): void; voice: FakeVoice | null; done: boolean; error: string; caption: boolean }
+interface Handle { cancel(): void; voice: FakeVoice | null; done: boolean; error: string; caption: boolean; tone: string; gapMs: number }
 interface Vh {
   vhSpeechText(t: string, lang: string): string;
-  vhChunks(t: string, lang: string, max?: number): Chunk[];
+  vhChunks(t: string, lang: string, max?: number, tone?: unknown): Chunk[];
   vhRank(v: FakeVoice[], lang: string): Array<{ voice: FakeVoice; score: number }>;
   vhPickVoice(lang: string, v?: FakeVoice[]): FakeVoice | null;
   vhVoiceLang(lang: string): string;
   vhSetChoice(lang: string, name: string): void;
   vhTune(v: FakeVoice | null): { rate: number; pitch: number };
   vhNoteText(used: Array<{ lang: string; name: string; quality: number; caption?: boolean }>, edge: boolean): string;
-  vhSpeak(t: string, lang: string, o: { caption?: string; onstart?: (h: Handle) => void; onend?: (h: Handle) => void; onvoice?: (h: Handle) => void }): Handle | null;
+  vhSpeak(t: string, lang: string, o: { caption?: string; tone?: string | string[]; onstart?: (h: Handle) => void; onend?: (h: Handle) => void; onvoice?: (h: Handle) => void }): Handle | null;
+  vhJoinTone(t: unknown): string;
+  vhProsody(v: FakeVoice | null, tone?: unknown): { rate: number; pitch: number; volume: number };
+  vhToneText(t: string, tone?: unknown): string;
+  vhGapMs(prev: string | null, next: string): number;
   vhStop(): void;
   vhWarm(lang: string): { done: boolean } | null;
 }
@@ -77,7 +81,7 @@ function load(tts: FakeTts | null = null, ua = 'Mozilla/5.0 Chrome/131.0'): Vh {
     localStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); }, removeItem: (k: string) => { store.delete(k); } },
     setTimeout, clearTimeout, setInterval, clearInterval, Date,
   });
-  runInContext(SRC + '\n;this.__vh = { vhSpeechText, vhChunks, vhRank, vhPickVoice, vhVoiceLang, vhSetChoice, vhTune, vhNoteText, vhSpeak, vhStop, vhWarm };', ctx);
+  runInContext(SRC + '\n;this.__vh = { vhSpeechText, vhChunks, vhRank, vhPickVoice, vhVoiceLang, vhSetChoice, vhTune, vhNoteText, vhSpeak, vhStop, vhWarm, vhJoinTone, vhProsody, vhToneText, vhGapMs };', ctx);
   return (ctx as unknown as { __vh: Vh }).__vh;
 }
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
@@ -422,3 +426,129 @@ describe('warming the voice when a call joins', () => {
     expect(load(null).vhWarm('en')).toBeNull();
   });
 });
+
+/* The tone of a line (ria.line `tone`, src/core/langs/tone.ts): small changes of rate, pitch and volume, a question
+   mark kept, commas for breath in figures, and a short pause between lines said back to back. */
+const TONES = ['neutral', 'warm', 'apology', 'important', 'question', 'bright'];
+describe('the tone of a line', () => {
+  const vh = load();
+  const neerja = EDGE[3], swara = EDGE[5], googleHi = CHROME[6], kalpana = WINDOWS_LOCAL[5];
+  it('says an apology slower and softer, figures slower, a greeting a little quicker and higher', () => {
+    expect(vh.vhProsody(swara, 'neutral')).toEqual({ rate: 1, pitch: 1, volume: 1 });
+    expect(vh.vhProsody(swara, undefined)).toEqual({ rate: 1, pitch: 1, volume: 1 });
+    expect(vh.vhProsody(swara, 'apology')).toEqual({ rate: 0.93, pitch: 0.97, volume: 0.9 });
+    expect(vh.vhProsody(neerja, 'important')).toEqual({ rate: 0.92, pitch: 1, volume: 1 });
+    expect(vh.vhProsody(neerja, 'warm')).toEqual({ rate: 0.96, pitch: 0.99, volume: 1 });
+    expect(vh.vhProsody(googleHi, 'question')).toEqual({ rate: 1, pitch: 1.02, volume: 1 });
+    expect(vh.vhProsody(googleHi, 'bright')).toEqual({ rate: 1.04, pitch: 1.03, volume: 1 });
+    expect(vh.vhProsody(swara, 'shouting')).toEqual({ rate: 1, pitch: 1, volume: 1 });
+  });
+  it('keeps every tone, on every kind of voice, within small changes natural voices take well', () => {
+    for (const v of [neerja, swara, googleHi, kalpana, EDGE[1], null]) {
+      for (const t of TONES) {
+        const p = vh.vhProsody(v, t);
+        expect(p.rate).toBeGreaterThanOrEqual(0.85); expect(p.rate).toBeLessThanOrEqual(1.1);
+        expect(p.pitch).toBeGreaterThanOrEqual(0.95); expect(p.pitch).toBeLessThanOrEqual(1.05);
+        expect(p.volume).toBeGreaterThanOrEqual(0.9); expect(p.volume).toBeLessThanOrEqual(1);
+      }
+    }
+    // an older voice keeps its own slower base under the tone
+    expect(vh.vhProsody(kalpana, 'important').rate).toBeLessThan(vh.vhProsody(swara, 'important').rate);
+  });
+  it('carries lines said together in the tone that matters most', () => {
+    expect(vh.vhJoinTone(['bright', 'important', 'question'])).toBe('important');
+    expect(vh.vhJoinTone(['question', 'apology'])).toBe('apology');
+    expect(vh.vhJoinTone(['neutral', undefined, 'question'])).toBe('question');
+    expect(vh.vhJoinTone([])).toBe('neutral');
+    expect(vh.vhJoinTone('toString')).toBe('neutral');
+  });
+  it('gives a question its question mark back and figures a comma to breathe at, and adds no words', () => {
+    expect(vh.vhToneText('Shall I renew it for you', 'question')).toBe('Shall I renew it for you?');
+    expect(vh.vhToneText('क्या मैं इसे रिन्यू कर दूँ?', 'question')).toBe('क्या मैं इसे रिन्यू कर दूँ?');
+    expect(vh.vhToneText('So, shall I renew it.', 'question')).toBe('So, shall I renew it.');
+    expect(vh.vhToneText('Premium: 16,600 rupees; NCB 20 percent.', 'important')).toBe('Premium, 16,600 rupees, NCB 20 percent.');
+    expect(vh.vhToneText('We will call at 10:30 tomorrow.', 'important')).toBe('We will call at 10:30 tomorrow.');
+    expect(vh.vhToneText('Premium: 16,600 rupees', 'neutral')).toBe('Premium: 16,600 rupees');
+    for (const t of TONES) {
+      const words = (x: string) => x.match(/[\p{L}\p{N}]+/gu) ?? [];
+      const line = 'Sorry, I didn\'t quite get that; could you say yes or no';
+      expect(words(vh.vhToneText(line, t))).toEqual(words(line));
+    }
+  });
+  it('splits by tone only as before: a line up to 220 characters stays one utterance', () => {
+    const line = 'Your hatchback insurance with ICICI Lombard ends on 30 November: that\'s the registration ending 3358; the renewal premium is ₹16,600.';
+    const c = vh.vhChunks(line, 'en', 0, 'important');
+    expect(c).toHaveLength(1);
+    expect(c[0].text).toBe('Your hatchback insurance with ICICI Lombard ends on 30 November, that\'s the registration ending 3 3 5 8, the renewal premium is 16,600 rupees.');
+  });
+  it('adds no pause before the first line of a reply, and at most 150 ms between lines said back to back', () => {
+    for (const n of TONES) expect(vh.vhGapMs(null, n)).toBe(0);
+    for (const p of TONES) for (const n of TONES) { const g = vh.vhGapMs(p, n); expect(g).toBeGreaterThanOrEqual(0); expect(g).toBeLessThanOrEqual(150); }
+    expect(vh.vhGapMs('apology', 'question')).toBe(150);
+    expect(vh.vhGapMs('warm', 'neutral')).toBe(150);
+    expect(vh.vhGapMs('bright', 'important')).toBe(120);
+    expect(vh.vhGapMs('neutral', 'question')).toBe(0);
+    expect(vh.vhGapMs('question', 'bright')).toBe(0);
+  });
+});
+
+describe('speaking a line in its tone', () => {
+  it('speaks with the tone\'s rate, pitch and volume; with no tone exactly as before', async () => {
+    const tts = new FakeTts(EDGE);
+    const vh = load(tts);
+    const a = vh.vhSpeak('Sorry, I didn\'t quite get that. Could you just say yes or no?', 'en', { tone: 'apology' })!;
+    await until(() => a.done);
+    expect(a.tone).toBe('apology');
+    expect(tts.spoken[0]).toMatchObject({ rate: 0.93, pitch: 0.97, volume: 0.9 });
+    await wait(450);
+    const b = vh.vhSpeak('Hello.', 'en', {})!;
+    await until(() => b.done);
+    expect(tts.spoken[1]).toMatchObject({ rate: 1, pitch: 1, volume: 1 });
+  });
+  it('says the lines of one turn in their strongest tone', async () => {
+    const tts = new FakeTts(EDGE);
+    const vh = load(tts);
+    const h = vh.vhSpeak('हाँ जी। आपका प्रीमियम 16,600 रुपये है। क्या मैं इसे रिन्यू कर दूँ?', 'hg', { tone: ['neutral', 'important', 'question'] })!;
+    await until(() => h.done);
+    expect(tts.spoken).toHaveLength(1);
+    expect(tts.spoken[0]).toMatchObject({ rate: 0.92, pitch: 1, volume: 1 });
+  });
+  it('starts the first line of a reply at once, and pauses briefly after an apology before the next line', async () => {
+    const tts = new FakeTts(EDGE);
+    const vh = load(tts);
+    const t0 = Date.now();
+    const a = vh.vhSpeak('Sorry about that.', 'en', { tone: 'apology' })!;
+    await until(() => a.done);
+    expect(a.gapMs).toBe(0);
+    expect(Date.now() - t0).toBeLessThan(120);
+    const endA = Date.now();
+    const b = vh.vhSpeak('Shall I renew it for you?', 'en', { tone: 'question' })!;
+    let startedB = 0;
+    await until(() => { if (!startedB && tts.log.includes('start:Shall I renew it for you?')) startedB = Date.now(); return b.done; });
+    expect(b.gapMs).toBeGreaterThan(100);
+    expect(b.gapMs).toBeLessThanOrEqual(150);
+    expect(startedB - endA).toBeGreaterThanOrEqual(100);
+    expect(startedB - endA).toBeLessThan(150 + 60);
+    // a line long after the last one (the person spoke in between) starts at once
+    await wait(450);
+    const c = vh.vhSpeak('Thank you.', 'en', { tone: 'bright' })!;
+    await until(() => c.done);
+    expect(c.gapMs).toBe(0);
+  });
+  it('never pauses before a line that follows a neutral one, and a cancelled line leaves no pause behind', async () => {
+    const tts = new FakeTts(EDGE);
+    const vh = load(tts);
+    const a = vh.vhSpeak('Sure.', 'en', {})!;
+    await until(() => a.done);
+    const b = vh.vhSpeak('Shall I renew it?', 'en', { tone: 'question' })!;
+    await until(() => b.done);
+    expect(b.gapMs).toBe(0);
+    await wait(450);
+    const c = vh.vhSpeak('I understand.', 'en', { tone: 'warm' })!;
+    c.cancel();
+    const d = vh.vhSpeak('Yes?', 'en', { tone: 'question' })!;
+    await until(() => d.done);
+    expect(d.gapMs).toBe(0);
+  });
+});
+

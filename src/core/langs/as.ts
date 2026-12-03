@@ -6,7 +6,7 @@
    by কোম্পানী and its case ending rather than an ending joined to a name the pack never sees.
    Ria's name in Assamese script is ৰিয়া; it comes from rules.agentNameByLang.as. */
 import { LINE_KEYS, MESSAGE_KEYS, REPLY_KEYS, type LangPack } from './pack.js';
-import { CONV_LINES_EN, CONV_REPLIES_EN } from './en.js';
+import { CONV_LINES_EN, CONV_REPLIES_EN, HUMAN_LINES_EN, HUMAN_REPLIES_EN } from './en.js';
 import { grp } from '../format.js';
 import { diffDays, istDate } from '../time.js';
 
@@ -101,6 +101,7 @@ export const as: LangPack = {
     choicesSkip: 'দুঃখিত, আকৌ এবাৰ ক’ব পাৰিবনে?',
     /* not translated yet: the English wording, listed as unreviewed */
     ...CONV_LINES_EN,
+    ...HUMAN_LINES_EN,
   },
   replies: {
     me: { says: 'হয়, মই কৈছোঁ।' },
@@ -141,6 +142,7 @@ export const as: LangPack = {
     expskip: { says: 'ঠিক নাজানোঁ।' },
     lang: { says: '{{language}} ভাষাত কথা পাতিব পাৰিনে?' },
     ...CONV_REPLIES_EN,
+    ...HUMAN_REPLIES_EN,
   },
   messages: {
     payment: 'নমস্কাৰ {{customer_name}}, এইটো {{broker_name}} কোম্পানীৰ বাৰ্তা। আপোনাৰ {{vehicle}} (নম্বৰৰ শেষত {{registration_last4}}) বীমা ৰিনিউ কৰিবলৈ সুৰক্ষিত লিংক: {{payment_link}}। {{insurer}}, প্ৰিমিয়াম ₹{{premium}}। আমি কেতিয়াও কল বা চেটত কাৰ্ডৰ বিৱৰণ, OTP বা পাছৱৰ্ড নিবিচাৰোঁ।',

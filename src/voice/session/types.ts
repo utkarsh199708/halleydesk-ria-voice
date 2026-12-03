@@ -54,10 +54,22 @@ export interface SessionTuning extends ListenerTuning {
       time to answer is up just as the customer stopped making sound, how long to wait for their words before Ria
       takes it as silence, ms */
   wordsGraceMs: number;
+  /** the least speech that stops Ria on a line she plays herself (a recording over the call audio), ms, whatever
+      bargeInMs says: LiveKit agents' interruption minDuration. A recognised word from the customer's browser stops her
+      at once. bargeInMs above this is kept. */
+  minBargeInMs: number;
+  /** a recorded line stopped by sound alone (no words yet): when no words come within this, ms, the stop was a false
+      interruption (a cough, a door, a fan) and Ria says the cut line again and goes on with the rest of the turn
+      (LiveKit agents' falseInterruptionTimeout with resumeFalseInterruption); 0: she never resumes */
+  falseInterruptionMs: number;
 }
 
-/** where the last line the far end was asked to speak itself is */
-export type FarEndLine = 'none' | 'queued' | 'speaking' | 'done';
+/** where the last line the far end was asked to speak itself is; 'stopped': the customer spoke over a line of the
+    queue and the far end stopped speaking (barge-in), so this line was cut or never said */
+export type FarEndLine = 'none' | 'queued' | 'speaking' | 'done' | 'stopped';
+/** one line the far end was asked to speak: 'cut' is the line it stopped when the customer spoke over it, 'dropped' a
+    line queued behind that one, never said */
+export type FarEndLineState = 'queued' | 'speaking' | 'done' | 'cut' | 'dropped';
 
 /** A far end that speaks some of Ria's lines itself, found on the call's MediaStream as `farEnd`: a browser call with
     offline speech, where the customer's browser says a line the voice pack has no recording of while the session
@@ -70,6 +82,8 @@ export interface FarEndVoice {
   lastLine(): FarEndLine;
   /** cb is called on every change; the function returned stops the calls */
   onChange(cb: () => void): () => void;
+  /** the states of the last n lines sent to be spoken there, oldest first (which line of a turn was cut) */
+  recent?(n: number): FarEndLineState[];
   /** cb is called when the customer's final words arrive from the far end (they are on the bus the speech to text
       reads already); while anyone listens, the far end sends no sound in place of typed words */
   onWords?(cb: (w: { source: 'speech' | 'typed' }) => void): () => void;
@@ -79,7 +93,7 @@ export const SESSION_DEFAULTS: SessionTuning = {
   endPauseMs: 700,
   maxUtteranceMs: 15_000,
   minSpeechMs: 250,
-  bargeInMs: 300,
+  bargeInMs: 500,
   machineStartMs: 3_000,
   machineGreetingMs: 5_000,
   beepWindowMs: 30_000,
@@ -102,6 +116,8 @@ export const SESSION_DEFAULTS: SessionTuning = {
   farEndStartMs: 3_000,
   farEndMaxMs: 15_000,
   wordsGraceMs: 1_500,
+  minBargeInMs: 500,
+  falseInterruptionMs: 2_000,
 };
 
 export type SessionEventType = 'line' | 'heard' | 'state';

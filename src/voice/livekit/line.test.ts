@@ -40,4 +40,14 @@ describe('lineMessage', () => {
     expect(lineMessage({ text: 'Haan ji, bataiye.', speak: 'Haan ji, bataiye.', lang: 'hg' })).toEqual({ text: 'Haan ji, bataiye.', lang: 'hg' });
     expect(lineMessage({ text: 'Haan ji.', lang: 'hg' })).toEqual({ text: 'Haan ji.', lang: 'hg' });
   });
+
+  it('sends the tone of the line by its script key, and nothing for a neutral or unknown line', () => {
+    const offer = renderLine(getPack('hg'), 'offer1', ctx);
+    expect(lineMessage({ ...offer, voiced: false }).tone).toBe('important');
+    expect(lineMessage({ text: 'Sorry, could you say that again?', lang: 'en', key: 'unclear1' })).toEqual({ text: 'Sorry, could you say that again?', lang: 'en', tone: 'apology' });
+    expect(lineMessage({ text: 'Sure.', lang: 'en', key: 'ack1' })).toEqual({ text: 'Sure.', lang: 'en' });
+    expect(lineMessage({ text: 'Haan ji.', lang: 'hg', key: 'notALine' })).toEqual({ text: 'Haan ji.', lang: 'hg' });
+    // the script key chooses the tone only: the carrier sets the message's own key
+    expect(lineMessage({ text: 'Thank you.', lang: 'en', key: 'confirmed' })).not.toHaveProperty('key');
+  });
 });

@@ -61,7 +61,21 @@ export const INTENT_META: Readonly<Record<string, IntentMeta>> = {
   lastdate: { hint: 'Will renew on the last date', examples: ['I will renew on the last date', 'There is still time', 'I will do it just before it expires', 'I will pay on the due date', 'Why hurry, it has not expired', 'Closer to the date'] },
   dealer: { hint: 'Says a dealer or someone else offers it cheaper', examples: ['The dealer gives it cheaper', 'I got a lower quote', 'Online it is cheaper', 'My friend got it for less', 'The showroom offered a better price', 'Someone else quoted less'] },
   agent: { hint: 'Says their own agent handles the insurance', examples: ['My agent handles it', 'I have my own agent', 'My agent will renew it', 'I always do it through my agent', 'My insurance person does this', 'My bank does my insurance'] },
+  /* Repair: something went wrong in the talk itself. Never an answer to the question, never a no: Ria owns it,
+     then asks the pending question again. On offer at every point. */
+  rep_notlistening: { hint: 'Complains that Ria is not listening or keeps talking over them', examples: ['Listen to me', 'Please listen to me first', 'Suno', 'Meri baat suniye', 'Let me speak', 'Stop talking and listen', 'Can you listen first?', 'You keep talking over me'] },
+  rep_wait: { hint: 'Asks Ria to wait or hold on for a moment', examples: ['Wait', 'Hold on', 'Wait a moment', 'Ek minute', 'Ruko', 'Just a minute please', 'Give me a moment', 'Hold the line'] },
+  rep_repeat: { hint: 'Asks Ria to repeat what she said', examples: ['Can you repeat that?', 'What did you say?', 'Sorry?', 'Pardon?', 'Phir se bolo', 'Say that again', 'Sorry, I missed that', 'Come again?'] },
+  rep_slow: { hint: 'Asks Ria to speak more slowly', examples: ['Speak slowly', 'Slowly please', 'Dheere bolo', 'You are speaking too fast', 'Can you slow down?', 'Thoda dheere boliye'] },
+  rep_hello: { hint: 'Checks whether Ria is still on the line', examples: ['Hello?', 'Are you there?', 'Hello ji, can you hear me?', 'Hello, can you hear me?', 'Is anyone there?', 'Hello hello'] },
+  rep_confused: { hint: 'Did not understand what Ria said', examples: ['What do you mean?', 'Samajh nahi aaya', 'What does that mean?', 'I am confused', 'Please explain', 'Explain again', 'Kya matlab?'] },
 };
+
+/** repair of the talk itself ("you're not listening", "wait", "repeat", "slowly", "hello?", "I don't understand"):
+    on offer at every point; never a miss, never an outcome */
+export const REPAIR_INTENTS = ['rep_notlistening', 'rep_wait', 'rep_repeat', 'rep_slow', 'rep_hello', 'rep_confused'] as const;
+export type RepairIntent = typeof REPAIR_INTENTS[number];
+export function isRepair(id: string): id is RepairIntent { return (REPAIR_INTENTS as readonly string[]).includes(id); }
 
 /** the questions answered at any point (FAQ): the call returns to the same question afterwards */
 export const FAQ_INTENTS = ['faq_who', 'faq_number', 'faq_fraud', 'faq_idv', 'faq_ncb', 'faq_claim_ncb', 'faq_price_up', 'faq_cover', 'faq_addons', 'faq_pay', 'faq_docs', 'faq_link', 'faq_lapse', 'faq_switch'] as const;
@@ -71,5 +85,5 @@ export const IDENTITY_SAFE_FAQ: readonly string[] = ['faq_who', 'faq_number', 'f
 export const SOFT_OBJECTIONS = ['think', 'ask_family', 'salary', 'lastdate', 'dealer', 'agent'] as const;
 /** answers on offer next to the point's own ones (FAQ and soft objections). A test walking every branch of a call
     skips them: a FAQ returns to the same question, so every point would branch into all of them again. */
-export const SIDE_INTENTS: ReadonlySet<string> = new Set<string>([...FAQ_INTENTS, ...SOFT_OBJECTIONS]);
+export const SIDE_INTENTS: ReadonlySet<string> = new Set<string>([...FAQ_INTENTS, ...SOFT_OBJECTIONS, ...REPAIR_INTENTS]);
 export function isSideIntent(id: string): boolean { return SIDE_INTENTS.has(id); }

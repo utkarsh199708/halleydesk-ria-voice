@@ -182,7 +182,7 @@ describe('whole calls in Hindi and Hinglish', () => {
     d.start(); d.handle('me'); d.handle('busy');
     expect(d.handle('time', { time: '16:30' }).say[0].text).toBe('Toh main aapko aaj shaam saadhe 4 baje call karungi. Theek hai?');
     expect(d.says('right')).toBe('Haan, sahi hai.');
-    expect(d.handle('right').say[0].text).toBe('Thank you ji. Tab baat karte hain.');
+    expect(d.handle('right').say[0].text).toBe('Thank you ji. Toh jaisa tay hua, main tab call karungi. Aapka din achha rahe.');
   });
 
   for (const lang of ['hi', 'hg']) {

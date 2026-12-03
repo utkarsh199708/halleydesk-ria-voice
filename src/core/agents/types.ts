@@ -130,7 +130,7 @@ export const agentConfigSchema = z.object({
     endPauseMs: z.number().int().min(300).max(2_000).default(700),
     allowInterrupt: z.boolean().default(true),
     /** how long the customer must speak to interrupt Ria */
-    interruptMs: z.number().int().min(150).max(1_500).default(300),
+    interruptMs: z.number().int().min(150).max(1_500).default(500),
     /** silence before Ria checks the customer is there */
     silencePromptSec: z.number().int().min(3).max(30).default(8),
     /** silence prompts before the call ends */

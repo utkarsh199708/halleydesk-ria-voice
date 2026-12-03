@@ -45,6 +45,14 @@ const EXTRA: Record<string, [string, string[]]> = {
   agent: ['Their own agent handles the insurance', ['My agent handles it', 'I have my own agent']],
 };
 const BEFORE_ID = ['faq_who', 'faq_number', 'faq_fraud'];
+/* the repair intents the script offers at every point (wait, hello and repeat also during the identity check): stand-ins
+   until the script has its own, so these cases read the same before and after it does */
+const REPAIR: Record<string, [string, string[]]> = {
+  rep_notlistening: ['Says Ria is not listening', ['You are not listening', 'Listen to me']], rep_wait: ['Asks Ria to wait', ['Wait', 'One minute']],
+  rep_repeat: ['Asks Ria to say it again', ['Can you repeat that?']], rep_slow: ['Asks Ria to speak slowly', ['Speak slowly']],
+  rep_hello: ['Checks Ria is still there', ['Hello?', 'Are you there?']], rep_confused: ['Did not understand', ['I do not understand']],
+};
+const REPAIR_BEFORE_ID = ['rep_wait', 'rep_hello', 'rep_repeat'];
 const FAQ = Object.keys(EXTRA).filter(k => k.startsWith('faq_'));
 const OBJECTIONS = ['think', 'ask_family', 'salary', 'lastdate', 'dealer', 'agent'];
 
@@ -74,6 +82,10 @@ function at(point: Point, bare = false): { turn: Turn; options: IntentOption[] }
   const have = new Set(options.map(o => o.id));
   const add = point === 'identity' || point === 'family' ? BEFORE_ID : [...FAQ, ...(point === 'offer' || point === 'quotes' || point === 'goAhead' ? OBJECTIONS : [])];
   for (const id of add) if (!have.has(id)) options.push(extraOption(id, bare));
+  for (const id of point === 'identity' || point === 'family' ? REPAIR_BEFORE_ID : Object.keys(REPAIR)) {
+    const meta = INTENT_META[id];
+    if (!have.has(id)) options.push({ id, label: id, hint: meta?.hint ?? REPAIR[id][0], examples: [...(meta?.examples ?? REPAIR[id][1])] });
+  }
   if (bare) for (const o of options) if (EXTRA[o.id]) Object.assign(o, extraOption(o.id, true));
   return { turn, options };
 }
@@ -487,9 +499,11 @@ export const CASES: Case[] = [
 
   /* ---------- noise ---------- */
   ['offer', 'hmm', null],
-  ['offer', 'haan haan hello hello', 'renew'],
+  // "yes yes, hello hello" is checking the line, not a decision to renew (repair.test.ts has the rest)
+  ['offer', 'haan haan hello hello', 'rep_hello'],
   ['offer', 'aaj mausam bahut accha hai', null],
-  ['quotes', 'hello', null],
+  ['quotes', 'hello', 'rep_hello'],
+  ['offer', 'why were you not listening to me', 'rep_notlistening'],
 ];
 
 describe('understanding coverage across the script', () => {
@@ -540,6 +554,7 @@ const POINT_OF: Record<string, Point> = {
   card: 'channel', q1: 'quotes', q2: 'quotes', details: 'quotes', discount: 'quotes', yes: 'advisorAsk', no: 'advisorAsk',
   right: 'callbackConfirm', ok: 'quoteOk', skip: 'elseIns', insother: 'elseIns', expsame: 'elseExp', expskip: 'elseExp',
   eve: 'family', mor: 'family', time: 'callbackTime',
+  rep_notlistening: 'offer', rep_wait: 'offer', rep_repeat: 'offer', rep_slow: 'offer', rep_hello: 'offer', rep_confused: 'offer',
 };
 const ALSO: Record<string, string[]> = {
   'Who is this?': ['faq_who'], 'Why are you calling?': ['faq_who'], 'I will think and tell you': ['think'],

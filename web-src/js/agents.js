@@ -949,7 +949,7 @@ function abConversationRender(a, d, ro) {
     abCard('Taking turns',
       abRange('conversation.endPauseMs', c.endPauseMs, { label: 'Wait after the customer stops talking', min: 300, max: 2000, step: 50, int: true, unit: 'ms', hint: 'Longer suits older customers and slow speakers; shorter feels quicker but can cut people off. 700 ms is usual.' }) +
       abToggle('conversation.allowInterrupt', 'Customer can interrupt', c.allowInterrupt, 'Ria stops talking when the customer speaks for as long as set below. Short sounds like "haan" do not count.') +
-      (c.allowInterrupt ? abNumber('conversation.interruptMs', c.interruptMs, { label: 'How long the customer must speak', min: 150, max: 1500, step: 50, int: true, suffix: 'ms', hint: '150 to 1,500 ms. 300 ms is usual.' }) : '') +
+      (c.allowInterrupt ? abNumber('conversation.interruptMs', c.interruptMs, { label: 'How long the customer must speak', min: 500, max: 1500, step: 50, int: true, suffix: 'ms', hint: '500 to 1,500 ms. 500 ms is usual: a cough or a short sound does not stop her.' }) : '') +
       (prompted
         ? abToggle('conversation.fillerWhileTool', 'Say something while a tool runs', c.fillerWhileTool, 'Only when a tool takes longer than a second.') + (c.fillerWhileTool ? abText('conversation.fillerLine', c.fillerLine, { label: 'Line while a tool runs', max: 200 }) : '')
         : '<p class="ab-hint ab-muted-row"><b>Say something while a tool runs:</b> prompted agents only. A scripted agent calls no tools while it talks.</p>')) +

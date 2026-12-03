@@ -13,6 +13,7 @@ import { sameFormat } from './audio/frames.js';
 import { audioKey, validScope } from './cache/key.js';
 import type { VoiceLogger } from './providers/http.js';
 import { findMarkup, speechText } from './text/index.js';
+import { toneOf } from '../core/langs/tone.js';
 
 export interface VoiceOptions {
   tts: TextToSpeech;
@@ -58,7 +59,7 @@ export function createVoice(o: VoiceOptions): VoiceFacade {
   }
 
   function keyFor(line: SpokenLine): string {
-    return audioKey(o.tts.voiceId(line.lang), line.lang, format, textFor(line));
+    return audioKey(o.tts.voiceId(line.lang, toneOf(line.key)), line.lang, format, textFor(line));
   }
 
   function scopeFor(line: SpokenLine, scope: string): string {
@@ -72,7 +73,7 @@ export function createVoice(o: VoiceOptions): VoiceFacade {
 
   async function synthesize(key: string, line: SpokenLine, text: string, scope: string): Promise<Buffer> {
     const t0 = now();
-    const out = await o.tts.synthesize({ text, lang: line.lang, format });
+    const out = await o.tts.synthesize({ text, lang: line.lang, format, tone: toneOf(line.key) });
     const audio = sameFormat(out.format, format) ? out.audio : convertAudio(out.audio, out.format, format);
     if (audio.length === 0) throw new Error('the voice returned no audio for line ' + line.key);
     stats.syntheses++;
@@ -94,7 +95,7 @@ export function createVoice(o: VoiceOptions): VoiceFacade {
     const leftover = findMarkup(text);
     if (leftover.length) o.logger?.warn?.({ line: line.key, lang: line.lang, marks: leftover.length }, 'line still has markup after preparation');
     const chars = [...text].length;
-    const key = audioKey(o.tts.voiceId(line.lang), line.lang, format, text);
+    const key = audioKey(o.tts.voiceId(line.lang, toneOf(line.key)), line.lang, format, text);
 
     const pending = inflight.get(key);
     if (pending) {

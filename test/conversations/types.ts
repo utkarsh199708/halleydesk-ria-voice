@@ -22,7 +22,8 @@ export type Category =
   | 'switcher'      // moves between languages
   | 'messy'         // speech-recogniser style text, Devanagari-written English
   | 'noise'         // no-words utterances, silence
-  | 'interrupt';    // talks over Ria, hangs up
+  | 'interrupt'     // talks over Ria, hangs up
+  | 'human';        // talks like a person on a phone: interrupts, complains, asks to wait or repeat (docs/CONVERSATION-DESIGN.md)
 
 /** One thing the customer does after Ria's turn. */
 export type CustomerTurn =
@@ -32,6 +33,12 @@ export type CustomerTurn =
       say: string;
       /** said over Ria's next line, a little after she starts (an interruption) */
       during?: boolean;
+      /** said over Ria's next line this many ms after she starts (an interruption at a chosen point; implies during) */
+      at?: number;
+      /** the recogniser heard Ria's last line (from the speakers) in front of these words, as her caption or her
+          spoken form (Devanagari for Hinglish); the page's echo handling (test/conversations/page.ts) decides what
+          is sent */
+      echo?: 'caption' | 'speak';
       /** the intent id this answer must be understood as (null: must not be understood as anything) */
       as?: string | null;
     }
@@ -62,6 +69,20 @@ export interface Expectation {
   langs?: LangCode[];
   /** customer answers must be understood as these intents somewhere in the call (order kept) */
   heard?: string[];
+  /** lines the customer cut short by speaking over them (barge-in happened there) */
+  cut?: string[];
+  /** after a line is cut short by an answer, Ria does not start that same line again in her next turn */
+  noRestart?: boolean;
+  /** after Ria says this line, she waits at least this many seconds before her next line (a hold) */
+  waits?: { after: string; seconds: number };
+  /** lines that must be said in full even if the customer speaks over them (closings) */
+  notCut?: string[];
+  /** Ria's reply to the first answer understood as `to` (her lines up to the next answer) includes one of these */
+  replies?: Array<{ to: string; sayAny: string[] }>;
+  /** lines Ria may say at most once in the call (an empathy line is not a refrain) */
+  atMostOnce?: string[];
+  /** no customer words in the transcript start with Ria's own line (her echo was taken off) */
+  echoFree?: boolean;
 }
 
 export interface Scenario {

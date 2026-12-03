@@ -30,7 +30,7 @@ export const core: Scenario[] = [
   /* ---------- busy driver: callbacks ---------- */
   S({ id: 'busy-driving', category: 'busy', persona: 'Busy driver', title: 'Driving: callback tomorrow at 11, confirmed',
     lang: 'en', policy: SURESH, turns: ['Yes, speaking', 'I am driving right now', 'Tomorrow at 11', 'Yes, that is right'],
-    expect: { outcome: 'callback_requested', say: ['later1', 'laterConfirm', 'laterClose'], notSay: ['offer1'] } }),
+    expect: { outcome: 'callback_requested', say: ['later1', 'laterConfirm', 'laterCloseWarm'], notSay: ['offer1'] } }),
   S({ id: 'busy-meeting-evening', category: 'busy', persona: 'Busy in a meeting', title: 'In a meeting: callback this evening at 5',
     lang: 'en', policy: REVATHI, turns: ['Yes it is me', 'I am in a meeting', 'Call me at 5 in the evening', 'Correct'],
     expect: { outcome: 'callback_requested', say: ['laterConfirm'] } }),
@@ -108,8 +108,9 @@ export const core: Scenario[] = [
     lang: 'en', policy: SURESH, turns: [...TO_OFFER_EN, 'The car is sold', 'Yes please'],
     expect: { outcome: 'vehicle_sold', say: ['soldYes'] } }),
   S({ id: 'close-not-interested', category: 'closing', persona: 'Not interested', title: 'Polite close, no push',
-    lang: 'en', policy: SURESH, turns: [...TO_OFFER_EN, 'Not interested, thanks'],
-    expect: { outcome: 'not_interested', say: ['notInt'] } }),
+    // not interested ends the call: Ria checks once, then closes with the way back
+    lang: 'en', policy: SURESH, turns: [...TO_OFFER_EN, 'Not interested, thanks', { say: 'Yes, that is right', as: 'right' }],
+    expect: { outcome: 'not_interested', say: ['confirmNotInt', 'notIntClose'] } }),
   S({ id: 'close-dnc-offer', category: 'closing', persona: 'Do-not-call at the offer', title: 'Notes the request and ends at once',
     lang: 'en', policy: SURESH, turns: [...TO_OFFER_EN, 'Please do not call me again'],
     expect: { outcome: 'do_not_call_requested', doNotCall: true, say: ['dnc'] } }),

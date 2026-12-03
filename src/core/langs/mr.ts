@@ -4,7 +4,7 @@
    messages add जी after the name. Customer replies avoid the speaker's gender, because the simulator plays
    them for any customer. Insurer, broker and brand names stay in Latin letters, as in the Tamil pack. */
 import { LINE_KEYS, MESSAGE_KEYS, REPLY_KEYS, type LangPack } from './pack.js';
-import { CONV_LINES_EN, CONV_REPLIES_EN } from './en.js';
+import { CONV_LINES_EN, CONV_REPLIES_EN, HUMAN_LINES_EN, HUMAN_REPLIES_EN } from './en.js';
 import { grp } from '../format.js';
 import { diffDays, istDate } from '../time.js';
 
@@ -106,6 +106,7 @@ export const mr: LangPack = {
     choicesSkip: 'माफ करा, पुन्हा एकदा सांगाल का?',
     /* not translated yet: the English wording, listed as unreviewed */
     ...CONV_LINES_EN,
+    ...HUMAN_LINES_EN,
   },
   replies: {
     me: { says: 'हो, मीच आहे.' },
@@ -146,6 +147,7 @@ export const mr: LangPack = {
     expskip: { says: 'नक्की माहीत नाही.' },
     lang: { says: 'आपण {{language}}मध्ये बोलू शकतो का?' },
     ...CONV_REPLIES_EN,
+    ...HUMAN_REPLIES_EN,
   },
   messages: {
     payment: 'नमस्कार {{customer_name}}, हा मेसेज {{broker_name}} यांच्याकडून आहे. तुमच्या {{vehicle}} गाडीचा (नंबरचे शेवटचे अंक {{registration_last4}}) इन्शुरन्स रिन्यू करण्यासाठी: {{insurer}}, प्रीमियम ₹{{premium}}. आम्ही कॉल किंवा चॅटवर कधीही कार्डची माहिती, OTP किंवा पासवर्ड विचारत नाही. तुमची सुरक्षित लिंक: {{payment_link}}',

@@ -89,7 +89,7 @@ describe('every outcome can be reached', () => {
     person_unavailable: ['family', 'eve'],
     already_renewed_elsewhere: ['me', 'go', 'elsewhere', 'insA', 'expsame'],
     vehicle_sold: ['me', 'go', 'sold', 'yes'],
-    not_interested: ['me', 'go', 'notint'],
+    not_interested: ['me', 'go', 'notint', 'right'],
     wrong_person: ['wrongnum'],
     do_not_call_requested: ['me', 'go', 'dnc'],
   };
@@ -380,8 +380,13 @@ describe('what a live call needs beyond the demo', () => {
   });
 
   it('gives every answer an English hint and examples for the understanding layer', () => {
+    // the same option comes back at many turns: each distinct one is checked once (keeps the walk fast)
+    const seen = new Set<string>();
     walkDialogue(inp(), t => {
       for (const o of t.expect) {
+        const sig = JSON.stringify(o);
+        if (seen.has(sig)) continue;
+        seen.add(sig);
         expect(o.hint.length).toBeGreaterThan(5);
         expect(o.examples.length).toBeGreaterThanOrEqual(2);
         expect(o.label).not.toMatch(/\{\{/);

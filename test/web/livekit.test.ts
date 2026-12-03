@@ -1,8 +1,12 @@
 /* The browser side of a LiveKit call (web-src/js/live/livekit.js), the parts that decide what is heard:
    - the echo guard: her own line heard back by the microphone, in the caption (Roman Hinglish) or the spoken form
      (Devanagari, what a hi-IN recogniser writes), is not sent as the customer's words;
-   - the microphone gate: while the browser speaks her lines the microphone sent to the call is muted and recognition
-     paused, opened again 250 ms after the last one ends, and the server is told 'speaking' / 'done' on ria.voice;
+   - the microphone gate: while the browser speaks her lines the microphone sent to the call is muted (recognition
+     keeps running), opened again 250 ms after the last one ends, and the server is told 'speaking' / 'done' on
+     ria.voice;
+   - barge-in: her echo taken off what is recognised (lkStripEcho), and the customer's own words while she speaks
+     stop her at once ('stopped' on ria.voice, her voice cancelled, the microphone open, the words sent);
+   - recognition follows a language change at once (aborted and started again in the new locale);
    - the queue of her lines (ria.line with seq and key): said back to back in seq order, one utterance each, a line
      with a recording between them waited for by its call audio;
    - early finalize: words unchanged for 600 ms are sent, and the recogniser's later final of them is not;
@@ -41,6 +45,9 @@ interface Lk {
   lkGateTick(s: Sess, now: number): void;
   lkListen(s: Sess): void;
   lkEcho(s: Sess, t: string): boolean;
+  lkStripEcho(t: string, lines: string[]): { echo: string; rest: string };
+  lkBargeWords(t: string, lines: string[]): boolean;
+  lkCustomerPart(t: string, lines: string[], strict: boolean): string;
   LK: { settings: unknown };
 }
 
@@ -135,7 +142,7 @@ function load(o: { tts?: boolean; ua?: string; extra?: Record<string, unknown> }
     LC: { calls: {}, sel: null, views: {} }, lcWave: noop,
     ...(o.extra || {}),
   });
-  runInContext(VH_SRC + '\n' + LK_SRC + '\n;this.__lk = { lkNorm, lkEchoOf, lkGate, lkGateStep, lkSrErrorPlan, lkLineIn, lkQueueRun, lkSpeakStop, lkSend, lkJoin, lkEnd, lkGateTick, lkListen, lkEcho, LK };', ctx);
+  runInContext(VH_SRC + '\n' + LK_SRC + '\n;this.__lk = { lkNorm, lkEchoOf, lkGate, lkGateStep, lkSrErrorPlan, lkLineIn, lkQueueRun, lkSpeakStop, lkSend, lkJoin, lkEnd, lkGateTick, lkListen, lkEcho, lkStripEcho, lkBargeWords, lkCustomerPart, LK };', ctx);
   const lk = (ctx as unknown as { __lk: Lk }).__lk;
   /* lines start at once in these tests; the grouping wait has its own test */
   (lk.LK as Record<string, unknown>).groupMs = 0;
@@ -255,7 +262,8 @@ describe('her lines spoken by this browser: the queue', () => {
     lk.lkLineIn(s, line(1, 'Namaste, main Ria bol rahi hoon, ek AI assistant.', 'नमस्ते, मैं रिया बोल रही हूँ, एक AI असिस्टेंट।'));
     lk.lkLineIn(s, line(3, 'Kya meri baat Neha Gupta ji se ho rahi hai?', 'क्या मेरी बात नेहा गुप्ता जी से हो रही है?'));
     expect(mic.muted).toBe(true);
-    expect(rec.stopped).toBe(true);
+    /* recognition keeps running while she speaks (it hears an interruption) */
+    expect(rec.stopped).toBe(false);
     await until(() => voiceMsgs(sent).includes('done:L3'));
     /* L2 had already started when L1 came: it is not cut, L1 follows it, then L3 */
     expect(voiceMsgs(sent)).toEqual(['speaking:L2', 'done:L2', 'speaking:L1', 'done:L3']);
@@ -297,11 +305,13 @@ describe('her lines spoken by this browser: the queue', () => {
     expect(tts!.spoken).toEqual(['Badhiya. WhatsApp theek rahega, ya SMS?']);
     expect(voiceMsgs(sent)).toEqual(['speaking:L1', 'done:L2']);
   });
-  it("while she speaks, recognised words are hers (the echo guard holds)", async () => {
+  it("while she speaks, her line heard back and a listener's 'haan' are not the customer's; their own words are", async () => {
     const { lk } = load();
     const { s } = session(lk);
     lk.lkLineIn(s, line(1, 'Haan, ya nahi?', 'हां, या नहीं?'));
-    expect(lk.lkEcho(s, 'मैं नेहा बोल रही हूं')).toBe(true);
+    expect(lk.lkEcho(s, 'हां या नहीं')).toBe(true);
+    expect(lk.lkEcho(s, 'हां जी')).toBe(true);
+    expect(lk.lkEcho(s, 'मैं नेहा बोल रही हूं')).toBe(false);
   });
   it('a line with a recording between two she says: the next waits until her call audio has sounded and gone quiet', async () => {
     const { lk, tts } = load();
@@ -378,18 +388,18 @@ describe('her lines spoken by this browser: the queue', () => {
     lk.lkQueueRun(s, Date.now() + 5000);
     expect(tts!.spoken).toEqual([]);
   });
-  it("typed words while she speaks: she stops, 'done' with the last line's key, the microphone opens 250 ms later", async () => {
+  it("typed words while she speaks: she stops ('stopped' with the key of the line she was on, before the words), the microphone opens at once", async () => {
     const { lk, tts } = load();
     const { s, sent, mic } = session(lk);
     lk.lkLineIn(s, line(1, 'Pehli line.'));
     lk.lkLineIn(s, line(2, 'Doosri line.'));
     await wait(10);
     lk.lkSend(s, { text: 'Yes, please renew it', source: 'typed' });
-    expect(voiceMsgs(sent)).toEqual(['speaking:L1', 'done:L2']);
+    expect(sent.map(m => m.topic + ':' + (m.body.state ?? m.body.text))).toEqual(['ria.voice:speaking', 'ria.voice:stopped', 'ria.heard:Yes, please renew it']);
+    expect(voiceMsgs(sent)).toEqual(['speaking:L1', 'stopped:L1']);
     await wait(100);
     expect(tts!.spoken).toEqual(['Pehli line.']);
-    expect(s.gate.st).toBe('releasing');
-    lk.lkGateTick(s, Date.now() + 260);
+    expect(s.gate.st).toBe('open');
     expect(mic.muted).toBe(false);
   });
   it("a browser without speech synthesis says 'speaking' and 'done' at once for each line, so the server does not wait", () => {
@@ -416,6 +426,195 @@ describe('her lines spoken by this browser: the queue', () => {
     expect(voiceMsgs(sent)).toEqual(['speaking:L1', 'done:L1']);
     await wait(100);
     expect(voiceMsgs(sent)).toHaveLength(2);
+  });
+});
+
+describe('her echo taken off what is recognised (lkStripEcho)', () => {
+  const { lk } = load();
+  const open2 = [
+    'Yeh call record ho sakti hai. Kya meri baat Neha Gupta ji se ho rahi hai?',
+    'यह कॉल रिकॉर्ड हो सकती है। क्या मेरी बात नेहा गुप्ता जी से हो रही है?',
+  ];
+  it("the PO's call: her whole sentence and then the customer's words in one result: only the customer's are left", () => {
+    expect(lk.lkStripEcho('यह कॉल रिकॉर्ड हो सकती है क्या मेरी बात नेहा गुप्ता जी से हो रही है एस यू आर टॉकिंग टू नेहा गुप्ता', open2))
+      .toEqual({ echo: 'यह कॉल रिकॉर्ड हो सकती है क्या मेरी बात नेहा गुप्ता जी से हो रही है', rest: 'एस यू आर टॉकिंग टू नेहा गुप्ता' });
+  });
+  it('her caption heard back in Roman letters (an en-IN recogniser), then the answer', () => {
+    expect(lk.lkStripEcho('kya meri baat Neha Gupta ji se ho rahi hai yes speaking', open2).rest).toBe('yes speaking');
+  });
+  it('her echo from the middle of her line, with a word misheard and a word not heard', () => {
+    expect(lk.lkStripEcho('मेरी बात नेहा गुप्ता जी से हो रहे है हां मैं बोल रही हूं', open2).rest).toBe('हां मैं बोल रही हूं');
+    expect(lk.lkStripEcho('यह कॉल रिकॉर्ड सकती है क्या मेरी बात हां', open2).rest).toBe('हां');
+  });
+  it('the end of one of her lines and the next one heard back together (a turn of two lines)', () => {
+    const lines = ['Namaste, main Ria, ek AI assistant, SSG Insurance Brokers ki taraf se bol rahi hoon.', ...open2];
+    expect(lk.lkStripEcho('SSG Insurance Brokers ki taraf se bol rahi hoon yeh call record ho sakti hai haan bolo', lines).rest).toBe('haan bolo');
+  });
+  it("the customer's answer that starts with two or three of her words keeps them; nothing of hers: the whole text", () => {
+    expect(lk.lkStripEcho('WhatsApp pe bhej do', ['WhatsApp pe bhej doon, ya SMS pe?'])).toEqual({ echo: '', rest: 'WhatsApp pe bhej do' });
+    expect(lk.lkStripEcho('हां मैं नेहा गुप्ता बोल रही हूं', open2)).toEqual({ echo: '', rest: 'हां मैं नेहा गुप्ता बोल रही हूं' });
+    /* her words after the customer's own are theirs ("Neha Gupta" in "are you talking to Neha Gupta") */
+    expect(lk.lkStripEcho('हां जी नेहा गुप्ता जी से', open2).rest).toBe('हां जी नेहा गुप्ता जी से');
+  });
+  it('her line alone: nothing is left', () => {
+    expect(lk.lkStripEcho('यह कॉल रिकॉर्ड हो सकती है क्या मेरी बात नेहा गुप्ता जी से हो रही है', open2).rest).toBe('');
+    expect(lk.lkCustomerPart('क्या मेरी बात नेहा गुप्ता जी से हो रही है', open2, false)).toBe('');
+  });
+});
+
+describe('words that stop her (lkBargeWords)', () => {
+  const { lk } = load();
+  const her = ['Aapki policy 12 December ko khatam ho rahi hai. Premium 16,600 rupaye hai.', 'आपकी पॉलिसी बारह दिसंबर को खत्म हो रही है। प्रीमियम सोलह हज़ार छह सौ रुपये है।'];
+  it('a repair or holding word of their own, Roman or Devanagari (English written in Devanagari too)', () => {
+    for (const t of ['ruko ruko suniye', 'रुको रुको सुनिए', 'wait', 'वेट', 'hello', 'हेलो', 'you are not listening', 'यू आर नॉट लिसनिंग', 'ek minute', 'एक मिनट', 'sorry', 'धीरे बोलिए']) {
+      expect(lk.lkBargeWords(t, her), t).toBe(true);
+    }
+  });
+  it('two words of their own', () => {
+    expect(lk.lkBargeWords('मुझे इंग्लिश में बात करनी है', her)).toBe(true);
+    expect(lk.lkBargeWords('talk to me in English', her)).toBe(true);
+    expect(lk.lkBargeWords('nahi nahi', her)).toBe(true);
+  });
+  it("not a listener's 'haan' / 'hmm' / 'ji' / 'ok', one word, her own words, or her words misheard by a sign", () => {
+    for (const t of ['haan haan', 'हां जी', 'hmm ok', 'अच्छा ठीक है', 'nahi', 'पॉलिसी खत्म हो रही', 'पॉलिसी खतम हो रहे हैं']) {
+      expect(lk.lkBargeWords(t, her), t).toBe(false);
+    }
+  });
+  it('a repair word that is in her own line is hers, the others still stop her', () => {
+    const line = ['Suniye, ek zaroori baat.'];
+    expect(lk.lkBargeWords('suniye', line)).toBe(false);
+    expect(lk.lkBargeWords('ruko suniye', line)).toBe(true);
+  });
+});
+
+describe('barge-in on a line this browser speaks', () => {
+  const PO_SPEAK = 'यह कॉल रिकॉर्ड हो सकती है। क्या मेरी बात नेहा गुप्ता जी से हो रही है?';
+  const PO_TEXT = 'Yeh call record ho sakti hai. Kya meri baat Neha Gupta ji se ho rahi hai?';
+  const PO_HEARD = 'यह कॉल रिकॉर्ड हो सकती है क्या मेरी बात नेहा गुप्ता जी से हो रही है एस यू आर टॉकिंग टू नेहा गुप्ता';
+  /* a call with recognition running and her line being said (long enough to be interrupted) */
+  async function speaking(lines: Line[], groupMs = 0) {
+    const { lk, tts } = load();
+    (lk.LK as Record<string, unknown>).groupMs = groupMs;
+    lk.LK.settings = { speech: 'offline', livekit: { mode: 'browser' } };
+    tts!.sayMs = 5000;
+    const t = session(lk);
+    FakeRec.all = [];
+    lk.lkListen(t.s);
+    const rec = FakeRec.all[0]!;
+    for (const l of lines) lk.lkLineIn(t.s, l);
+    await until(() => tts!.log.some(x => x.startsWith('start:')));
+    return { lk, tts: tts!, rec, ...t };
+  }
+  const order = (sent: Sent[]) => sent.map(m => m.topic === 'ria.voice' ? m.body.state + ':' + m.body.key : 'heard:' + m.body.text);
+  it('"ruko ruko suniye" during her Hinglish line stops her in the same tick: voice cancelled, \'stopped\', microphone open', async () => {
+    const { tts, rec, sent, mic, s } = await speaking([line(1, 'Aapki policy 12 December ko khatam ho rahi hai.', 'आपकी पॉलिसी बारह दिसंबर को खत्म हो रही है।'), line(2, 'Premium 16,600 rupaye hai.', 'प्रीमियम सोलह हज़ार छह सौ रुपये है।')]);
+    expect(tts.speaking).toBe(true);
+    expect(mic.muted).toBe(true);
+    rec.interim('ruko ruko suniye');
+    /* the same tick: nothing awaited in between */
+    expect(tts.speaking).toBe(false);
+    expect(voiceMsgs(sent)).toEqual(['speaking:L1', 'stopped:L1']);
+    const stopped = sent.find(m => m.body.state === 'stopped')!;
+    expect(Object.keys(stopped.body).sort()).toEqual(['at', 'key', 'state']);
+    expect(typeof stopped.body.at).toBe('number');
+    expect(mic.muted).toBe(false);
+    expect(s.gate.st).toBe('open');
+    expect(s.vq).toEqual([]);
+    /* the words go when final; nothing of her turn is said after, no 'done' follows */
+    rec.final('ruko ruko suniye');
+    expect(heard(sent)).toEqual(['ruko ruko suniye']);
+    await wait(80);
+    expect(tts.spoken).toHaveLength(1);
+    expect(voiceMsgs(sent)).toEqual(['speaking:L1', 'stopped:L1']);
+  });
+  it('the same in Devanagari, as a hi-IN recogniser writes it, after her echo', async () => {
+    const { tts, rec, sent } = await speaking([line(1, 'Aapki policy 12 December ko khatam ho rahi hai.', 'आपकी पॉलिसी बारह दिसंबर को खत्म हो रही है।')]);
+    rec.interim('आपकी पॉलिसी बारह दिसंबर');
+    expect(tts.speaking).toBe(true);
+    rec.interim('आपकी पॉलिसी बारह दिसंबर रुको रुको सुनिए');
+    expect(tts.speaking).toBe(false);
+    rec.final('आपकी पॉलिसी बारह दिसंबर रुको रुको सुनिए');
+    expect(order(sent)).toEqual(['speaking:L1', 'stopped:L1', 'heard:रुको रुको सुनिए']);
+  });
+  it("the PO's call: her sentence and his answer in one final while she speaks: she stops, only his words are sent", async () => {
+    const { tts, rec, sent } = await speaking([{ ...line(2, PO_TEXT, PO_SPEAK) }]);
+    rec.final(PO_HEARD);
+    expect(tts.speaking).toBe(false);
+    expect(order(sent)).toEqual(['speaking:L2', 'stopped:L2', 'heard:एस यू आर टॉकिंग टू नेहा गुप्ता']);
+  });
+  it("the PO's call: the same final after she finished: only his words are sent, nothing is stopped", async () => {
+    const { lk } = load({ tts: false });
+    lk.LK.settings = { speech: 'offline', livekit: { mode: 'browser' } };
+    const { s, sent } = session(lk);
+    FakeRec.all = [];
+    lk.lkListen(s);
+    const rec = FakeRec.all[0]!;
+    lk.lkLineIn(s, line(2, PO_TEXT, PO_SPEAK));
+    lk.lkGateTick(s, Date.now() + 300);
+    s.lastRia = Date.now() - 1000;
+    rec.final(PO_HEARD);
+    expect(order(sent)).toEqual(['speaking:L2', 'done:L2', 'heard:एस यू आर टॉकिंग टू नेहा गुप्ता']);
+  });
+  it('her voice heard back while she speaks, or a listener\'s "haan ji": she goes on, nothing is sent', async () => {
+    const { tts, rec, sent, mic } = await speaking([line(2, PO_TEXT, PO_SPEAK)]);
+    rec.interim('यह कॉल रिकॉर्ड हो सकती');
+    rec.interim('यह कॉल रिकॉर्ड हो सकती है क्या मेरी बात नेहा गुप्ता जी से हो रहे हैं');
+    rec.final('यह कॉल रिकॉर्ड हो सकती है क्या मेरी बात नेहा गुप्ता जी से हो रहे हैं');
+    rec.interim('हां जी');
+    rec.final('हां जी');
+    expect(tts.speaking).toBe(true);
+    expect(mic.muted).toBe(true);
+    expect(sent.map(m => m.topic + ':' + (m.body.state ?? m.body.text))).toEqual(['ria.voice:speaking']);
+  });
+  it('the customer talking over her (two words of their own, not final yet) stops her; the words go once unchanged for 600 ms, her echo taken off', async () => {
+    const { tts, rec, sent } = await speaking([line(1, 'Aapki policy 12 December ko khatam ho rahi hai.', 'आपकी पॉलिसी बारह दिसंबर को खत्म हो रही है।')]);
+    rec.interim('आपकी पॉलिसी बारह दिसंबर को टॉक टू मी');
+    expect(tts.speaking).toBe(false);
+    expect(heard(sent)).toEqual([]);
+    rec.interim('आपकी पॉलिसी बारह दिसंबर को टॉक टू मी इन इंग्लिश');
+    await until(() => heard(sent).length > 0);
+    expect(order(sent)).toEqual(['speaking:L1', 'stopped:L1', 'heard:टॉक टू मी इन इंग्लिश']);
+    rec.final('आपकी पॉलिसी बारह दिसंबर को टॉक टू मी इन इंग्लिश');
+    expect(heard(sent)).toEqual(['टॉक टू मी इन इंग्लिश']);
+  });
+  it("interrupted in the second line of an utterance: 'stopped' names the first line of it; the lines waiting are not said", async () => {
+    const { tts, rec, sent } = await speaking([line(1, 'Badhiya.'), line(2, 'WhatsApp theek rahega, ya SMS?'), { text: 'Recorded.', lang: 'hg', key: 'L3', seq: 3 }, line(4, 'Aur kuch?')], 20);
+    rec.interim('wait wait');
+    expect(voiceMsgs(sent)).toEqual(['speaking:L1', 'stopped:L1']);
+    await wait(50);
+    expect(tts.spoken).toEqual(['Badhiya. WhatsApp theek rahega, ya SMS?']);
+  });
+});
+
+describe('recognition follows her language at once', () => {
+  it("a line in English while recognition listens in hi-IN: aborted and started in en-IN in the same moment", () => {
+    const { lk } = load({ tts: false });
+    lk.LK.settings = { speech: 'offline', livekit: { mode: 'browser' } };
+    const { s } = session(lk);
+    FakeRec.all = [];
+    lk.lkListen(s);
+    const old = FakeRec.all[0]!;
+    expect(old.lang).toBe('hi-IN');
+    lk.lkLineIn(s, { text: "Sure, let's continue in English.", lang: 'en', key: 'L9', seq: 9, voiced: false });
+    expect(old.aborted).toBe(true);
+    expect(FakeRec.all).toHaveLength(2);
+    expect(FakeRec.all[1]!.lang).toBe('en-IN');
+    expect(FakeRec.all[1]!.started).toBe(true);
+    expect(s.sr).toBe(FakeRec.all[1]);
+    /* a late result of the old one is not sent */
+    old.hear([{ t: 'सो टेल मी', final: true }]);
+    expect(s.sent).toBe(0);
+  });
+  it('Hindi to Hinglish: the same locale, no restart', () => {
+    const { lk } = load({ tts: false });
+    lk.LK.settings = { speech: 'offline', livekit: { mode: 'browser' } };
+    const { s } = session(lk);
+    s.lang = 'hi';
+    FakeRec.all = [];
+    lk.lkListen(s);
+    lk.lkLineIn(s, line(1, 'Haan ji.'));
+    expect(FakeRec.all).toHaveLength(1);
+    expect(FakeRec.all[0]!.aborted).toBe(false);
   });
 });
 
@@ -463,6 +662,21 @@ describe('early finalize', () => {
     rec.final('haan renew kar do');
     expect(heard(sent)).toEqual(['haan renew']);
   });
+  it('sent early, then a noise word takes its place as a final and its own final comes one result on: sent once, and she is not stopped by it', () => {
+    const { lk, s, rec, sent, tts } = start();
+    tts!.sayMs = 5000;
+    rec.interim('यस गो अहेड टेल मी थे डिटेल्स');
+    vi.advanceTimersByTime(600);
+    expect(heard(sent)).toEqual(['यस गो अहेड टेल मी थे डिटेल्स']);
+    lk.lkLineIn(s, line(6, 'Aapka hatchback insurance Insurer C ke saath hai.'));
+    expect(s.sr).toBe(rec);
+    vi.advanceTimersByTime(100);
+    rec.final('हम्म');
+    rec.final('यस गो अहेड टेल मी थे डिटेल्स');
+    vi.advanceTimersByTime(2000);
+    expect(heard(sent)).toEqual(['यस गो अहेड टेल मी थे डिटेल्स']);
+    expect(voiceMsgs(sent)).not.toContain('stopped:L6');
+  });
   it('a final that comes before 600 ms is sent once, and nothing early after it', () => {
     const { rec, sent } = start();
     rec.interim('yes');
@@ -485,26 +699,28 @@ describe('early finalize', () => {
     vi.advanceTimersByTime(600);
     expect(heard(sent)).toEqual([]);
   });
-  it('sent early, then her answer starts (recognition paused): the final of that utterance is not sent again', () => {
+  it('sent early, then her answer starts: the rest of that utterance, heard while she speaks, neither stops her nor is sent again', () => {
     const { lk, s, rec, sent } = start();
-    rec.endOnStop = false;
     rec.interim('haan main Neha');
     vi.advanceTimersByTime(600);
     lk.lkLineIn(s, line(1, 'Dhanyavaad, Neha ji.', 'धन्यवाद, नेहा जी।'));
-    expect(rec.stopped).toBe(true);
+    expect(rec.stopped).toBe(false);
+    rec.interim('haan main Neha bol rahi hoon');
     rec.final('haan main Neha bol rahi hoon');
     expect(heard(sent)).toEqual(['haan main Neha']);
+    expect(voiceMsgs(sent)).toEqual(['speaking:L1']);
   });
-  it('an answer begun before her line still goes when its final comes during her line (not sent early, not echo)', () => {
-    const { lk, s, rec, sent } = start();
-    rec.endOnStop = false;
+  it('an answer begun before her line, unchanged for 600 ms while she speaks: sent early, and she stops for it', () => {
+    const { lk, s, rec, sent, tts } = start();
+    tts!.sayMs = 5000;
     rec.interim('haan renew');
     vi.advanceTimersByTime(300);
     lk.lkLineIn(s, line(1, 'Toh kya renew kar dein?', 'तो क्या रिन्यू कर दें?'));
-    vi.advanceTimersByTime(1000);
-    expect(heard(sent)).toEqual([]);
+    vi.advanceTimersByTime(300);
+    expect(heard(sent)).toEqual(['haan renew']);
+    expect(voiceMsgs(sent)).toEqual(['speaking:L1', 'stopped:L1']);
     rec.final('haan renew kar do');
-    expect(heard(sent)).toEqual(['haan renew kar do']);
+    expect(heard(sent)).toEqual(['haan renew']);
   });
 });
 
@@ -624,32 +840,32 @@ describe('recognition', () => {
     }
     expect(s.srBlocked).toBe('');
   });
-  it('is paused while her line is spoken and starts again when the microphone opens', async () => {
+  it('keeps running while her line is spoken (the microphone to the call muted); her line heard back is not sent', async () => {
     const { lk } = load();
     lk.LK.settings = { speech: 'offline', livekit: { mode: 'browser' } };
-    const { s, rec, sent } = start(lk);
+    const { s, rec, sent, mic } = start(lk);
     lk.lkLineIn(s, { text: 'Haan, ya nahi?', lang: 'hg', speak: 'हां, या नहीं?', key: 'k1', voiced: false });
-    expect(rec.stopped).toBe(true);
-    /* a result that arrives late from the stopped recogniser is not sent */
+    expect(mic.muted).toBe(true);
+    expect(rec.stopped).toBe(false);
     rec.hear([{ t: 'हां या नहीं', final: true }]);
-    expect(sent.filter(m => m.topic === 'ria.heard')).toEqual([]);
-    expect(FakeRec.all).toHaveLength(1);
-    await wait(150);
+    expect(heard(sent)).toEqual([]);
+    expect(voiceMsgs(sent)).toEqual(['speaking:k1']);
+    await until(() => voiceMsgs(sent).includes('done:k1'));
     lk.lkGateTick(s, Date.now() + 300);
-    expect(FakeRec.all).toHaveLength(2);
-    expect(s.sr).toBe(FakeRec.all[1]);
+    expect(mic.muted).toBe(false);
+    expect(FakeRec.all).toHaveLength(1);
+    expect(s.sr).toBe(rec);
   });
   describe('an answer the person began before her line', () => {
-  it('is still sent when its final words arrive after recognition was paused for her line', () => {
+  it('is sent when its final words arrive while she speaks, and she stops for it', () => {
     const { lk } = load();
     lk.LK.settings = { speech: 'offline', livekit: { mode: 'browser' } };
     const { s, rec, sent } = start(lk);
-    rec.endOnStop = false;
     rec.hear([{ t: 'haan renew', final: false }]);
     lk.lkLineIn(s, { text: 'Toh kya renew kar dein?', lang: 'hg', speak: 'तो क्या रिन्यू कर दें?', key: 'k2', voiced: false });
-    expect(rec.stopped).toBe(true);
     rec.hear([{ t: 'haan renew kar do', final: true }]);
-    expect(sent.filter(m => m.topic === 'ria.heard').map(m => m.body.text)).toEqual(['haan renew kar do']);
+    expect(heard(sent)).toEqual(['haan renew kar do']);
+    expect(voiceMsgs(sent)).toEqual(['speaking:k2', 'stopped:k2']);
   });
   it('is not sent when it is her own line heard back', () => {
     const { lk } = load();
