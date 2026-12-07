@@ -30,12 +30,22 @@ describe('WebRTC transport', () => {
   it('hands the browser a join token and closes every room on shutdown', async () => {
     const t = new LoopbackTransport();
     const room = await t.createRoom('C9');
-    expect(room.token).toContain('C9');
+    expect(room.token).toMatch(/^loopback-join-[\w-]{32}$/);
+    expect(room.token).not.toContain('C9');
     expect(room.createdAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
     await t.close();
     expect(t.active()).toBe(0);
     expect(t.rooms()).toEqual([]);
     await expect(t.createRoom('C10')).rejects.toThrow(/closed/);
+  });
+
+  it('gives every room its own unguessable token, even for the same call id', async () => {
+    const t = new LoopbackTransport();
+    const first = await t.createRoom('C1');
+    await first.close();
+    const again = await t.createRoom('C1');
+    expect(again.token).not.toBe(first.token);
+    expect((await new LoopbackTransport().createRoom('C1')).token).not.toBe(again.token);
   });
 
   it('selects the loopback transport by default and refuses unknown servers', () => {

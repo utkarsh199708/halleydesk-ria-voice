@@ -8,6 +8,8 @@
    `LoopbackTransport` is the in-process implementation used by tests and by local
    development without a WebRTC server. A hosted SFU (for example LiveKit) plugs in
    behind the same `WebRtcTransport` interface without touching the call session. */
+import { randomBytes } from 'node:crypto';
+
 export interface WebRtcRoom {
   /** server-side handle, unique per transport */
   readonly id: string;
@@ -62,7 +64,8 @@ export class LoopbackTransport implements WebRtcTransport {
       id: 'room-' + (this.nextRoom++),
       callId,
       createdAt: new Date().toISOString(),
-      token: 'loopback-join-' + callId,
+      // a join token is a credential: it must not be derivable from the call id
+      token: 'loopback-join-' + randomBytes(24).toString('base64url'),
       open: true,
     };
     this.roomsByCall.set(callId, state);
