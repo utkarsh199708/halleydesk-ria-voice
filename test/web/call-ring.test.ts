@@ -10,26 +10,36 @@ import vm from 'node:vm';
 
 const source = readFileSync(new URL('../../web-src/js/call.js', import.meta.url), 'utf8');
 
-function screen() {
+function screen(opts: { tab?: string; stopFails?: boolean } = {}) {
   const apiCalls: { method: string; url: string; body?: unknown }[] = [];
+  const toasts: string[] = [];
+  const invite: { innerHTML: string; lcDrawn?: string } = { innerHTML: '' }; // stands in for #lcInvite
+  const live = { inflight: {} as Record<string, boolean> };
   const sandbox: Record<string, unknown> = {
     document: { addEventListener() {} },
     window: { addEventListener() {} },
-    $: () => null,
+    $: (sel: string) => (sel === '#lcInvite' ? invite : null),
+    renderLiveDot() {},
+    LIVE: live,
+    toast: (t: string) => { toasts.push(t); },
     $$: () => [],
     getPolicy: () => null,
     esc: (s: unknown) => String(s ?? ''),
-    S: { ui: { tab: 'log' } },
+    S: { ui: { tab: opts.tab ?? 'log' } },
     RV: { stop() {}, sync() {}, setOn() {}, state: { on: true }, available: () => false },
     CONFIG: { agentVoiceName: 'Ria' },
     liveSyncSoon() {},
-    api: async (method: string, url: string, body?: unknown) => { apiCalls.push({ method, url, body }); return {}; },
+    api: async (method: string, url: string, body?: unknown) => {
+      apiCalls.push({ method, url, body });
+      if (opts.stopFails) throw new Error('offline');
+      return {};
+    },
     liveShowError() {},
   };
   const ctx = vm.createContext(sandbox);
   vm.runInContext(source, ctx, { filename: 'call.js' });
   const run = (code: string): unknown => vm.runInContext(code, ctx);
-  return { run, apiCalls };
+  return { run, apiCalls, toasts, invite, live };
 }
 
 describe('RR-222 incoming calls', () => {
@@ -71,6 +81,29 @@ describe('RR-222 incoming calls', () => {
     run('liveCallEvent({callId:"C2",policyNo:"P2",event:"ringing",data:{}})');
     expect(run('lcInvited()')).toEqual([]);
     expect(run('LC.sel')).toBe('C2');
+  });
+
+  it('draws the card as the call arrives on the open screen, and removes it when the call ends', () => {
+    const { run, invite } = screen({ tab: 'call' });
+    run('liveCallEvent({callId:"C1",policyNo:"P1",event:"ringing",data:{}})');
+    expect(invite.innerHTML).toContain('data-invite-accept="C1"');
+    run('liveCallEvent({callId:"C1",policyNo:"P1",event:"ended",data:{}})');
+    expect(invite.innerHTML).toBe('');
+  });
+
+  it('a call reported while this screen is still asking for it is not incoming', () => {
+    const { run, live } = screen();
+    live.inflight['calls.start:{"policyNo":"P1","lang":"en"}'] = true;
+    run('liveCallEvent({callId:"C1",policyNo:"P1",event:"ringing",data:{}})');
+    expect(run('lcInvited()')).toEqual([]);
+  });
+
+  it('brings the card back when a declined call could not be stopped', async () => {
+    const { run, toasts } = screen({ stopFails: true });
+    run('liveCallEvent({callId:"C1",policyNo:"P1",event:"ringing",data:{}})');
+    await run('lcDecline("C1")');
+    expect(run('lcInvited().map(c=>c.id)')).toEqual(['C1']);
+    expect(toasts).toHaveLength(1);
   });
 
   it('accepting an unknown or ended call does nothing', () => {
