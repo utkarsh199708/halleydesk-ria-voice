@@ -168,16 +168,18 @@ session. None of this is written to the log or the Activity log.
 - The browser comes back with the same `state` that the cookie holds, within 10 minutes,
   and, when the identity service sends `iss`, it is the issuer.
 - The code is exchanged with the PKCE verifier that only this browser's cookie holds.
-- The id token is signed with RS256 by a key on the identity service's key list; no other
-  algorithm is accepted.
+- The id token is signed with RS256 by a key on the identity service's key list, and names
+  that key (`kid`); no other algorithm is accepted, and a token that names no key is
+  refused without the key list being read.
 - `iss` is `HD_SSO_ISSUER`, `aud` contains the client id, `azp` (when present) is the
   client id, `exp` has not passed, `iat` is not in the future, `nonce` is the one this
   sign-in started with.
 - `sub` and `sid` are present, `products` contains `ria-voice`, `tenant` is
   `HD_SSO_TENANT`, `roles` holds only known roles, a dealer has a dealer code, the email
   is present and confirmed.
-- The identity service's addresses in its discovery document are `https://` (or local
-  `http://`), and the document names the same issuer as the setting.
+- The discovery document names the same issuer as the setting and all four addresses Ria
+  Voice uses (authorization, token, key list and end-session), each `https://` (or local
+  `http://`). A document without an end-session address is refused.
 
 Every one of these has a test with a token or an answer that fails it
 (`test/server/hd-sso.test.ts`, `test/server/hd-routes.test.ts`). The tests run against a

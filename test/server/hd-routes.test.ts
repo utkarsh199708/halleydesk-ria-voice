@@ -36,7 +36,9 @@ interface World { app: FastifyInstance; db: PlatformDb; auth: Auth; hd?: HdSessi
 const open: World[] = [];
 afterEach(async () => { for (const w of open.splice(0)) await w.close(); });
 
-async function world(o: { on?: boolean; only?: boolean; publicUrl?: string } = {}): Promise<World> {
+/** `timeoutMs`: for each request to the stand-in; 5 seconds, so a busy machine does not fail a test that should pass.
+    Only the test of a service that never answers gives 300 ms. */
+async function world(o: { on?: boolean; only?: boolean; publicUrl?: string; timeoutMs?: number } = {}): Promise<World> {
   const on = o.on !== false;
   const db = await engines[0]!.open();
   const bus = createBus();
@@ -46,7 +48,7 @@ async function world(o: { on?: boolean; only?: boolean; publicUrl?: string } = {
   const auth = createAuth({ db, now: idp.now, record: runner.record, scrypt: FAST_SCRYPT, ...(on ? { shared: { only: !!o.only } } : {}) });
   const hd = on ? createHdSessions({
     db, auth, now: idp.now, record: runner.record, log: logger,
-    sso: createHdSso({ ...idp.settings, only: !!o.only, ...(o.publicUrl ? { publicUrl: o.publicUrl } : {}) }, { now: idp.now, timeoutMs: 300 }),
+    sso: createHdSso({ ...idp.settings, only: !!o.only, ...(o.publicUrl ? { publicUrl: o.publicUrl } : {}) }, { now: idp.now, timeoutMs: o.timeoutMs ?? 5000 }),
     nameOnTeam: async (name) => (await runner.read((store) => store.list('teamMember'))).some((m) => m.active && m.name.trim().toLowerCase() === name.trim().toLowerCase()),
   }) : undefined;
   const app = await createApp({
@@ -411,7 +413,7 @@ describe('the five-minute check', () => {
   });
 
   it('carries on when the identity service cannot be asked, tries again every 30 seconds at most, and stops after 10 minutes', async () => {
-    const w = await world();
+    const w = await world({ timeoutMs: 300 }); // one of the tries is a request that is never answered
     const session = await signIn(w, KIRAN);
     const dueAt = idp.clock.t + 5 * MIN;
     idp.instead.token = wrong.status(500);
