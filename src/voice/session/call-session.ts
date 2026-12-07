@@ -23,6 +23,7 @@ import { CallEnded, Ender, type EndReason } from './ender.js';
 import { Listener, type Utterance } from './listener.js';
 import { Player } from './player.js';
 import { Recorder } from './recorder.js';
+import { endpointPauseForPrompt } from './turn-timing.js';
 import { SESSION_DEFAULTS, type CallSessionOptions, type SessionTuning } from './types.js';
 import { heardWordPrefix, isBackchannel, isHoldRequest, realWordCount } from './caller-cues.js';
 
@@ -134,6 +135,7 @@ export class CallSession {
       onMachine: (why) => this.onMachine(why),
       onBlip: () => this.onBlip(),
     }, o.frameMs);
+    this.log.warn({ callId: o.callId }, 'Silero VAD is unavailable in this runtime; using the configured energy detector');
     this.langs.add(this.d.lang);
     const streamStt = o.stt as typeof o.stt & { openStream?: (format: AudioFormat, opts: { langHint?: LangCode; keyterms?: string[] }) => SpeechRecognitionStream };
     if (typeof streamStt.openStream === 'function') {
@@ -144,6 +146,7 @@ export class CallSession {
           const timing = { providerAtMs: event.atMs, speechStartedAtMs: event.speechStartedAtMs, at: this.sinceAnswer() };
           if (event.type === 'speech_start' || event.type === 'speech_end') {
             this.emit(event.type, timing);
+            if (event.type === 'speech_end' && this.stateNow === 'listening' && !this.streamGap) this.listener.endSpeech();
           } else if (event.type === 'partial' && this.stateNow === 'listening' && event.text.trim()) {
             this.emit('partial', { ...timing, text: event.text, lang: event.lang ?? this.d.lang,
               firstPartialMs: Math.max(0, Math.round(event.atMs - event.speechStartedAtMs)) });
@@ -219,6 +222,7 @@ export class CallSession {
   /* ---------- playing ---------- */
 
   private async playTurn(turn: Turn): Promise<void> {
+    this.listener.setEndPauseMs(endpointPauseForPrompt(this.turnEnglish, this.t));
     if (this.skipPlayback.has(turn)) {
       this.skipPlayback.delete(turn);
       return;

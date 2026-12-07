@@ -7,6 +7,12 @@ import type { ListenerTuning } from './listener.js';
 import type { SaveRecording } from './recorder.js';
 
 export interface SessionTuning extends ListenerTuning {
+  /** endpoint pause after a yes/no question; default 400 ms */
+  yesNoEndPauseMs: number;
+  /** endpoint pause after an open question; default 900 ms */
+  openQuestionEndPauseMs: number;
+  /** maximum pause between groups while collecting a number/address; default 2 s */
+  numberGroupPauseMs: number;
   /** audio queued at the carrier ahead of what is being heard */
   leadMs: number;
   /** longest wait for the carrier to confirm that a line has finished playing */
@@ -48,10 +54,15 @@ export interface SessionTuning extends ListenerTuning {
 }
 
 export const SESSION_DEFAULTS: SessionTuning = {
-  endPauseMs: 700,
+  endPauseMs: 600,
   maxUtteranceMs: 15_000,
   minSpeechMs: 250,
   bargeInMs: 300,
+  vadStartMs: 200,
+  vadPreRollMs: 250,
+  yesNoEndPauseMs: 400,
+  openQuestionEndPauseMs: 900,
+  numberGroupPauseMs: 2_000,
   machineStartMs: 3_000,
   machineGreetingMs: 5_000,
   beepWindowMs: 30_000,
