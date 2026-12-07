@@ -23,6 +23,7 @@ import { CallEnded, Ender, type EndReason } from './ender.js';
 import { Listener, type Utterance } from './listener.js';
 import { Player } from './player.js';
 import { Recorder } from './recorder.js';
+import { endpointPauseForPrompt } from './turn-timing.js';
 import { SESSION_DEFAULTS, type CallSessionOptions, type SessionTuning } from './types.js';
 
 /** a provider or the script engine failed; the call cannot go on */
@@ -106,6 +107,7 @@ export class CallSession {
       onMachine: (why) => this.onMachine(why),
       onBlip: () => this.onBlip(),
     }, o.frameMs);
+    this.log.warn({ callId: o.callId }, 'Silero VAD is unavailable in this runtime; using the configured energy detector');
     this.langs.add(this.d.lang);
     if (o.machineAtAnswer) this.machinePending = true;
   }
@@ -152,6 +154,7 @@ export class CallSession {
   /* ---------- playing ---------- */
 
   private async playTurn(turn: Turn): Promise<void> {
+    this.listener.setEndPauseMs(endpointPauseForPrompt(this.turnEnglish, this.t));
     // closing lines are always said in full
     this.bargeInNow = turn.bargeIn && !turn.end;
     this.interrupted = false;

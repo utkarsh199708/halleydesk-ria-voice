@@ -3,6 +3,7 @@
    to text); noise and short blips are dropped here. */
 import type { AudioFormat } from '../contracts.js';
 import { createVad, type Vad } from '../audio/index.js';
+import { convertAudio } from '../audio/convert.js';
 import type { Clock, TimerId } from '../runtime/clock.js';
 import { BeepDetector } from './machine.js';
 
@@ -34,6 +35,10 @@ export interface ListenerTuning {
   beepWindowMs: number;
   /** passed to the detector */
   vadThresholdDb?: number;
+  /** minimum time a candidate must stay active; defaults to 200 ms */
+  vadStartMs?: number;
+  /** audio retained before confirmed speech; defaults to 250 ms */
+  vadPreRollMs?: number;
 }
 
 export interface ListenerEvents {
@@ -46,26 +51,41 @@ export interface ListenerEvents {
 }
 
 export class Listener {
+  private static readonly analysisFormat: AudioFormat = { encoding: 'pcm16', sampleRate: 16000 };
+  private static readonly analysisFrameMs = 32;
   private vad: Vad;
   private beep: BeepDetector;
   private speechStartedAt: number | null = null;
   private confirmTimer: TimerId | null = null;
   private machineArmed = true;
   private answeredAt: number;
+  private vadBaseAt: number;
+  private activeEndPauseMs: number;
 
   constructor(private format: AudioFormat, private clock: Clock, private t: ListenerTuning, private ev: ListenerEvents, frameMs: number) {
+    this.vadBaseAt = clock.now();
+    this.activeEndPauseMs = t.endPauseMs;
     this.vad = createVad({
-      format,
-      frameMs: Math.min(20, frameMs),
+      format: Listener.analysisFormat,
+      frameMs: Listener.analysisFrameMs,
       hangMs: t.endPauseMs,
       maxUtteranceMs: t.maxUtteranceMs,
+      startMs: t.vadStartMs ?? 200,
+      preRollMs: t.vadPreRollMs ?? 250,
       ...(t.vadThresholdDb !== undefined ? { thresholdDb: t.vadThresholdDb } : {}),
     });
     this.beep = new BeepDetector({ format });
     this.answeredAt = clock.now();
+    void frameMs;
   }
 
   get speaking(): boolean { return this.vad.speaking; }
+
+  /** update endpointing at the next turn boundary without dropping buffered audio */
+  setEndPauseMs(ms: number): void {
+    this.vad.setHangMs(ms);
+    this.activeEndPauseMs = ms;
+  }
 
   /** the customer has been understood once: from now on a long utterance is just a long answer */
   disarmMachineChecks(): void { this.machineArmed = false; }
@@ -77,22 +97,24 @@ export class Listener {
       this.ev.onMachine('beep');
       return;
     }
-    for (const e of this.vad.push(frame)) {
+    const analysisFrame = convertAudio(frame, this.format, Listener.analysisFormat);
+    for (const e of this.vad.push(analysisFrame)) {
       if (e.type === 'speech_start') {
-        this.speechStartedAt = now;
+        this.speechStartedAt = this.vadBaseAt + e.atMs;
         if (this.confirmTimer !== null) this.clock.clearTimeout(this.confirmTimer);
+        const remaining = Math.max(0, this.t.bargeInMs - (now - this.speechStartedAt));
         this.confirmTimer = this.clock.setTimeout(() => {
           this.confirmTimer = null;
           if (this.vad.speaking) this.ev.onSpeech();
-        }, this.t.bargeInMs);
+        }, remaining);
       } else {
         const started = this.speechStartedAt ?? now;
         this.speechStartedAt = null;
         if (this.confirmTimer !== null) { this.clock.clearTimeout(this.confirmTimer); this.confirmTimer = null; }
         // speech runs from the confirmed start to the last loud frame
-        const speechMs = Math.max(0, now - started - (e.reason === 'silence' ? this.t.endPauseMs : 0));
+        const speechMs = Math.max(0, now - started - (e.reason === 'silence' ? this.activeEndPauseMs : 0));
         if (speechMs < this.t.minSpeechMs) { this.ev.onBlip(); continue; }
-        this.ev.onUtterance({ audio: e.audio, format: this.format, speechMs, startedAt: started, cut: e.reason === 'max_length' });
+        this.ev.onUtterance({ audio: e.audio, format: Listener.analysisFormat, speechMs, startedAt: started, cut: e.reason === 'max_length' });
       }
     }
     if (this.machineArmed && this.speechStartedAt !== null && this.speechStartedAt - this.answeredAt <= this.t.machineStartMs
@@ -105,6 +127,7 @@ export class Listener {
   /** drop whatever was heard so far (Ria starts listening afresh) */
   reset(): void {
     this.vad.reset();
+    this.vadBaseAt = this.clock.now();
     this.speechStartedAt = null;
     if (this.confirmTimer !== null) { this.clock.clearTimeout(this.confirmTimer); this.confirmTimer = null; }
   }
