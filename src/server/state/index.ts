@@ -24,7 +24,7 @@ import { timeline } from '../../core/calls/cadence.js';
 import { inComparisonGroup } from '../../core/calls/holdout.js';
 import { payable } from '../../core/calls/book.js';
 import { computeBook } from '../../core/dashboard/index.js';
-import { renewalScore, scoreSummary, scoreOrder, type RenewalScore } from '../../core/scoring/index.js';
+import { renewalScore, scoreSummary, scoreOrder, speedToLeadBonus, leadAgeMinutes, type RenewalScore } from '../../core/scoring/index.js';
 import { callChecks, hasException } from '../../core/compliance/checks.js';
 import { consentOf, consentRegister } from '../../core/compliance/consent.js';
 import { complianceStatus } from '../../core/compliance/status.js';
@@ -130,7 +130,9 @@ const scoreCache = new Map<string, { head: string; sig: string; score: RenewalSc
 function scoreKeeper(rules: Rules, now: Date) {
   const head = istDate(now) + '|' + JSON.stringify(rules);
   return (p: Policy, c: { now: Date; rules: Rules; calls: readonly CallRecord[] }): RenewalScore => {
-    const sig = JSON.stringify(p) + (c.calls.length ? '|' + JSON.stringify(c.calls) : '');
+    /* a new lead's estimate also changes by the minute: the bonus ends five minutes after arrival (RR-221) */
+    const fresh = speedToLeadBonus(p, now) ? '|new ' + Math.round(leadAgeMinutes(p, now) ?? 0) : '';
+    const sig = JSON.stringify(p) + (c.calls.length ? '|' + JSON.stringify(c.calls) : '') + fresh;
     const hit = scoreCache.get(p.no);
     if (hit && hit.head === head && hit.sig === sig) return hit.score;
     const score = renewalScore(p, { ...c, now, rules });

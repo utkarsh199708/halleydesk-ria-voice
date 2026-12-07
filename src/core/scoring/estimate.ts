@@ -180,6 +180,11 @@ export function speedToLeadBonus(p: Policy, now: Date): number {
   return age !== null && age >= 0 && age < SPEED_TO_LEAD_WINDOW_MINUTES ? SPEED_TO_LEAD_BONUS_PP : 0;
 }
 
+/** an estimate with the bonus on it: never above 99%, and never lower than without it */
+function withBonus(prob: number, bonus: number): number {
+  return bonus ? Math.max(prob, Math.min(0.99, prob + bonus / 100)) : prob;
+}
+
 /** The suggested handling: one fixed rule, the same words as the demo. */
 export function suggestedHandling(p: Policy, c: EstimateContext, s: { scored: boolean; reason?: string; bandKey?: string }): Handling {
   const ria = c.rules.agentName || 'Ria';
@@ -215,7 +220,7 @@ export function renewalScore(p: Policy, c: EstimateContext): RenewalScore {
   });
   /* speed to lead (RR-221): +15 points within five minutes of arrival, capped below certainty */
   const bonus = speedToLeadBonus(p, c.now);
-  const prob = bonus ? Math.min(0.99, r.prob + bonus / 100) : r.prob;
+  const prob = withBonus(r.prob, bonus);
   if (bonus) {
     const age = leadAgeMinutes(p, c.now) ?? 0;
     factors.push({
@@ -243,7 +248,8 @@ export function callHelp(p: Policy, c: EstimateContext, sc: RenewalScore): CallH
   if (noCallReason(p, c.rules, c.now, c.calls.filter((x) => x.policyNo === p.no))) return null;
   if (sc.inputs.call_answered === 1) return { pp: 0, premium: 0, prob: sc.prob, reached: true };
   const alt: ScoreInputs = { ...sc.inputs, call_answered: 1, declined_on_call: 0, calls_attempted: (Number(sc.inputs.calls_attempted) || 0) + 1 };
-  const gain = Math.max(0, scoreInputs(alt, c.model ?? SCORE_MODEL).prob - sc.prob);
+  /* the bonus is on both sides, or it would be counted against what the call adds (RR-221) */
+  const gain = Math.max(0, withBonus(scoreInputs(alt, c.model ?? SCORE_MODEL).prob, speedToLeadBonus(p, c.now)) - sc.prob);
   return { pp: gain * 100, premium: gain * payable(p), prob: sc.prob + gain, reached: false };
 }
 

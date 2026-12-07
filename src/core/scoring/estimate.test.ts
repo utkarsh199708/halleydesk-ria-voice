@@ -91,6 +91,16 @@ describe('renewal estimate for a policy', () => {
     expect(fresh.prob).toBeCloseTo(Math.min(0.99, stale.prob + 0.15), 12);
     expect(fresh.pct).toBe(Math.round(fresh.prob * 100));
   });
+  it('does not count the new-lead bonus against what a call adds (RR-221)', () => {
+    const at = (minsAgo: number): string => new Date(NOW.getTime() - minsAgo * 60000).toISOString();
+    const stale = renewalScore(policy('P-1', { addedAt: at(60) }), ctx());
+    const fresh = renewalScore(policy('P-1', { addedAt: at(2) }), ctx());
+    if (!stale.scored || !fresh.scored || !stale.callHelp || !fresh.callHelp) throw new Error('not scored or not callable');
+    expect(stale.callHelp.pp).toBeGreaterThan(0);
+    /* the same call, 15 points higher on both sides, short of the 99% ceiling */
+    expect(fresh.callHelp.prob).toBeCloseTo(Math.min(0.99, stale.callHelp.prob + 0.15), 10);
+    expect(fresh.callHelp.pp).toBeGreaterThan(0);
+  });
   it('rings new leads first in the call queue', () => {
     const at = (minsAgo: number): string => new Date(NOW.getTime() - minsAgo * 60000).toISOString();
     const big = policy('P-BIG', { renewal: 40000, last: 39000, addedAt: at(60) });
