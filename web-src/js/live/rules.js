@@ -137,6 +137,7 @@ function renderRules() {
   const me = currentUser();
   const days = CONFIG.cadenceDays.slice().sort((a, b) => b - a);
   const m = moneyRules();
+  const facts = CONFIG.facts || { company: '', plans: '', offerTerms: '', neverPromise: '' };
   const most = CONFIG.cadenceDays.length * CONFIG.maxAttempts;
   const insKeys = Object.keys(CONFIG.insurers);
   const people = (S.team || []).filter(x => x.role !== 'admin').map(x => x.name);
@@ -188,6 +189,16 @@ function renderRules() {
         '<label class="sr-only" for="ruBroker">Broker name</label><input class="search ru-text" id="ruBroker" type="text" maxlength="48" value="' + esc(CONFIG.brokerName) + '"' + dis + '>') +
       ruRow('Insurer names', 'The insurers your list names. Change a name here if the file uses a short code.',
         '<div class="ru-names">' + insKeys.map((k, i) => '<label class="sr-only" for="ruIns' + esc(k) + '">Insurer ' + (i + 1) + ' of ' + insKeys.length + '</label><input class="search ru-text" id="ruIns' + esc(k) + '" data-rule-ins="' + esc(k) + '" type="text" maxlength="48" value="' + esc(CONFIG.insurers[k]) + '"' + dis + '>').join('') + '</div>') +
+    '</section>' +
+    '<section class="ru-sec" id="ruFacts"><h2>Fact sheet</h2><p class="ru-note">What ' + esc(CONFIG.agentVoiceName) + ' may claim about the broker. She quotes only these facts and the figures from the call data, so write them as she should say them.</p>' +
+      ruRow('Company', 'The company as she names it, for example the licence and line of business.',
+        '<label class="sr-only" for="ruFactCompany">Company</label><input class="search ru-text" id="ruFactCompany" data-rule-fact="company" type="text" maxlength="2000" value="' + esc(facts.company || '') + '"' + dis + '>') +
+      ruRow('Plans', 'Which plans and insurers are offered.',
+        '<label class="sr-only" for="ruFactPlans">Plans</label><input class="search ru-text" id="ruFactPlans" data-rule-fact="plans" type="text" maxlength="2000" value="' + esc(facts.plans || '') + '"' + dis + '>') +
+      ruRow('Offer terms', 'Prices, discounts and payment: payment is by link only.',
+        '<label class="sr-only" for="ruFactOffer">Offer terms</label><input class="search ru-text" id="ruFactOffer" data-rule-fact="offerTerms" type="text" maxlength="2000" value="' + esc(facts.offerTerms || '') + '"' + dis + '>') +
+      ruRow('Never promise', 'What she must never promise, for example same-day policy issue.',
+        '<label class="sr-only" for="ruFactNever">Never promise</label><input class="search ru-text" id="ruFactNever" data-rule-fact="neverPromise" type="text" maxlength="2000" value="' + esc(facts.neverPromise || '') + '"' + dis + '>') +
     '</section>' +
     ruLanguages(admin) + ruPilot(admin) + (can('team') ? ruTeamSection() : '') +
     '<section class="ru-sec"><h2>Always on</h2><p class="ru-note">These protect the customer and the broker. They cannot be switched off.</p>' +
@@ -275,6 +286,7 @@ document.addEventListener('change', e => {
   if (t.id === 'ruBroker') { ruPatch({ brokerName: t.value }, t, 'Broker name saved.'); return; }
   if (/^ruMoney/.test(t.id)) { ruPatch(ruMoneyPatch(t.id, t.value), t, 'Saved. The dashboard uses your figure.'); return; }
   if (t.dataset && t.dataset.ruleIns) { const ins = {}; ins[t.dataset.ruleIns] = t.value; ruPatch({ insurers: ins }, t); return; }
+  if (t.dataset && t.dataset.ruleFact) { const f = Object.assign({}, CONFIG.facts || {}); f[t.dataset.ruleFact] = t.value; ruPatch({ facts: f }, t, 'Fact saved.'); return; }
   if (t.dataset && t.dataset.rulangon) {
     const code = t.dataset.rulangon, cur = (CONFIG.languages.enabled || []).slice(), i = cur.indexOf(code);
     if (t.checked && i < 0) cur.push(code); if (!t.checked && i >= 0) cur.splice(i, 1);
