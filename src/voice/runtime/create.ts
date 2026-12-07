@@ -62,6 +62,9 @@ export function createNativeVoice(config: NativeVoiceConfig, deps: NativeVoiceDe
   });
   const runtime = new NativeVoiceRuntime({
     carrier, voice: deps.voice, stt: deps.stt, nlu: deps.nlu, createDialogue: deps.createDialogue, clock,
+    // the greeting is rendered from a throwaway preview while the phone rings, so its audio is
+    // ready at answer (RR-223); the call's own dialogue is still built only once audio connects
+    previewGreeting: (input) => deps.createDialogue(input).start().say,
     callerId: config.callerId ?? '', maxConcurrentCalls: config.maxConcurrentCalls,
     session: { maxCallMs: maxCallMin * 60_000, ...config.session },
     ...(config.ringSec ? { ringSec: config.ringSec } : {}),
@@ -74,6 +77,9 @@ export function createNativeVoice(config: NativeVoiceConfig, deps: NativeVoiceDe
 }
 
 export interface CheckItem { part: string; ok: boolean; detail: string }
+
+/** what the person placing the call is asked to use (RR-232): shown at start-up and on the Live call screen */
+export const HEADSET_NOTE = 'Ria\u2019s voice is level-normalised. For the clearest call, use a wired headset and keep speakerphone off.';
 
 /** a 1600-series number as written in India: 1600 followed by six digits, with or without +91 or a leading 0 */
 export function looksLike1600(n: string): boolean {
@@ -107,6 +113,7 @@ export function voiceSelfCheck(config: Partial<NativeVoiceConfig>, deps: {
   out.push(deps.model ? { part: 'Language model', ok: true, detail: deps.model.name + ' is set; it is asked only when the rules cannot decide.' }
     : { part: 'Language model', ok: true, detail: 'Not connected. Answers the rules cannot place are treated as unclear.' });
   if (config.recordCalls) out.push({ part: 'Recording', ok: true, detail: 'Calls are recorded. Ria says so at the start of every call.' });
+  out.push({ part: 'Listening setup', ok: true, detail: HEADSET_NOTE });
   out.push({ part: 'Calls at once', ok: (config.maxConcurrentCalls ?? 0) > 0, detail: 'Up to ' + (config.maxConcurrentCalls ?? 0) + ' calls at the same time.' });
   return out;
 }

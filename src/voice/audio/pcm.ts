@@ -54,6 +54,37 @@ export function rmsDb(audio: Buffer, format: AudioFormat): number {
   return levelToDb(rms(audio, format));
 }
 
+/** peak sample magnitude, 0 (silence) to 1 (full scale) */
+export function peak(audio: Buffer, format: AudioFormat): number {
+  const s = toSamples(audio, format);
+  let top = 0;
+  for (let i = 0; i < s.length; i++) top = Math.max(top, Math.abs(s[i]));
+  return top / 32768;
+}
+
+/** peak of one provider clip, so every line plays at the same level (RR-232) */
+export const OUTPUT_TARGET_PEAK = 0.89; // -1 dBFS: clear of clipping after mu-law encoding
+
+/** scale samples so their peak lands on targetPeak; silence passes through unchanged */
+export function normalizeSamples(samples: Int16Array, targetPeak = OUTPUT_TARGET_PEAK): Int16Array {
+  let top = 0;
+  for (let i = 0; i < samples.length; i++) top = Math.max(top, Math.abs(samples[i]));
+  if (top === 0) return samples.slice();
+  const peakNow = top / 32768;
+  if (Math.abs(peakNow - targetPeak) <= targetPeak * 0.01) return samples.slice();
+  const gain = (targetPeak * 32768) / top;
+  const out = new Int16Array(samples.length);
+  for (let i = 0; i < samples.length; i++) {
+    out[i] = Math.max(-32768, Math.min(32767, Math.round(samples[i] * gain)));
+  }
+  return out;
+}
+
+/** PCM16 bytes in, the same length out, peak-normalised (a copy; the input is untouched) */
+export function normalizePcm16(pcm: Buffer, targetPeak = OUTPUT_TARGET_PEAK): Buffer {
+  return samplesToPcm16(normalizeSamples(pcm16ToSamples(pcm), targetPeak));
+}
+
 export function levelToDb(level: number): number {
   return level <= 1e-5 ? -100 : 20 * Math.log10(level);
 }
