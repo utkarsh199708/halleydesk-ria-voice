@@ -543,6 +543,17 @@ describe('POST /auth/hd/backchannel-logout', () => {
     expect((await me(w, session)).statusCode).toBe(200);
     expect(w.logs.join('')).toMatch(/a logout token was refused/);
   });
+
+  it('answers 503 to a stream of made-up tokens while the key list cannot be read, and asks for the list once', async () => {
+    const w = await world();
+    idp.instead.keys = wrong.status(502, '<html>Bad gateway</html>');
+    const before = idp.count('keys');
+    for (let i = 0; i < 20; i++) {
+      const r = await post(w, 'logout_token=' + await idp.logoutToken({}, { key: 'other', kid: 'junk-' + i }));
+      expect(r.statusCode, 'token ' + i).toBe(503);
+    }
+    expect(idp.count('keys') - before).toBe(1);
+  });
 });
 
 describe('GET /auth/hd/logout', () => {

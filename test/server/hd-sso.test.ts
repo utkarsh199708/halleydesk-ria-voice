@@ -369,6 +369,34 @@ describe('finish', () => {
     expect((await signIn(sso)).identity.sub).toBe('sub-asha');
     expect(idp.count('keys')).toBe(1);
   });
+
+  // the reference helper's test_a_key_list_that_cannot_be_read_is_not_asked_for_again_at_once (sdk/python/tests/test_with_fake.py)
+  it('does not ask again at once for a key list that could not be read', async () => {
+    const s = await signIn(helper());
+    const fresh = helper();
+    idp.instead.keys = wrong.status(200, '<html>bad gateway</html>');
+    const before = idp.count('keys');
+    for (let i = 0; i < 5; i++) {
+      const e = await failure(fresh.verifyLogoutToken(await idp.logoutToken({ sub: s.identity.sub, sid: s.identity.sid })));
+      expect(e, 'token ' + i).toBeInstanceOf(SsoError);
+      expect((e as Error).message, 'token ' + i).toMatch(/key list request was not answered with a JSON object/); // the last trouble, said again
+    }
+    expect(idp.count('keys') - before).toBe(1);
+    // also when the list was read once and is now out of date
+    delete idp.instead.keys;
+    idp.clock.advance(10_000);
+    expect(await fresh.verifyLogoutToken(await idp.logoutToken())).toEqual({ sub: 'sub-asha', sid: 'sid-1' });
+    expect(idp.count('keys') - before).toBe(2);
+    idp.clock.advance(61 * 60_000);
+    idp.instead.keys = wrong.status(503);
+    for (let i = 0; i < 5; i++) expect(await failure(fresh.verifyLogoutToken(await idp.logoutToken())), 'stale ' + i).toBeInstanceOf(SsoError);
+    expect(idp.count('keys') - before).toBe(3);
+    // ten seconds on it is asked for again, and works when the service does
+    delete idp.instead.keys;
+    idp.clock.advance(10_000);
+    expect(await fresh.verifyLogoutToken(await idp.logoutToken())).toEqual({ sub: 'sub-asha', sid: 'sid-1' });
+    expect(idp.count('keys') - before).toBe(4);
+  });
 });
 
 describe('refresh', () => {

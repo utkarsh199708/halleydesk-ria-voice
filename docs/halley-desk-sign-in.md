@@ -155,7 +155,7 @@ their account must match by email or already be linked.
 | Time to finish a sign-in at the identity service | 10 minutes from "Sign in with Halley Desk". |
 | Clock difference allowed in tokens | 30 seconds. |
 | Logout tokens | Accepted when issued within the last 5 minutes. |
-| The identity service's description of itself (discovery) and its key list | Kept for 1 hour. The key list is read again, at most once in 10 seconds, when a token is signed with a key that is not on it. |
+| The identity service's description of itself (discovery) and its key list | Kept for 1 hour. The key list is read again when a token is signed with a key that is not on it, or when it could not be read, but never more often than once in 10 seconds, whether the last read worked or not: tokens that anyone can send do not become a stream of requests to the identity service. Within those 10 seconds a token that needs the list is answered as "could not be checked" (`503` on the back-channel logout route). |
 | Each request to the identity service | 10 seconds, 1 MB, redirects are not followed. |
 
 What is stored for a shared session, in the `sessions` table: the person's `sub` and

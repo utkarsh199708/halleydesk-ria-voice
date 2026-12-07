@@ -361,20 +361,35 @@ export function createHdSso(settings: HdSsoSettings, o: HdSsoOptions = {}): HdSs
 
   let keys: { set: ReturnType<typeof createLocalJWKSet>; at: number } | undefined;
   let keysAskedAt = -Infinity;
+  /** why the last read of the key list failed; cleared when a read works */
+  let keysTrouble: string | undefined;
   let readingKeys: Promise<NonNullable<typeof keys>> | undefined;
+  /** Read the key list. It is never asked for more often than every 10 seconds, whether the last read worked or not:
+      a token from anyone can make the product look for a key, so a key list that cannot be read must not turn a
+      stream of such tokens into a stream of requests to the identity service. Within the 10 seconds the last
+      trouble is reported again as SsoError. */
   function readKeys(): Promise<NonNullable<typeof keys>> {
-    readingKeys ??= (async () => {
+    if (readingKeys) return readingKeys;
+    if (now().getTime() - keysAskedAt < KEY_LIST_REREAD_MS) {
+      return Promise.reject(new SsoError(keysTrouble ?? 'the key list was read less than 10 seconds ago'));
+    }
+    keysAskedAt = now().getTime();
+    const reading = (async () => {
       try {
-        keysAskedAt = now().getTime();
         const doc = await askJson((await discovery()).keys, 'the key list request');
         const list = Array.isArray(doc.keys) ? doc.keys.filter((k) => isObject(k) && k.kty === 'RSA' && (k.use === undefined || k.use === 'sig')).slice(0, 50) : [];
         if (!list.length) throw new SsoError('the key list holds no RSA signing key');
         try { keys = { set: createLocalJWKSet({ keys: list } as JSONWebKeySet), at: now().getTime() }; }
         catch { throw new SsoError('the key list could not be read'); }
+        keysTrouble = undefined;
         return keys;
+      } catch (err) {
+        keysTrouble = err instanceof SsoError ? err.message : 'the key list could not be read';
+        throw err;
       } finally { readingKeys = undefined; }
     })();
-    return readingKeys;
+    readingKeys = reading;
+    return reading;
   }
   const keyList = () => (keys && now().getTime() - keys.at < DISCOVERY_KEPT_MS ? Promise.resolve(keys) : readKeys());
 
