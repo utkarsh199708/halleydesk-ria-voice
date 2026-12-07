@@ -234,7 +234,7 @@ class ScriptDialogue implements Dialogue {
   private doSilence(): Turn {
     const p = this.live();
     this.silenceN++;
-    if (this.silenceN === 1) return this.turn([{ key: 'silence1' }], p);
+    if (this.silenceN <= 2) return this.turn([{ key: 'silence1' }], p);
     this.note('No response from the customer', 'warn');
     return this.end([{ key: 'silenceEnd' }], this.customerSpoke ? 'call_failed' : 'no_answer_voicemail');
   }
@@ -547,6 +547,7 @@ class ScriptDialogue implements Dialogue {
     this.log.push({ t: 'line', who: 'cust', text, heard: label, lang: this.lang, intent: o.id });
     this.r.intents.push(label);
     this.customerSpoke = true;
+    this.silenceN = 0;
   }
 
   private render(pack: LangPack, s: Step): SpokenLine {
