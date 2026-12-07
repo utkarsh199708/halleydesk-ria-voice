@@ -50,6 +50,12 @@ describe('what each answer means', () => {
     expect(problemFields(JSON.stringify({ error: 'invalid_event', problems: [{ field: 'data.policy_key', problem: 'must be 64 hex characters, got DM-T-0001' }, { field: 'occurred_at', problem: 'x' }] }))).toEqual(['data.policy_key', 'occurred_at']);
     expect(problemFields(JSON.stringify({ errors: { 'data.reason': ['not allowed'], tenant_id: 'bad' } }))).toEqual(['data.reason', 'tenant_id']);
     expect(problemFields(JSON.stringify({ problems: ['data.channel', 'a whole sentence about the customer Sample Customer One'] }))).toEqual(['data.channel']);
+    // the real collector's answer (hd_collector/api.py and events.py): one line per problem, the field before the first ":"
+    expect(problemFields('{"error":"invalid_event","problems":["data.policy_key: does not match the schema (pattern)"]}')).toEqual(['data.policy_key']);
+    expect(problemFields(JSON.stringify({ error: 'invalid_event', problems: [
+      'data.end_date: not a real date', 'data: unknown field(s) not allowed: name, phone', '(event): event_id is required',
+      'the customer Sample Customer One: on 9000000001', 'data.reason: does not match the schema (enum)',
+    ] }))).toEqual(['data.end_date', 'data', 'data.reason']);
     expect(problemFields('<html>Bad gateway</html>')).toEqual([]);
     expect(problemFields('')).toEqual([]);
   });

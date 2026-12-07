@@ -39,7 +39,7 @@ With `HD_EVENTS=off` the runner gives commands no `ctx.outcome` at all, the outb
 | 201 | Accepted | `delivered` |
 | 200 | The collector already has this event with this content | `delivered` |
 | 409 | Same id, other content | `failed`, never sent again |
-| 422 | Malformed | `failed`, never sent again. The field names the answer lists are kept in the row's note and the log. |
+| 422 | Malformed | `failed`, never sent again. The field names the answer lists are kept in the row's note and the log (see "The 422 answer" below). |
 | 403 | Refused for this credential or tenant | `failed`, never sent again |
 | 401, any 5xx, no answer in 5 seconds, no connection | Try again later | stays `pending`, with one more attempt counted |
 | Anything else (a redirect, 404, 429, another 4xx) | Not in the contract; treated as "try again later" | stays `pending` |
@@ -49,6 +49,10 @@ The wait before the next try grows: 30 seconds, 1, 2, 5, 10, 20 and 40 minutes, 
 When an event has to wait, the pass ends there, so a collector that is down gets one request per pass and not one per waiting event. After an outage, events can therefore arrive out of order; each carries `occurred_at`.
 
 Redirects are not followed, so the event and the credential never go to another address. Logs carry the event name, its id and the answer code. They never carry an event body or the credential.
+
+### The 422 answer
+
+The collector lists each problem as one line that starts with the field, for example `{"error":"invalid_event","problems":["data.policy_key: does not match the schema (pattern)"]}` (checked against the real collector). Of each line the sender keeps only the text before the first `:`, and only when it is a short plain name (letters, digits and `_ . [ ] -`, at most 64): here `data.policy_key`. The rest of the line, and any line that does not start with such a name, is dropped, so no value or sentence reaches the row's note or the log. Names under `errors`, `fields` or `details` are read the same way.
 
 ## The envelope
 
@@ -177,7 +181,7 @@ The same fact therefore has the same id however often and whenever it is stated.
 ## What was not checked
 
 - **The real collector.** Nothing here has been run against it. The stand-in in the tests was written from the ticket's text, so a misreading of the contract would be shared by the code and the stand-in. Before turning this on for a real tenant, send a few events to the real collector and read its answers.
-- **The 422 answer's shape.** The contract says the body lists problems by field name. The sender looks for field names under `problems`, `errors`, `fields` or `details`. If the real shape differs, the event is still marked failed with the code; only the field names would be missing from the note.
+- **A 422 answer of another shape** than the real collector's today. The event is still marked failed with the code; only the field names would be missing from the note.
 - **The namespace of the event id.** The contract asks for "a fixed namespace" and gives none, so this product uses its own constant. If the platform expects one shared namespace, change `EVENT_ID_NAMESPACE` in `src/server/hd-events/contract.ts` before the first real event is sent, not after.
 - **`days_after_end_date` before the end date.** Left out, as said above. If the collector accepts numbers below zero and wants them, that is a one-line change.
 - **`renewal.completed` after `renewal.closed`.** A customer handed to a person (closed with `handed_to_person`) can still pay later through the link from a call. The product then sends `renewal.completed` with `person_involved` true. Whether the collector accepts a completion after a close was not checked.
