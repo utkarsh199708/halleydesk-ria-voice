@@ -1,0 +1,9 @@
+/* Ria Voice's own adjustments for the Halley Desk top bar (topbar.css, copied unchanged beside this file).
+   Loaded only when the bar is drawn, that is for a person signed in through the shared sign-in, so nothing
+   here touches the page otherwise. --rv-hd-bar-h is the bar's height, kept up to date by web-src/js/live/topbar.js.
+   On a wide screen the rail is as tall as the window; with the bar above it, it is shorter by the bar, so the
+   page does not scroll for the bar alone. The rail's column keeps the rail's colour below it when the page scrolls. */
+@media (min-width:1001px){
+  body.rv-hd-bar .app{min-height:calc(100vh - var(--rv-hd-bar-h,0px));background:linear-gradient(to right,var(--plum-deep) var(--rail),transparent var(--rail))}
+  body.rv-hd-bar .rail{height:calc(100vh - var(--rv-hd-bar-h,0px))}
+}

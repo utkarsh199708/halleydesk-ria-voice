@@ -125,9 +125,17 @@ function ruStopSection(admin) {
 const HOLDOUT_CHOICES = [0, 10, 20, 30, 50];
 function ruPilot(admin) {
   const v = Number(CONFIG.holdoutPct) || 0, n = S.policies.filter(p => p.holdout).length;
+  /* With outcome events on, a policy's group is reported to the Halley Desk dashboard once, when it is final; these
+     two are empty with outcome events off, and the screen is then as it always was. */
+  const mine = p => p.assignment && p.assignment.endDate === p.expiry;
+  const waiting = S.policies.filter(p => mine(p) && p.assignment.group === null).length;
+  const reported = S.policies.some(p => mine(p) && p.assignment.group);
   return '<section class="ru-sec" id="ruPilot"><h2>Pilot measurement</h2>' + ruRow('Comparison group', 'A share of the list that Ria does not call, picked evenly by policy number, so a pilot can be judged against customers your desk handles as usual. Both groups are counted the same way on the dashboard: a renewal that is paid.' +
-    (v ? ' Now ' + n + (n === 1 ? ' policy is' : ' policies are') + ' in the comparison group.' : ''),
-    '<label class="sr-only" for="ruHoldout">Comparison group share</label><select id="ruHoldout"' + (admin ? '' : ' disabled') + '>' + HOLDOUT_CHOICES.map(c => '<option value="' + c + '"' + (c === v ? ' selected' : '') + '>' + (c ? c + '% of the list' : 'None') + '</option>').join('') + '</select>') + '</section>';
+    (v || n ? ' Now ' + n + (n === 1 ? ' policy is' : ' policies are') + ' in the comparison group.' : '') +
+    (reported ? ' A policy already counted on the Halley Desk dashboard keeps its group when the share changes; a new share applies to the policies not counted yet.' : '') +
+    (waiting ? ' ' + waiting + (waiting === 1 ? ' policy waits' : ' policies wait') + ' to be counted on the Halley Desk dashboard until the share is confirmed, or until Ria first calls them. Confirm the share, even None, so that every policy on the list is counted.' : ''),
+    '<label class="sr-only" for="ruHoldout">Comparison group share</label><select id="ruHoldout"' + (admin ? '' : ' disabled') + '>' + HOLDOUT_CHOICES.map(c => '<option value="' + c + '"' + (c === v ? ' selected' : '') + '>' + (c ? c + '% of the list' : 'None') + '</option>').join('') + '</select>' +
+    (waiting && admin ? ' <button type="button" class="btn btn-sm" id="ruHoldoutConfirm">Confirm the share</button>' : '')) + '</section>';
 }
 
 function renderRules() {
@@ -261,6 +269,7 @@ document.addEventListener('click', e => {
       cmd('rules.update', { callingPaused: true, callingPausedReason: why }, { el: t, keepTyped: 'ruStopWhy', ok: 'All calling is stopped.' }); break; }
     case 'ruResume': cmd('rules.update', { callingPaused: false }, { el: t, ok: 'Calling has started again.' }); break;
     case 'ruReset': cmd('rules.restoreDefaults', {}, { el: t, ok: 'Rules restored to their defaults. Your figures are kept.' }); break;
+    case 'ruHoldoutConfirm': cmd('pilot.setComparisonGroup', { pct: Number(CONFIG.holdoutPct) || 0 }, { el: t, ok: 'Share confirmed. Every policy on the list is now counted in its group.' }); break;
   }
 });
 document.addEventListener('change', e => {

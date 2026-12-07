@@ -17,6 +17,8 @@
 .si-in{width:100%;min-width:0;height:40px;font-size:var(--t-base)}
 .si-go{margin-top:var(--s-4);height:40px;font-size:var(--t-base)}
 .si-out{align-self:flex-start;margin-top:var(--s-2)}
+a.si-go{text-decoration:none;margin-top:0}
+.si-or{margin:var(--s-4) 0 0}
 .si-help{margin:var(--s-4) 0 0;max-width:44ch}
 @media (max-width:760px){
   .si,.si-box{grid-template-columns:1fr}
