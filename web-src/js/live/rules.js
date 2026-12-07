@@ -190,7 +190,7 @@ function renderRules() {
       ruRow('Insurer names', 'The insurers your list names. Change a name here if the file uses a short code.',
         '<div class="ru-names">' + insKeys.map((k, i) => '<label class="sr-only" for="ruIns' + esc(k) + '">Insurer ' + (i + 1) + ' of ' + insKeys.length + '</label><input class="search ru-text" id="ruIns' + esc(k) + '" data-rule-ins="' + esc(k) + '" type="text" maxlength="48" value="' + esc(CONFIG.insurers[k]) + '"' + dis + '>').join('') + '</div>') +
     '</section>' +
-    '<section class="ru-sec" id="ruFacts"><h2>Fact sheet</h2><p class="ru-note">What ' + esc(CONFIG.agentVoiceName) + ' may claim about the broker. She quotes only these facts and the figures from the call data, so write them as she should say them.</p>' +
+    '<section class="ru-sec" id="ruFacts"><h2>Fact sheet</h2><p class="ru-note">What ' + esc(CONFIG.agentVoiceName) + ' may claim about the broker, kept here for your records. Calls do not read it yet: what she says still comes from the approved script and the call data.</p>' +
       ruRow('Company', 'The company as she names it, for example the licence and line of business.',
         '<label class="sr-only" for="ruFactCompany">Company</label><input class="search ru-text" id="ruFactCompany" data-rule-fact="company" type="text" maxlength="2000" value="' + esc(facts.company || '') + '"' + dis + '>') +
       ruRow('Plans', 'Which plans and insurers are offered.',

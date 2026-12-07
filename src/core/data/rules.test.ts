@@ -99,8 +99,18 @@ describe('fact sheet (RR-217)', () => {
   it('edits each field and trims spacing', () => {
     const r = tryPatch({ facts: { company: '  Acme Brokers,\nIRDAI 123  ', plans: 'Motor renewals', offerTerms: '', neverPromise: 'Same-day issue' } });
     expect(r.facts).toEqual({ company: 'Acme Brokers, IRDAI 123', plans: 'Motor renewals', offerTerms: '', neverPromise: 'Same-day issue' });
-    expect(rulesChanged(r)).toBe(true);
-    expect(rulesChanged(defaultRules())).toBe(false);
+    /* "Restore defaults" keeps the fact sheet, so filling it in is not a change from the defaults */
+    expect(rulesChanged(r)).toBe(false);
+  });
+  it('saves and logs an edit past the part of a long fact the log shows', async () => {
+    const store = new MemoryStore();
+    const t = makeCtx({ now: NOW, store });
+    const long = 'Acme '.repeat(30);
+    await rulesUpdate.run(t.ctx, { facts: { company: long + 'licence 123' } });
+    const r = await rulesUpdate.run(t.ctx, { facts: { company: long + 'licence 456' } });
+    expect(r.changed).toHaveLength(1);
+    expect(r.changed[0]).toMatch(/^Company facts changed further on/);
+    expect((await store.rules()).facts.company).toBe(long + 'licence 456');
   });
   it('refuses over-long fields and unknown fact keys', () => {
     refused({ facts: { company: 'x'.repeat(2001) } }, /under 2000 characters/);

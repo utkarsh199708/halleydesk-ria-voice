@@ -236,10 +236,16 @@ export function ruleDiff(a: Rules, b: Rules): string[] {
   /* rules stored before the fact sheet existed carry no facts: read them as empty */
   const af = a.facts ?? { company: '', plans: '', offerTerms: '', neverPromise: '' };
   const bf = b.facts ?? { company: '', plans: '', offerTerms: '', neverPromise: '' };
-  add('Company facts', factWords(af.company), factWords(bf.company));
-  add('Plans facts', factWords(af.plans), factWords(bf.plans));
-  add('Offer-terms facts', factWords(af.offerTerms), factWords(bf.offerTerms));
-  add('Never-promise facts', factWords(af.neverPromise), factWords(bf.neverPromise));
+  /* compared in full, not as the cut words: a change past the cut must still be saved and logged */
+  const fact = (label: string, x = '', y = ''): void => {
+    if (x === y) return;
+    const was = factWords(x), now = factWords(y);
+    out.push(was === now ? label + ' changed further on in the text beginning ' + now : label + ' changed from ' + was + ' to ' + now);
+  };
+  fact('Company facts', af.company, bf.company);
+  fact('Plans facts', af.plans, bf.plans);
+  fact('Offer-terms facts', af.offerTerms, bf.offerTerms);
+  fact('Never-promise facts', af.neverPromise, bf.neverPromise);
   return out;
 }
 
@@ -282,14 +288,13 @@ export function restoredRules(cur: Rules, team: readonly string[]): Rules {
   return next;
 }
 
-/** True when any rule differs from the defaults (the broker's figures do not count), or a comparison group is set. */
+/** True when any rule differs from the defaults (the broker's figures and fact sheet do not count), or a comparison group is set. */
 export function rulesChanged(r: Rules): boolean {
   const d = defaultRules();
   const pick = (x: Rules): unknown => ({
     cadenceDays: x.cadenceDays, start: x.callingWindow.start, end: x.callingWindow.end, maxAttempts: x.maxAttempts, retryGapHours: x.retryGapHours,
     maxCallsPerCycle: x.maxCallsPerCycle, transferDesk: x.transferDesk, transferBackup: x.transferBackup || '', handoverWaitSecs: x.handoverWaitSecs,
     brokerName: x.brokerName, agentName: x.agentName, insurers: Object.keys(d.insurers).map((k) => x.insurers[k] ?? null),
-    facts: x.facts ?? { company: '', plans: '', offerTerms: '', neverPromise: '' },
   });
   return JSON.stringify(pick(r)) !== JSON.stringify(pick(d)) || !!Number(r.holdoutPct);
 }
