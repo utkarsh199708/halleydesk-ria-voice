@@ -5,7 +5,8 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, statSync } from 'node:fs';
 
 const NAME = '(?:SARVAM_API_KEY|LLM_API_KEY|RAZORPAY_KEY_SECRET|RAZORPAY_WEBHOOK_SECRET|META_APP_SECRET|META_TOKEN|META_VERIFY_TOKEN'
-  + '|SMS_HTTP_API_KEY|CARRIER_ACCOUNT_[A-Z_]*(?:TOKEN|SECRET|KEY)|DATA_KEY|POSTGRES_PASSWORD|BOOTSTRAP_ADMIN_PASSWORD|DEMO_TEAM_PASSWORD)';
+  + '|SMS_HTTP_API_KEY|CARRIER_ACCOUNT_[A-Z_]*(?:TOKEN|SECRET|KEY)|DATA_KEY|POSTGRES_PASSWORD|BOOTSTRAP_ADMIN_PASSWORD|DEMO_TEAM_PASSWORD'
+  + '|HD_SSO_CLIENT_SECRET|HD_EVENTS_KEY|HD_EVENTS_HASH_SECRET)';
 /* name, = or :, then a value of 8 or more characters that is not a variable, placeholder or <blank> */
 const quoted = new RegExp(`\\b(${NAME})["']?\\s*[=:]\\s*(["'\`])(?![$<{])[^\\s"'\`]{8,}\\2`);
 /* unquoted values: only outside program code, where a bare word is a value and not an identifier */
