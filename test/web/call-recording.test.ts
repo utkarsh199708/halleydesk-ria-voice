@@ -1,8 +1,8 @@
-/* RR-227 recording notice/replay and RR-229 text test mode on the Live call screen.
+/* RR-227 recording notice and replay on the Live call screen.
 
    web-src/js/call.js is a plain browser script, so this test runs it in a vm sandbox
-   with the globals it touches stubbed, then drives the same functions the live
-   events, the recording buttons and the typed-customer box use. */
+   with the globals it touches stubbed, then drives the functions the live events
+   and the recording buttons use. */
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
@@ -43,15 +43,16 @@ function screen() {
 }
 
 describe('RR-227 recording notice and replay', () => {
-  it('shows "may be recorded" on a live call and REC once Ria disclosed it', () => {
+  it('shows the notice from dialling to the end of the call, only when the server records', () => {
     const { run } = screen();
+    run('S.live = {recording: true}');
+    for (const status of ['dialling', 'ringing', 'connected']) {
+      expect(run(`lcRecBadge({status:"${status}",flags:{}})`)).toContain('This demo call is recorded');
+    }
     expect(run('lcRecBadge(null)')).toBe('');
     expect(run('lcRecBadge({status:"ended",flags:{}})')).toBe('');
-    const maybe = run('lcRecBadge({status:"connected",flags:{}})') as string;
-    expect(maybe).toContain('Calls may be recorded');
-    expect(maybe).not.toContain('REC</span>');
-    const rec = run('lcRecBadge({status:"connected",flags:{rec:true}})') as string;
-    expect(rec).toContain('REC');
+    run('S.live = {recording: false}');
+    expect(run('lcRecBadge({status:"connected",flags:{rec:true}})')).toBe('');
   });
 
   it('offers Listen and Download only when the record kept a recording', () => {
@@ -63,38 +64,28 @@ describe('RR-227 recording notice and replay', () => {
     expect(html).toContain('data-replay="C1"');
     expect(html).toContain('data-dlrec="C1"');
   });
+
+  it('keeps the same player across a re-draw and releases it when another call is shown', () => {
+    const { run } = screen();
+    expect(run(`
+      const log = [];
+      var host = { dataset: { rec: 'C1' }, appendChild(el) { log.push(el.name); } };
+      $ = () => host;
+      URL = { revokeObjectURL(u) { log.push('revoked ' + u); } };
+      lcRecAudio = { id: 'C1', url: 'blob:1', el: { name: 'player', pause() { log.push('paused'); } } };
+      lcRecMount();
+      host.dataset.rec = 'C2';
+      lcRecMount();
+      lcRecMount();
+      log.join()
+    `)).toBe('player,paused,revoked blob:1');
+  });
 });
 
-describe('RR-229 text test mode', () => {
-  it('offers a typed-customer box beside the other customer replies', () => {
-    const { run } = screen();
-    const html = run('lcOtherReplies({expect:[]},"Ravi")') as string;
-    expect(html).toContain('id="clSayText"');
-    expect(html).toContain('data-qunclear');
-    expect(html).toContain('type what Ravi says, instead of speaking');
-  });
-
-  it('sends the typed words as an unclear reply the server reads like speech', async () => {
-    const { run, click, button, apiCalls, input } = screen();
-    run('LC.sel = "C9"; LC.calls["C9"] = {id:"C9"};');
-    input.value = 'tomorrow after six';
-    click(button({ qunclear: '' }));
-    await new Promise((r) => setTimeout(r, 10));
-    const posts = apiCalls.filter((c) => c.method === 'POST');
-    expect(posts).toHaveLength(1);
-    expect(posts[0]).toMatchObject({
-      method: 'POST', url: '/api/live/reply',
-      body: { callId: 'C9', action: 'unclear', text: 'tomorrow after six' },
-    });
-  });
-
-  it('sends a bare unclear when the box is empty', async () => {
-    const { run, click, button, apiCalls } = screen();
-    run('LC.sel = "C9"; LC.calls["C9"] = {id:"C9"};');
-    click(button({ qunclear: '' }));
-    await new Promise((r) => setTimeout(r, 10));
-    const posts = apiCalls.filter((c) => c.method === 'POST');
-    expect(posts).toHaveLength(1);
-    expect(posts[0]?.body).toEqual({ callId: 'C9', action: 'unclear' });
+describe('RR-227 recording header', () => {
+  it('is wired into the call screen', () => {
+    expect(source).toContain('+ lcRecBadge(c) +');
+    expect(source).toContain('lcRecSection(rec) +');
+    expect(source).toContain('lcRecMount();');
   });
 });

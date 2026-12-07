@@ -95,6 +95,41 @@ describe('call recording replay and download', () => {
     expect(missing.statusCode).toBe(404);
   });
 
+  it('writes each download to the Activity log, and nothing for a refused one', async () => {
+    const entries = async () => (await new PgStore(db).listAudit({ limit: 500 })).filter((a) => /recording of the call C1/.test(JSON.stringify(a))).length;
+    const before = await entries();
+    await get('/api/calls/C1/recording', 'priya');
+    expect(await entries()).toBe(before);
+    await get('/api/calls/C1/recording', 'asha');
+    expect(await entries()).toBe(before + 1);
+  });
+
+  it('never reads a reference that leads outside the recordings folder', async () => {
+    writeFileSync(join(dir, 'secret.wav'), 'not a recording');
+    const store = loose(new PgStore(db));
+    for (const [i, ref] of ['recordings/../secret.wav', '../secret.wav', join(dir, 'secret.wav'), 'recordings\..\secret.wav'].entries()) {
+      await store.put('call', 'T' + i, { id: 'T' + i, policyNo: 'P1', agent: 'Asha', recordingRef: ref });
+      const r = await get('/api/calls/T' + i + '/recording', 'asha');
+      expect(r.statusCode).toBe(404);
+      expect(r.body).not.toContain('not a recording');
+    }
+  });
+
+  it('tells the screen whether calls are being recorded', async () => {
+    const seen: unknown[] = [];
+    for (const [mode, recordCalls, demo] of [['native', true, false], ['native', false, false], ['simulated', true, false], ['native', true, true]] as const) {
+      const base = testConfig({ dataDir: dir });
+      const other = await createApp({
+        config: { ...base, demo, voice: { ...base.voice, mode, recordCalls } }, db, runner, vault, bus, auth,
+        composition: { commands: testCommands, exportsByName: {}, buildClientState: async (_s, _r, _a, _n, extra) => { seen.push(extra.recording); return {}; }, mayAct: () => true },
+        logger: createLogger('error', { write: () => undefined }), webRoot: '/nonexistent', now: () => FIXED_NOW,
+      });
+      expect((await other.inject({ method: 'GET', url: '/api/state', headers: { cookie: cookie.asha } })).statusCode).toBe(200);
+      await other.close();
+    }
+    expect(seen).toEqual([true, false, false, false]);
+  });
+
   it('refuses a call reference that cannot be a file', async () => {
     const r = await get('/api/calls/%20%20/recording', 'asha');
     expect(r.statusCode).toBe(404);

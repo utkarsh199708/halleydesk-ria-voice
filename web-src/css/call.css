@@ -40,6 +40,12 @@
 @keyframes cl-ring{0%{box-shadow:0 0 0 0 rgba(245,179,1,.55)}80%,100%{box-shadow:0 0 0 8px rgba(245,179,1,0)}}
 #view-call .cl-stagetxt{color:var(--on-dark-2);padding-left:var(--s-3);border-left:1px solid var(--dark-line)}
 #view-call .cl-call.is-ended .cl-stagetxt,#view-call .cl-call.is-idle .cl-stagetxt,#view-call .cl-call.is-ringing .cl-stagetxt{display:none}
+
+/* ---------- RR-227 recording notice, replay and download ---------- */
+#view-call .cl-rec{display:inline-flex;align-items:center;gap:6px;font-size:var(--t-xs);font-weight:600;color:#ffb4a8}
+#view-call .cl-rec-sec audio{width:100%;margin-top:var(--s-2)}
+#view-call .cl-rec-a{display:flex;gap:var(--s-2);margin-top:var(--s-2)}
+
 #view-call .cl-env{display:flex;flex-wrap:wrap;gap:2px 0;font-size:var(--t-xs);color:var(--on-dark-2)}
 #view-call .cl-env > span{padding:0 0 0 var(--s-3);margin-left:var(--s-3);border-left:1px solid var(--dark-line)}
 #view-call .cl-env > span:first-child{padding-left:0;margin-left:0;border-left:0}
