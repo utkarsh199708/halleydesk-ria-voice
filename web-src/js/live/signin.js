@@ -50,6 +50,7 @@ function liveSignedOut() {
   }
   LIVE.user = null; LIVE.booted = false; LIVE.users = null; LIVE.shownPassword = null;
   S = null;
+  hdBarRemove();
   siSignInForm('You are signed out. Sign in again to continue.');
 }
 function livePasswordNeeded() { liveDisconnect(); LIVE.booted = false; siPasswordForm(LIVE.user); }

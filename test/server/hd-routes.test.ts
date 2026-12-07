@@ -200,7 +200,7 @@ describe('GET /auth/hd/callback', () => {
     // the session row: who it is at the identity service, the tokens sealed, what was accepted, when to ask again
     const [row] = await sessionRows(w);
     expect(row).toMatchObject({ token_hash: hashToken(session), hd_sub: 'sub-' + hdRole, hd_sid: 'sid-' + hdRole });
-    expect(row!.hd_identity).toEqual({ email: `Person.${hdRole}@Demo-Motors.example`, roles: [hdRole, 'read-only'], ...extra });
+    expect(row!.hd_identity).toEqual({ email: `Person.${hdRole}@Demo-Motors.example`, roles: [hdRole, 'read-only'], ...extra, products: ['renewals', 'ria-voice'], name: 'Person ' + hdRole });
     expect(row!.hd_refresh_token).toMatch(/^v1\./); expect(row!.hd_id_token).toMatch(/^v1\./);
     expect(w.hd!.sso.unseal(row!.hd_refresh_token)).toMatch(/^rt-/);
     expect(new Date(row!.check_again_at).getTime()).toBe(idp.clock.t + 5 * MIN);
@@ -377,7 +377,7 @@ describe('the five-minute check', () => {
     const [row] = await sessionRows(w);
     expect(new Date(row!.check_again_at).getTime()).toBe(idp.clock.t + 5 * MIN);
     expect(row!.check_tried_at).toBeNull();
-    expect(row!.hd_identity).toEqual({ email: 'kiran@demo-motors.example', roles: ['operations', 'finance'] });
+    expect(row!.hd_identity).toEqual({ email: 'kiran@demo-motors.example', roles: ['operations', 'finance'], products: ['renewals', 'ria-voice'], name: 'Kiran Demo' });
     expect(row!.hd_refresh_token).not.toBe(first!.hd_refresh_token);
     expect(row!.hd_id_token).not.toBe(first!.hd_id_token);
     expect(w.hd!.sso.unseal(row!.hd_refresh_token)).not.toBe(w.hd!.sso.unseal(first!.hd_refresh_token));

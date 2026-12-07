@@ -54,7 +54,8 @@ export async function createApp(given: AppDeps): Promise<FastifyInstance> {
   const sharedSignIn = deps.hd ? (deps.hd.sso.only ? 'only' : 'on') : undefined;
   const now = deps.now ?? (() => new Date());
   const https = config.publicUrl.startsWith('https:');
-  const headers = securityHeaders(https);
+  /* with the shared sign-in on, "Sign out" in the top bar leads on to the identity service (form-action) */
+  const headers = securityHeaders(https, deps.hd ? { formAction: [deps.hd.sso.issuerOrigin] } : {});
   const origins = allowedOrigins(config.publicUrl, config.env, config.port);
   const cookieName = sessionCookieName(config.publicUrl);
   const status = (): StatusPart[] => deps.status?.() ?? [];
