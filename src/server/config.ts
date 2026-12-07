@@ -5,6 +5,7 @@ import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import type { AppConfig } from './contracts.js';
 import { checkHdEvents } from './hd-events/settings.js';
+import { readHdSsoSettings, type HdSsoSettings } from './auth/hd-sso.js';
 
 export class ConfigError extends Error {
   constructor(public problems: string[]) {
@@ -21,6 +22,8 @@ export interface LoadedConfig {
   host: string;
   /** which reverse proxies may set X-Forwarded-For (TRUST_PROXY); not part of AppConfig */
   trustProxy: boolean | string[] | ((address: string, hop: number) => boolean);
+  /** the Halley Desk shared sign-in, when HD_SSO=on; not part of AppConfig. Holds the client secret: never log it. */
+  hdSso?: HdSsoSettings;
 }
 
 type Env = Record<string, string | undefined>;
@@ -238,6 +241,15 @@ export function loadConfigWithNotes(env: Env): LoadedConfig {
   /* ---- outcome events for the Halley Desk dashboard (off unless HD_EVENTS=on) ---- */
   const hdEvents = checkHdEvents(e, problems);
 
+  /* ---- Halley Desk shared sign-in (off unless HD_SSO=on) ---- */
+  const hd = readHdSsoSettings(env);
+  problems.push(...hd.problems);
+  notes.push(...hd.notes);
+  if (hd.settings) {
+    notes.push('Halley Desk shared sign-in is on (HD_SSO=on)' + (hd.settings.only ? '; email and password sign-in is switched off (HD_SSO_ONLY=on).' : '.'));
+    if (publicUrl && hd.settings.publicUrl !== publicUrl) notes.push('HD_SSO_PUBLIC_URL is not the same address as PUBLIC_URL. People must use one address for the whole product, or changes they make after signing in are refused.');
+  }
+
   if (problems.length) throw new ConfigError(problems);
 
   let trustProxy: LoadedConfig['trustProxy'] = false;
@@ -292,7 +304,7 @@ export function loadConfigWithNotes(env: Env): LoadedConfig {
   if (!config.databaseUrl) notes.push(config.dataDir === ':memory:' ? 'Database: built-in, in memory (nothing is kept after the process stops).' : `Database: built-in, stored in ${config.dataDir}.`);
   if (voiceMode === 'simulated') notes.push('Calls are simulated: nobody is dialled (VOICE_MODE=simulated).');
   if (hdEvents) notes.push('Outcome events are on (HD_EVENTS=on): renewal and call outcomes, without personal data, are sent to the Halley Desk collector.');
-  return { config, notes, trustProxy, host: e.HOST ?? '0.0.0.0' };
+  return { config, notes, trustProxy, host: e.HOST ?? '0.0.0.0', ...(hd.settings ? { hdSso: hd.settings } : {}) };
 }
 
 export function loadConfig(env: Env): AppConfig {
