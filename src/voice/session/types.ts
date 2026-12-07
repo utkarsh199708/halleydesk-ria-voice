@@ -19,6 +19,8 @@ export interface SessionTuning extends ListenerTuning {
   maxTurns: number;
   /** an intent below this confidence is treated as unclear */
   minConfidence: number;
+  /** a transcript below this confidence is re-asked as unclear; omitted provider scores do not block an answer */
+  transcriptConfidenceMin: number;
   /** utterances in a row in another language before Ria follows the customer */
   langSwitchAfter: number;
   /** longest wait for each provider */
@@ -58,7 +60,8 @@ export const SESSION_DEFAULTS: SessionTuning = {
   maxCallMs: 10 * 60_000,
   maxUnclearTurns: 4,
   maxTurns: 60,
-  minConfidence: 0.5,
+  minConfidence: 0.6,
+  transcriptConfidenceMin: 0.6,
   langSwitchAfter: 2,
   sttTimeoutMs: 15_000,
   voiceTimeoutMs: 15_000,

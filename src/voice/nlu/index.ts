@@ -69,6 +69,6 @@ export { classifyByRules } from './rules.js';
 export { buildModelPrompt, parseModelReply, MODEL_SYSTEM_PROMPT } from './model.js';
 export { detectOverride, DEFAULT_OVERRIDE_IDS } from './overrides.js';
 export type { OverrideKind } from './overrides.js';
-export { parseTime, parseOrdinal, parseLanguage, parsePriceChoice, parseAmounts, formatTimeRef, timeFit, resolveTime } from './values.js';
+export { parseTime, parseOrdinal, parseLanguage, parsePriceChoice, parseAmounts, parseSpokenPhoneDigits, formatTimeRef, timeFit, resolveTime } from './values.js';
 export type { TimeRef } from './values.js';
 export { tokenize } from './normalize.js';

@@ -33,7 +33,14 @@ export interface Heard {
   english: string;
   /** detected language, when the provider reports it */
   lang?: LangCode;
+  /** confidence in the transcript text; separate from the provider's language identification score */
+  transcriptConfidence?: number;
+  /** confidence that the detected language is correct */
+  languageConfidence?: number;
+  /** legacy language confidence alias retained for existing providers */
   confidence?: number;
+  /** optional per-token recognition confidence for the live transcript; providers may omit it */
+  wordConfidence?: Array<{ text: string; confidence?: number }>;
   /** seconds of audio sent for this utterance (what is billed) */
   audioSec: number;
   ms: number;

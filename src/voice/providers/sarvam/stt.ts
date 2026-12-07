@@ -79,6 +79,8 @@ export class SarvamSpeechToText implements SpeechToText {
       text,
       english,
       lang,
+      ...(confidence != null ? { languageConfidence: confidence } : {}),
+      // Backward-compatible alias: this is language confidence, never transcript confidence.
       ...(confidence != null ? { confidence } : {}),
       audioSec: sec * (native ? 2 : 1),
       ms: Math.round(performance.now() - t0),
