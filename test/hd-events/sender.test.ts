@@ -9,7 +9,7 @@ import { GIVE_UP_AFTER_MS, problemFields, RETRY_WAITS_SEC, retryWaitSec, verdict
 import { engines } from '../server/helpers.js';
 import { DESK, FakeClock, FIXED_NOW, importList } from '../ops/helpers.js';
 import { StandInCollector, type Behaviour } from './collector.js';
-import { deliver, hdWorld, outboxRows, SETTINGS, type HdWorld, type Log } from './helpers.js';
+import { chooseShare, deliver, hdWorld, outboxRows, SETTINGS, type HdWorld, type Log } from './helpers.js';
 
 const closers: (() => Promise<void>)[] = [];
 afterEach(async () => { while (closers.length) await closers.pop()!(); });
@@ -50,6 +50,12 @@ describe('what each answer means', () => {
     expect(problemFields(JSON.stringify({ error: 'invalid_event', problems: [{ field: 'data.policy_key', problem: 'must be 64 hex characters, got DM-T-0001' }, { field: 'occurred_at', problem: 'x' }] }))).toEqual(['data.policy_key', 'occurred_at']);
     expect(problemFields(JSON.stringify({ errors: { 'data.reason': ['not allowed'], tenant_id: 'bad' } }))).toEqual(['data.reason', 'tenant_id']);
     expect(problemFields(JSON.stringify({ problems: ['data.channel', 'a whole sentence about the customer Sample Customer One'] }))).toEqual(['data.channel']);
+    // the real collector's answer (hd_collector/api.py and events.py): one line per problem, the field before the first ":"
+    expect(problemFields('{"error":"invalid_event","problems":["data.policy_key: does not match the schema (pattern)"]}')).toEqual(['data.policy_key']);
+    expect(problemFields(JSON.stringify({ error: 'invalid_event', problems: [
+      'data.end_date: not a real date', 'data: unknown field(s) not allowed: name, phone', '(event): event_id is required',
+      'the customer Sample Customer One: on 9000000001', 'data.reason: does not match the schema (enum)',
+    ] }))).toEqual(['data.end_date', 'data', 'data.reason']);
     expect(problemFields('<html>Bad gateway</html>')).toEqual([]);
     expect(problemFields('')).toEqual([]);
   });
@@ -210,6 +216,8 @@ describe('the sender', () => {
     // the first look, shortly after the start, finds nothing
     await new Promise((r) => setTimeout(r, 350));
     expect(h.collector.requests).toEqual([]);
+    // the share is chosen first, so the import reports the policy's group at once
+    await chooseShare(h.w, 0);
     await importList(h.w, [{ no: 'DM-S-0101', name: 'Sample Customer One', phone: '9000000101', expiresInDays: 5 }]);
     // nothing is sent inside the command: the look comes a moment later, on the sender's own timer
     expect(h.collector.requests).toEqual([]);
@@ -237,6 +245,8 @@ describe('a call is never failed or delayed by the collector', () => {
     const h: HdWorld = await hdWorld({ sender: { timeoutMs: 1500 } });
     closers.push(() => h.close());
     h.collector.behaviour = behaviour;
+    // the share is chosen first, so the import stores the policy's renewal.assigned for the sender to be busy with
+    await chooseShare(h.w, 0);
     await importList(h.w, [{ no: 'DM-S-0201', name: 'Sample Customer Two', phone: '9000000201', expiresInDays: 5 }]);
 
     // a delivery is in progress while the call is made

@@ -7,8 +7,7 @@ import { defineCommand, type Ctx } from '../kernel.js';
 import type { Policy } from '../types.js';
 import type { PolicyConsent } from '../types.people.js';
 import { istIso } from '../time.js';
-import { inComparisonGroup } from '../calls/holdout.js';
-import { assignedFact } from '../calls/facts.js';
+import { heldOut, reportAssignment, shareChosen } from '../calls/holdout.js';
 import { cancelQueuedCalls } from '../calls/queued.js';
 import { loadTeam } from '../people/roster.js';
 import { hasPack, listPacks } from '../langs/index.js';
@@ -98,7 +97,11 @@ export const importLoad = defineCommand({
         continue;
       }
       const next: Policy = old ? mergePolicy(old, p) : { ...p, addedAt: at };
-      next.holdout = inComparisonGroup(next.no, rules.holdoutPct);
+      /* outcome events: a renewal new to the list (or back with a new end date) is placed in its group, reported at
+         once when the share is final and otherwise when it becomes final (calls/holdout.ts) */
+      if (ctx.outcome && (!old || old.expiry !== next.expiry) && next.assignment?.endDate !== next.expiry) next.assignment = { endDate: next.expiry, group: null };
+      next.holdout = heldOut(next, rules.holdoutPct);
+      if (shareChosen(rules)) reportAssignment(ctx, next, rules.holdoutPct, next.holdout);
       next.importBatch = batchId;
       if (old && next.dnc && !old.dnc) {
         ctx.effect({ type: 'cancel_scheduled', policyNo: next.no, reason: 'Marked do not call in the renewal list' });
@@ -106,11 +109,9 @@ export const importLoad = defineCommand({
       }
       await ctx.store.put('policy', next.no, next);
       if (old) updated++; else inserted++;
-      /* outcome facts: a policy new to the list (or back with a new end date) is placed in its group now; a policy
-         the list says is already renewed was renewed another way, not by this product */
-      if (ctx.outcome) {
-        if (!old || old.expiry !== next.expiry) ctx.outcome(assignedFact(next, rules.holdoutPct, at));
-        if (next.status === 'Renewed' && old?.status !== 'Renewed') ctx.outcome({ event: 'renewal.closed', policyNo: next.no, endDate: next.expiry, at, reason: 'renewed_elsewhere' });
+      /* outcome fact: a policy the list says is already renewed was renewed another way, not by this product */
+      if (ctx.outcome && next.status === 'Renewed' && old?.status !== 'Renewed') {
+        ctx.outcome({ event: 'renewal.closed', policyNo: next.no, endDate: next.expiry, at, reason: 'renewed_elsewhere' });
       }
     }
     /* names the file brought in: insurers and owners not yet in Rules */

@@ -21,7 +21,7 @@ import { loadTeam } from '../../core/people/roster.js';
 import { buildTasks, handoverRuleText, loadTaskInput, taskView, type Task } from '../../core/people/tasks.js';
 import { noCallReason, callingWindowReason, dialCount } from '../../core/calls/eligibility.js';
 import { timeline } from '../../core/calls/cadence.js';
-import { inComparisonGroup } from '../../core/calls/holdout.js';
+import { heldOut } from '../../core/calls/holdout.js';
 import { payable } from '../../core/calls/book.js';
 import { computeBook } from '../../core/dashboard/index.js';
 import { renewalScore, scoreSummary, scoreOrder, type RenewalScore } from '../../core/scoring/index.js';
@@ -172,8 +172,9 @@ function viewer(all: All, rules: Rules, actor: Actor, now: Date) {
     return {
       ...p,
       idx,
-      /* from the rules as they are now, not the flag stored when the share was last set */
-      holdout: inComparisonGroup(p.no, rules.holdoutPct),
+      /* from the rules as they are now, not the flag stored when the share was last set; a group already reported
+         to Halley Desk (outcome events on) stays */
+      holdout: heldOut(p, rules.holdoutPct),
       payable: payable(p),
       dials: dialCount(own),
       /* the reason calls.start would give, in the same order (eligibility.ts) */

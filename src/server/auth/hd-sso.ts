@@ -32,6 +32,8 @@ const TIMEOUT_MS = 10_000;
 const MAX_ANSWER_BYTES = 1024 * 1024;
 const MAX_TOKEN_CHARS = 16_384;
 const BACKCHANNEL_EVENT = 'http://schemas.openid.net/event/backchannel-logout';
+/** HD_SSO_TENANT: a tenant alias, as the reference helper accepts it */
+const TENANT_ALIAS = /^[a-z0-9][a-z0-9-]{0,62}$/;
 
 /* ---------- the two error types ---------- */
 
@@ -168,10 +170,16 @@ export function readHdSsoSettings(env: Record<string, string | undefined>): { se
   const publicUrl = get('HD_SSO_PUBLIC_URL');
   if (issuer) { const p = addressProblem('HD_SSO_ISSUER', issuer, { path: true }); if (p) problems.push(p); }
   if (publicUrl) { const p = addressProblem('HD_SSO_PUBLIC_URL', publicUrl, { path: false }); if (p) problems.push(p); }
+  /* the same checks as the reference helper (sdk/python/hd_sso.py, Settings.from_env); each names the setting and
+     never repeats its value, and a setting that is missing is only said to be required */
+  const clientId = get('HD_SSO_CLIENT_ID');
+  if (clientId && clientId !== HD_PRODUCT) problems.push(`HD_SSO_CLIENT_ID must be ${HD_PRODUCT}: tokens are checked for this product by that name`);
   const secret = get('HD_SSO_CLIENT_SECRET');
-  if (problems.length || !issuer || !publicUrl || !secret) return { problems, notes };
-  if (secret.length < 16) notes.push('HD_SSO_CLIENT_SECRET is shorter than 16 characters. The keys that protect the sign-in cookie and the stored tokens are made from it: use the long random secret the identity service generates.');
-  const settings: HdSsoSettings = { issuer, clientId: get('HD_SSO_CLIENT_ID')!, clientSecret: '', tenant: get('HD_SSO_TENANT')!, publicUrl: new URL(publicUrl).origin, only };
+  if (secret && secret.length < 32) problems.push('HD_SSO_CLIENT_SECRET must be at least 32 characters: use the long random secret the identity service generates');
+  const tenant = get('HD_SSO_TENANT');
+  if (tenant && !TENANT_ALIAS.test(tenant)) problems.push('HD_SSO_TENANT must be a tenant alias such as demo-motors: lower-case letters, digits and hyphens, starting with a letter or digit, at most 63 characters');
+  if (problems.length || !issuer || !publicUrl || !clientId || !secret || !tenant) return { problems, notes };
+  const settings: HdSsoSettings = { issuer, clientId, clientSecret: '', tenant, publicUrl: new URL(publicUrl).origin, only };
   // not enumerable: a settings object that is logged, printed or turned into JSON by mistake does not show the secret
   Object.defineProperty(settings, 'clientSecret', { value: secret, enumerable: false, writable: false });
   return { settings, problems, notes };
@@ -234,7 +242,9 @@ const formEncode = (s: string) => encodeURIComponent(s).replace(/[!'()*]/g, (c) 
 /** an error code from the identity service, cut down to something safe for a log line */
 const safeCode = (v: unknown) => (typeof v === 'string' ? v.replace(/[^a-z0-9_.-]/gi, '').slice(0, 60) : '');
 
-/** A local path that starts with exactly one "/"; anything else becomes "/". */
+/** A local path that starts with exactly one "/"; anything else becomes "/". What it gives back is checked too: a path
+    such as "/.//other.example" is "//other.example" once its dots are worked out, and a browser would read that as
+    another site. */
 export function localPath(v: unknown): string {
   if (typeof v !== 'string' || v.length > 512) return '/';
   // eslint-disable-next-line no-control-regex
@@ -242,7 +252,8 @@ export function localPath(v: unknown): string {
   try {
     const u = new URL(v, 'http://local.invalid');
     if (u.origin !== 'http://local.invalid') return '/';
-    return u.pathname + u.search + u.hash;
+    const out = u.pathname + u.search + u.hash;
+    return out.startsWith('//') ? '/' : out;
   } catch { return '/'; }
 }
 
@@ -267,7 +278,7 @@ function unsealWith(key: Buffer, purpose: string, sealed: unknown): string | und
 
 class UnknownKey extends Error {}
 
-interface Discovery { authorization: string; token: string; keys: string; endSession?: string; at: number }
+interface Discovery { authorization: string; token: string; keys: string; endSession: string; at: number }
 interface StateCookie { s: string; n: string; v: string; r: string; t: number }
 
 /* ---------- the helper ---------- */
@@ -341,15 +352,15 @@ export function createHdSso(settings: HdSsoSettings, o: HdSsoOptions = {}): HdSs
       try {
         const doc = await askJson(issuer.replace(/\/+$/, '') + '/.well-known/openid-configuration', 'the discovery request');
         if (doc.issuer !== issuer) throw new SsoError('the discovery document names a different issuer than HD_SSO_ISSUER');
-        const endpoint = (name: string, required: boolean): string | undefined => {
+        // all four are required, end_session_endpoint too, as in the reference helper
+        const endpoint = (name: string): string => {
           const v = doc[name];
-          if (v === undefined && !required) return undefined;
           if (!safeAddress(v)) throw new SsoError(`the discovery document's ${name} is missing or is not an https (or local http) address`);
           return v as string;
         };
         found = {
-          authorization: endpoint('authorization_endpoint', true)!, token: endpoint('token_endpoint', true)!, keys: endpoint('jwks_uri', true)!,
-          endSession: endpoint('end_session_endpoint', false), at: now().getTime(),
+          authorization: endpoint('authorization_endpoint'), token: endpoint('token_endpoint'), keys: endpoint('jwks_uri'),
+          endSession: endpoint('end_session_endpoint'), at: now().getTime(),
         };
         return found;
       } finally { finding = undefined; }
@@ -361,20 +372,35 @@ export function createHdSso(settings: HdSsoSettings, o: HdSsoOptions = {}): HdSs
 
   let keys: { set: ReturnType<typeof createLocalJWKSet>; at: number } | undefined;
   let keysAskedAt = -Infinity;
+  /** why the last read of the key list failed; cleared when a read works */
+  let keysTrouble: string | undefined;
   let readingKeys: Promise<NonNullable<typeof keys>> | undefined;
+  /** Read the key list. It is never asked for more often than every 10 seconds, whether the last read worked or not:
+      a token from anyone can make the product look for a key, so a key list that cannot be read must not turn a
+      stream of such tokens into a stream of requests to the identity service. Within the 10 seconds the last
+      trouble is reported again as SsoError. */
   function readKeys(): Promise<NonNullable<typeof keys>> {
-    readingKeys ??= (async () => {
+    if (readingKeys) return readingKeys;
+    if (now().getTime() - keysAskedAt < KEY_LIST_REREAD_MS) {
+      return Promise.reject(new SsoError(keysTrouble ?? 'the key list was read less than 10 seconds ago'));
+    }
+    keysAskedAt = now().getTime();
+    const reading = (async () => {
       try {
-        keysAskedAt = now().getTime();
         const doc = await askJson((await discovery()).keys, 'the key list request');
         const list = Array.isArray(doc.keys) ? doc.keys.filter((k) => isObject(k) && k.kty === 'RSA' && (k.use === undefined || k.use === 'sig')).slice(0, 50) : [];
         if (!list.length) throw new SsoError('the key list holds no RSA signing key');
         try { keys = { set: createLocalJWKSet({ keys: list } as JSONWebKeySet), at: now().getTime() }; }
         catch { throw new SsoError('the key list could not be read'); }
+        keysTrouble = undefined;
         return keys;
+      } catch (err) {
+        keysTrouble = err instanceof SsoError ? err.message : 'the key list could not be read';
+        throw err;
       } finally { readingKeys = undefined; }
     })();
-    return readingKeys;
+    readingKeys = reading;
+    return reading;
   }
   const keyList = () => (keys && now().getTime() - keys.at < DISCOVERY_KEPT_MS ? Promise.resolve(keys) : readKeys());
 
@@ -382,7 +408,7 @@ export function createHdSso(settings: HdSsoSettings, o: HdSsoOptions = {}): HdSs
     try {
       return (await compactVerify(token, set, { algorithms: ['RS256'] })).payload;
     } catch (err) {
-      // a token that names no key, and several keys on the list: try each
+      // several keys on the list under the key id the token names: try each
       if (err instanceof joseErrors.JWKSMultipleMatchingKeys) {
         for await (const key of err) {
           try { return (await compactVerify(token, key, { algorithms: ['RS256'] })).payload; }
@@ -397,10 +423,12 @@ export function createHdSso(settings: HdSsoSettings, o: HdSsoOptions = {}): HdSs
   /** the token's payload, once its signature is checked against the key list */
   async function signedPayload(token: unknown): Promise<Record<string, unknown>> {
     if (typeof token !== 'string' || token.length > MAX_TOKEN_CHARS || token.split('.').length !== 3) throw new Refused('token_malformed', 'not a signed token');
-    let alg: unknown;
-    try { alg = decodeProtectedHeader(token).alg; } catch { throw new Refused('token_malformed', 'the token header could not be read'); }
+    let header: ReturnType<typeof decodeProtectedHeader>;
+    try { header = decodeProtectedHeader(token); } catch { throw new Refused('token_malformed', 'the token header could not be read'); }
     // before any key is looked at: never "none", never a shared-secret algorithm
-    if (alg !== 'RS256') throw new Refused('token_algorithm', 'the token is not signed with RS256');
+    if (header.alg !== 'RS256') throw new Refused('token_algorithm', 'the token is not signed with RS256');
+    // a token that names no key is not tried against every key, and never makes the key list be read (reference helper)
+    if (typeof header.kid !== 'string' || header.kid === '') throw new UnknownKey();
     let payload: Uint8Array | undefined;
     for (let attempt = 0; payload === undefined; attempt++) {
       // a key id nobody has seen: the list is read again, but at most every 10 seconds
@@ -546,9 +574,7 @@ export function createHdSso(settings: HdSsoSettings, o: HdSsoOptions = {}): HdSs
 
     async logoutUrl(idToken, returnTo) {
       const back = publicUrl + localPath(returnTo);
-      const d = await discovery();
-      if (!d.endSession) return back;
-      const u = new URL(d.endSession);
+      const u = new URL((await discovery()).endSession);
       u.searchParams.set('client_id', clientId);
       u.searchParams.set('post_logout_redirect_uri', back);
       if (idToken) u.searchParams.set('id_token_hint', idToken);

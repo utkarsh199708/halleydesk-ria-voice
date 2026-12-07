@@ -3,7 +3,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { defineCommand, type Ctx } from '../../src/core/kernel.js';
-import { defaultRules } from '../../src/core/types.js';
+import { defaultRules, type Policy } from '../../src/core/types.js';
+import { inComparisonGroup } from '../../src/core/calls/holdout.js';
 import { createBus } from '../../src/server/bus.js';
 import { createRunner } from '../../src/server/runner.js';
 import { HdOutbox } from '../../src/server/hd-events/outbox.js';
@@ -41,11 +42,12 @@ const customer = (req: { policyNo: string }) => ({
   replies: req.policyNo === 'DM-T-0052' ? ['me', 'go', 'dnc'] : req.policyNo === 'DM-T-0053' ? ['me', 'human'] : ['me', 'go', 'renew', 'wa'],
 });
 
-/** what the product did, without the parts that are random on every run (link tokens) */
+/** What the product did, without the parts that are random on every run (link tokens) and without the one field
+    kept for outcome events only: the group each renewal was reported in (Policy.assignment). */
 async function record(w: World): Promise<unknown> {
   const strip = (v: unknown): unknown => JSON.parse(JSON.stringify(v, (k, x) => (k === 'token' || k === 'url' || k === 'payment_link' || (typeof x === 'string' && /https?:\/\//.test(x)) ? '(varies)' : x)));
   return strip({
-    policies: await w.store.list('policy'),
+    policies: (await w.store.list('policy')).map(({ assignment: _a, ...p }: Policy) => p),
     leads: await w.store.list('lead'),
     calls: (await w.store.list('call')).map((c) => [c.id, c.policyNo, c.outcome, c.status, c.connected, c.handler]),
     handovers: await w.store.list('handover'),
@@ -80,6 +82,34 @@ describe('HD_EVENTS=off', () => {
     expect(on.collector.named('renewal.completed')).toHaveLength(1);
 
     expect(await record(on.w)).toEqual(await record(off));
+    // with the setting off nothing is kept for the events; on, each policy called is reported in Ria's group
+    expect((await off.store.list('policy')).map((p) => p.assignment)).toEqual([undefined, undefined, undefined]);
+    expect((await on.w.store.list('policy')).map((p) => p.assignment?.group)).toEqual(['ria', 'ria', 'ria']);
+  });
+
+  it('the comparison group works as before: every policy follows each new share, and nothing is kept for the events', async () => {
+    const w = await world();
+    closers.push(() => w.close());
+    const rows = Array.from({ length: 20 }, (_, i) => ({ no: 'DM-G-' + String(i + 1).padStart(4, '0'), name: 'Sample Customer G' + (i + 1), phone: '90000001' + String(i + 1).padStart(2, '0'), expiresInDays: 5 }));
+    await importList(w, rows);
+    for (const pct of [50, 10, 0, 30]) {
+      await w.runner.run('pilot.setComparisonGroup', { pct }, ADMIN);
+      const policies = await w.store.list('policy');
+      expect(policies.map((p) => [p.no, p.holdout]), pct + '%').toEqual(rows.map((r) => [r.no, inComparisonGroup(r.no, pct)]));
+      expect(policies.every((p) => p.assignment === undefined)).toBe(true);
+    }
+    expect((await w.store.rules()).holdoutSetAt).toBeUndefined();
+    // Ria calls by the share of the day: the scheduler runs until three passes in a row start no new call
+    let calls = -1;
+    for (let i = 0, still = 0; i < 60 && still < 3; i++) {
+      await w.ops.scheduler.runOnce();
+      w.clock.advance(60_000);
+      const n = (await w.store.list('call')).length;
+      still = n === calls ? still + 1 : 0;
+      calls = n;
+    }
+    expect([...new Set((await w.store.list('call')).map((c) => c.policyNo))].sort()).toEqual(rows.map((r) => r.no).filter((no) => !inComparisonGroup(no, 30)));
+    expect(await outboxRows(w.db)).toEqual([]);
   });
 });
 

@@ -17,6 +17,7 @@ import { PgStore } from '../db/store.js';
 import type { PlatformRunner } from '../runner.js';
 import { istIso } from '../../core/time.js';
 import { assignedFact } from '../../core/calls/facts.js';
+import { inComparisonGroup, shareChosen } from '../../core/calls/holdout.js';
 import { HdOutbox } from '../hd-events/outbox.js';
 
 /** the sample team of the demo, with the titles the screens show */
@@ -46,11 +47,20 @@ export async function seedDemo(deps: ServerDeps & { ops: PlatformRunner }, o: { 
     const { rows } = await db.query<{ n: number }>('SELECT count(*)::int AS n FROM rules');
     if (!Number(rows[0]?.n ?? 0)) await store.saveRules(defaultRules());
     const policies = samplePolicies(now);
-    for (const p of policies) await store.put('policy', p.no, { ...p, addedAt: istIso(now) });
-    /* the sample list is this mode's list import: with HD_EVENTS=on each sample policy is placed in its group here */
-    if (deps.config.hdEvents) {
-      const share = (await store.rules()).holdoutPct;
-      await new HdOutbox(deps.config.hdEvents, deps.log, deps.now).record(db, policies.map((p) => assignedFact(p, share, istIso(now))));
+    /* The sample list is this mode's list import. With HD_EVENTS=on each sample policy is placed in its group as the
+       import does it (calls/holdout.ts): reported here only when the share is already final, otherwise when an
+       administrator chooses it or Ria first calls the customer. */
+    const rules = await store.rules();
+    const report = !!deps.config.hdEvents && shareChosen(rules);
+    for (const p of policies) {
+      if (deps.config.hdEvents) {
+        p.holdout = inComparisonGroup(p.no, rules.holdoutPct);
+        p.assignment = { endDate: p.expiry, group: report ? (p.holdout ? 'holdout' : 'ria') : null };
+      }
+      await store.put('policy', p.no, { ...p, addedAt: istIso(now) });
+    }
+    if (deps.config.hdEvents && report) {
+      await new HdOutbox(deps.config.hdEvents, deps.log, deps.now).record(db, policies.map((p) => assignedFact(p, rules.holdoutPct, istIso(now))));
     }
   });
 

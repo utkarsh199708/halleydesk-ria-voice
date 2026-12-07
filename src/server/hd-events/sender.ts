@@ -58,15 +58,19 @@ export function retryWaitSec(attempts: number): number {
 const FIELD_NAME = /^[A-Za-z0-9_.[\]-]{1,64}$/;
 
 /** The field names a 422 answer lists, for the row's note and the log. Only short plain names are kept, never
-    a value or a sentence, so nothing from an event can come back into a log this way. */
+    a value or a sentence, so nothing from an event can come back into a log this way.
+    The collector lists each problem as one line that starts with the field, for example
+    {"error":"invalid_event","problems":["data.policy_key: does not match the schema (pattern)"]}: of a line in a list
+    only the text before the first ":" is looked at, and it too is kept only when it is a short plain name. */
 export function problemFields(text: string): string[] {
   let json: unknown;
   try { json = JSON.parse(text); } catch { return []; }
   const out = new Set<string>();
   const take = (v: unknown): void => { if (typeof v === 'string' && FIELD_NAME.test(v)) out.add(v); };
+  const takeLine = (line: string): void => take(line.split(':', 1)[0]!.trim());
   const walk = (v: unknown, depth: number): void => {
     if (depth > 3 || out.size >= 12) return;
-    if (Array.isArray(v)) { for (const x of v.slice(0, 50)) { if (typeof x === 'string') take(x); else walk(x, depth + 1); } return; }
+    if (Array.isArray(v)) { for (const x of v.slice(0, 50)) { if (typeof x === 'string') takeLine(x); else walk(x, depth + 1); } return; }
     if (!v || typeof v !== 'object') return;
     const o = v as Record<string, unknown>;
     for (const k of ['field', 'path', 'name', 'param']) take(o[k]);

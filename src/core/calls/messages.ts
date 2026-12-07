@@ -11,7 +11,7 @@ import { placeholders } from '../langs/pack.js';
 import { messageVars, renderMessage } from '../langs/render.js';
 import { chooseLang, noLanguageWords, speakableLangs } from '../compliance/script.js';
 import { canMessage, isDoNotCall, messageChannel } from './eligibility.js';
-import { inComparisonGroup } from './holdout.js';
+import { heldOut } from './holdout.js';
 import { linkUrl } from './links.js';
 
 /** The language a call record or a screen names: the one asked for, else the customer's, else the deployment's
@@ -54,7 +54,7 @@ export type SendOutcome =
     or when a value the template needs is missing (a callback confirmation without a time). */
 export async function sendTemplate(ctx: Ctx, policy: Policy, kind: MessageKey, a: SendArgs): Promise<SendOutcome> {
   if (ctx.rules.callingPaused === true) return { sent: null, code: 'paused', why: 'all calling and messages are paused' };
-  if (inComparisonGroup(policy.no, ctx.rules.holdoutPct)) return { sent: null, code: 'comparison', why: 'the customer is in the comparison group' };
+  if (heldOut(policy, ctx.rules.holdoutPct)) return { sent: null, code: 'comparison', why: 'the customer is in the comparison group' };
   const channel = messageChannel(policy, a.channel ?? null, ctx.rules);
   if (!channel) return { sent: null, code: 'channel', why: 'the customer allows neither WhatsApp nor SMS' };
   const available = await speakableLangs(ctx);
@@ -92,7 +92,7 @@ export async function sendBlock(ctx: Pick<Ctx, 'store' | 'rules'>, policy: Polic
   if (rules.callingPaused === true) return { code: 'paused', why: 'all calling and messages are paused' };
   if (!policy) return { code: 'dnc', why: 'the policy is no longer on the list' };
   if (isDoNotCall(policy)) return { code: 'dnc', why: policy.name + ' is on the do-not-call list' };
-  if (inComparisonGroup(policy.no, rules.holdoutPct)) return { code: 'comparison', why: policy.name + ' is in the comparison group' };
+  if (heldOut(policy, rules.holdoutPct)) return { code: 'comparison', why: policy.name + ' is in the comparison group' };
   if (!canMessage(policy, channel, rules)) return { code: 'channel', why: policy.name + ' does not allow messages by ' + channelWord(channel) };
   const code = String(lang ?? '').toLowerCase();
   if (!(await speakableLangs(ctx)).includes(code)) {

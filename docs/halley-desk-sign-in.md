@@ -20,7 +20,7 @@ tokens), `src/server/auth/hd-session.ts` (accounts and sessions), `src/server/ht
 
    | In the identity service | Value |
    |---|---|
-   | Client id | what you will put in `HD_SSO_CLIENT_ID` |
+   | Client id | `ria-voice` (the same in `HD_SSO_CLIENT_ID`) |
    | Redirect address | `<public address>/auth/hd/callback` |
    | Back-channel logout address | `<public address>/auth/hd/backchannel-logout`, with the session id sent |
    | Address after sign-out | `<public address>/` |
@@ -56,9 +56,9 @@ carry on.
 | `HD_SSO` | `on` or `off`. Default `off`. Nothing below is read while it is off. |
 | `HD_SSO_ONLY` | `on` or `off`. Default `off`. `on` switches the email and password sign-in off. Needs `HD_SSO=on`. |
 | `HD_SSO_ISSUER` | The address of the realm, exactly as the identity service names itself, for example `https://id.demo-motors.example/realms/halleydesk`. Must start with `https://` (plain `http://` is accepted for `localhost` and `127.0.0.1` only). |
-| `HD_SSO_CLIENT_ID` | The client id registered for Ria Voice. |
-| `HD_SSO_CLIENT_SECRET` | Secret. The client secret the identity service generated. It is sent only to the identity service's token endpoint and is never logged. The keys that protect the sign-in cookie and the stored tokens are made from it, so changing it ends every session started through Halley Desk (people sign in again). |
-| `HD_SSO_TENANT` | The organisation this Ria Voice belongs to, for example `demo-motors`. A person whose token names another tenant is refused. |
+| `HD_SSO_CLIENT_ID` | The client id registered for Ria Voice. Must be `ria-voice`, the name the `products` claim is checked for. |
+| `HD_SSO_CLIENT_SECRET` | Secret. The client secret the identity service generated, at least 32 characters. It is sent only to the identity service's token endpoint and is never logged. The keys that protect the sign-in cookie and the stored tokens are made from it, so changing it ends every session started through Halley Desk (people sign in again). |
+| `HD_SSO_TENANT` | The organisation this Ria Voice belongs to, as its tenant alias, for example `demo-motors`: lower-case letters, digits and hyphens, starting with a letter or digit, at most 63 characters. A person whose token names another tenant is refused. |
 | `HD_SSO_PUBLIC_URL` | The public address of Ria Voice, without a path. The redirect address is this plus `/auth/hd/callback`. It should be the same address as `PUBLIC_URL`; the start-up log says so when the two differ. |
 
 ## 3. Routes
@@ -155,7 +155,7 @@ their account must match by email or already be linked.
 | Time to finish a sign-in at the identity service | 10 minutes from "Sign in with Halley Desk". |
 | Clock difference allowed in tokens | 30 seconds. |
 | Logout tokens | Accepted when issued within the last 5 minutes. |
-| The identity service's description of itself (discovery) and its key list | Kept for 1 hour. The key list is read again, at most once in 10 seconds, when a token is signed with a key that is not on it. |
+| The identity service's description of itself (discovery) and its key list | Kept for 1 hour. The key list is read again when a token is signed with a key that is not on it, or when it could not be read, but never more often than once in 10 seconds, whether the last read worked or not: tokens that anyone can send do not become a stream of requests to the identity service. Within those 10 seconds a token that needs the list is answered as "could not be checked" (`503` on the back-channel logout route). |
 | Each request to the identity service | 10 seconds, 1 MB, redirects are not followed. |
 
 What is stored for a shared session, in the `sessions` table: the person's `sub` and
@@ -168,16 +168,18 @@ session. None of this is written to the log or the Activity log.
 - The browser comes back with the same `state` that the cookie holds, within 10 minutes,
   and, when the identity service sends `iss`, it is the issuer.
 - The code is exchanged with the PKCE verifier that only this browser's cookie holds.
-- The id token is signed with RS256 by a key on the identity service's key list; no other
-  algorithm is accepted.
+- The id token is signed with RS256 by a key on the identity service's key list, and names
+  that key (`kid`); no other algorithm is accepted, and a token that names no key is
+  refused without the key list being read.
 - `iss` is `HD_SSO_ISSUER`, `aud` contains the client id, `azp` (when present) is the
   client id, `exp` has not passed, `iat` is not in the future, `nonce` is the one this
   sign-in started with.
 - `sub` and `sid` are present, `products` contains `ria-voice`, `tenant` is
   `HD_SSO_TENANT`, `roles` holds only known roles, a dealer has a dealer code, the email
   is present and confirmed.
-- The identity service's addresses in its discovery document are `https://` (or local
-  `http://`), and the document names the same issuer as the setting.
+- The discovery document names the same issuer as the setting and all four addresses Ria
+  Voice uses (authorization, token, key list and end-session), each `https://` (or local
+  `http://`). A document without an end-session address is refused.
 
 Every one of these has a test with a token or an answer that fails it
 (`test/server/hd-sso.test.ts`, `test/server/hd-routes.test.ts`). The tests run against a

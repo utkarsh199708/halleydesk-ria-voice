@@ -15,7 +15,8 @@ interface KeyPair { kid: string; privateKey: CryptoKey; publicJwk: JWK; spki: st
 export interface SignOptions {
   /** RS256 unless the test wants a token that must be refused */
   alg?: 'RS256' | 'none' | 'HS256';
-  kid?: string;
+  /** the key id in the header; the own key's unless given. null leaves it out. */
+  kid?: string | null;
   /** own: the key on the key list. other: an RSA key that is not on the list. secret: the client secret. public: the public key used as a shared secret. */
   key?: 'own' | 'other' | 'secret' | 'public';
 }
@@ -127,7 +128,7 @@ export async function startStandIn(): Promise<StandIn> {
     },
     async sign(claims, o = {}) {
       const alg = o.alg ?? 'RS256';
-      const header = { alg, typ: 'JWT', kid: o.kid ?? own.kid };
+      const header = { alg, typ: 'JWT', ...(o.kid === null ? {} : { kid: o.kid ?? own.kid }) };
       if (alg === 'none') return b64(header) + '.' + b64(claims) + '.';
       if (alg === 'HS256') {
         const input = b64(header) + '.' + b64(claims);

@@ -18,7 +18,9 @@ beforeAll(async () => { idp = await startStandIn(); });
 afterAll(async () => { await idp.close(); });
 beforeEach(() => { idp.reset(); });
 
-const helper = (over: Partial<StandIn['settings']> = {}): HdSso => createHdSso({ ...idp.settings, ...over }, { now: idp.now, timeoutMs: 300 });
+/** 5 seconds for each request to the stand-in, so a busy machine does not fail a test that should pass; the tests of the
+    time limit itself give 300 ms */
+const helper = (over: Partial<StandIn['settings']> = {}, timeoutMs = 5000): HdSso => createHdSso({ ...idp.settings, ...over }, { now: idp.now, timeoutMs });
 /** a whole sign-in through the helper */
 async function signIn(sso: HdSso, person: Claims = {}, returnTo: unknown = '/') {
   const b = await sso.begin(returnTo);
@@ -77,6 +79,23 @@ describe('the HD_SSO settings', () => {
     expect(problems({ HD_SSO_PUBLIC_URL: `https://someone:${MADE_UP}@voice.demo-motors.example` })).toEqual(['HD_SSO_PUBLIC_URL must not contain a user name or password']);
   });
 
+  it('refuses to start with another client id, a short client secret or a tenant that is not an alias, as the reference helper does', () => {
+    const problems = (over: Record<string, string | undefined>) => readHdSsoSettings({ ...on(), ...over }).problems;
+    const clientId = 'HD_SSO_CLIENT_ID must be ria-voice: tokens are checked for this product by that name';
+    for (const id of ['renewals', 'Ria-Voice', 'ria-voice-2', 'ria voice']) expect(problems({ HD_SSO_CLIENT_ID: id }), id).toEqual([clientId]);
+    const secret = 'HD_SSO_CLIENT_SECRET must be at least 32 characters: use the long random secret the identity service generates';
+    for (const n of [1, 16, 31]) expect(problems({ HD_SSO_CLIENT_SECRET: idp.secret.slice(0, n) }), String(n)).toEqual([secret]);
+    expect(problems({ HD_SSO_CLIENT_SECRET: idp.secret.slice(0, 32) })).toEqual([]);
+    expect(problems({ HD_SSO_CLIENT_SECRET: '  ' + idp.secret.slice(0, 31) + '  ' })).toEqual([secret]); // spaces around it do not count
+    const tenant = 'HD_SSO_TENANT must be a tenant alias such as demo-motors: lower-case letters, digits and hyphens, starting with a letter or digit, at most 63 characters';
+    for (const t of ['Demo-Motors', '-demo-motors', 'demo_motors', 'demo motors', 'demo.motors', 'demo\nmotors', 'd'.repeat(64), 'démo-motors']) {
+      expect(problems({ HD_SSO_TENANT: t }), JSON.stringify(t)).toEqual([tenant]);
+    }
+    for (const t of ['d', '7', 'demo-motors', 'demo-motors-2', 'd'.repeat(63), 'demo-']) expect(problems({ HD_SSO_TENANT: t }), t).toEqual([]);
+    // all three at once: each is named
+    expect(problems({ HD_SSO_CLIENT_ID: 'renewals', HD_SSO_CLIENT_SECRET: 'short', HD_SSO_TENANT: 'Demo' })).toEqual([clientId, secret, tenant]);
+  });
+
   it('never prints a value: not in a problem, and not when the settings are logged or turned into JSON', () => {
     const bad = { ...on(), HD_SSO_ISSUER: `http://someone:${MADE_UP}@id.demo-motors.example/x`, HD_SSO_PUBLIC_URL: 'https://voice.demo-motors.example/a-path' };
     const err = (() => { try { loadConfigWithNotes({ DATA_KEY: KEY, ...bad }); } catch (e) { return e; } return undefined; })();
@@ -92,7 +111,15 @@ describe('the HD_SSO settings', () => {
     expect(inspect(loaded, { depth: 6 })).not.toContain(idp.secret);
     expect(loaded.notes.join(' ')).toMatch(/Halley Desk shared sign-in is on/);
     expect(loaded.notes.join(' ')).not.toContain(idp.secret);
-    expect(readHdSsoSettings({ ...on(), HD_SSO_CLIENT_SECRET: 'short' }).notes[0]).toMatch(/^HD_SSO_CLIENT_SECRET is shorter than 16 characters/);
+
+    // a wrong client id, a short secret and a wrong tenant: named, and none of the three values said
+    const shortSecret = randomBytes(12).toString('hex');
+    const wrongId = 'client-' + MADE_UP, wrongTenant = 'Tenant_' + MADE_UP;
+    const three = (() => { try { loadConfigWithNotes({ DATA_KEY: KEY, ...on(), HD_SSO_CLIENT_ID: wrongId, HD_SSO_CLIENT_SECRET: shortSecret, HD_SSO_TENANT: wrongTenant }); } catch (e) { return e; } return undefined; })();
+    expect(three).toBeInstanceOf(ConfigError);
+    const told = (three as ConfigError).message;
+    for (const name of ['HD_SSO_CLIENT_ID', 'HD_SSO_CLIENT_SECRET', 'HD_SSO_TENANT']) expect(told).toContain(name);
+    for (const value of [shortSecret, wrongId, wrongTenant, MADE_UP]) expect(told).not.toContain(value);
   });
 });
 
@@ -114,9 +141,13 @@ describe('discovery and the calls to the identity service', () => {
   it('refuses a discovery document that names another issuer, or an endpoint that is not https or local http', async () => {
     const doc = (over: Claims) => wrong.status(200, {
       issuer: idp.issuer, authorization_endpoint: idp.issuer + '/auth', token_endpoint: idp.issuer + '/protocol/openid-connect/token',
-      jwks_uri: idp.issuer + '/protocol/openid-connect/certs', ...over,
+      jwks_uri: idp.issuer + '/protocol/openid-connect/certs', end_session_endpoint: idp.issuer + '/protocol/openid-connect/logout', ...over,
     });
+    // the document as it should be is accepted
+    idp.instead.discovery = doc({});
+    expect(new URL((await helper().begin('/')).url).pathname).toBe(new URL(idp.issuer).pathname + '/auth');
     for (const over of [
+      { end_session_endpoint: undefined }, { end_session_endpoint: '' },
       { issuer: idp.issuer + '/' }, { issuer: 'https://other.example/realms/halleydesk' },
       { token_endpoint: 'http://id.demo-motors.example/token' }, { authorization_endpoint: 'javascript:alert(1)' }, { jwks_uri: undefined },
       { jwks_uri: 'http://id.demo-motors.example/certs' }, { end_session_endpoint: 'http://id.demo-motors.example/logout' },
@@ -148,7 +179,7 @@ describe('discovery and the calls to the identity service', () => {
       idp.reset();
       idp.instead[part] = wrong.hang();
       const started = Date.now();
-      const e = await failure(signIn(helper()));
+      const e = await failure(signIn(helper({}, 300)));
       expect(e, part).toBeInstanceOf(SsoError);
       expect((e as Error).message).toMatch(/no answer within/);
       expect(Date.now() - started).toBeLessThan(5000);
@@ -213,9 +244,13 @@ describe('begin', () => {
 
   it('keeps only a local return path that starts with one slash', () => {
     for (const bad of [undefined, null, 7, '', 'renewals', 'https://other.example/', '//other.example/', '/\\other.example', '\\/other.example', '/a\\b',
-      '/\t/other.example', '/a\nb', 'javascript:alert(1)', ' /renewals', '/' + 'x'.repeat(600), ['/a']]) {
+      '/\t/other.example', '/a\nb', 'javascript:alert(1)', ' /renewals', '/' + 'x'.repeat(600), ['/a'],
+      // "//other.example" once the dots are worked out
+      '/.//other.example', '/a/..//other.example', '/%2e//other.example', '/.%2e//other.example', '/a/b/../..//other.example/x?y=1']) {
       expect(localPath(bad), JSON.stringify(bad)).toBe('/');
     }
+    expect(localPath('/./leads')).toBe('/leads');
+    expect(localPath('/leads//notes')).toBe('/leads//notes');
     expect(localPath('/')).toBe('/');
     expect(localPath('/leads/L-12?tab=notes')).toBe('/leads/L-12?tab=notes');
     expect(localPath('/a/../../b')).toBe('/b');
@@ -288,6 +323,8 @@ describe('finish', () => {
     ['signed with the public key used as a shared secret (HS256)', (c) => c, { alg: 'HS256', key: 'public' }, 'token_algorithm'],
     ['signed by another RSA key under the right key id', (c) => c, { key: 'other' }, 'token_signature'],
     ['signed by a key that is not on the key list', (c) => c, { key: 'other', kid: 'nobody-knows-this-key' }, 'token_key'],
+    ['that names no key (no kid), even signed by the key on the list', (c) => c, { kid: null }, 'token_key'],
+    ['that names no key (an empty kid)', (c) => c, { kid: '' }, 'token_key'],
     ['from another issuer', (c) => ({ ...c, iss: 'https://other.example/realms/halleydesk' }), {}, 'token_issuer'],
     ['without an issuer', (c) => ({ ...c, iss: undefined }), {}, 'token_issuer'],
     ['for another client', (c) => ({ ...c, aud: 'renewals', azp: undefined }), {}, 'token_audience'],
@@ -341,6 +378,14 @@ describe('finish', () => {
     }
   });
 
+  it('refuses a token that names no key without reading the key list', async () => {
+    const sso = helper();
+    expect(await refusedFor(sso.verifyLogoutToken(await idp.logoutToken({}, { kid: null })))).toBe('token_key');
+    idp.tokenFor = (c) => idp.sign(c, { kid: null });
+    expect(await refusedFor(signIn(sso))).toBe('token_key');
+    expect(idp.count('keys')).toBe(0);
+  });
+
   it('allows 30 seconds between the two clocks, and no more', async () => {
     idp.tokenFor = (c) => idp.sign({ ...c, exp: nowSec() - 29, iat: nowSec() + 29 });
     expect((await signIn(helper())).identity.sub).toBe('sub-asha');
@@ -368,6 +413,34 @@ describe('finish', () => {
     idp.clock.advance(11_000);
     expect((await signIn(sso)).identity.sub).toBe('sub-asha');
     expect(idp.count('keys')).toBe(1);
+  });
+
+  // the reference helper's test_a_key_list_that_cannot_be_read_is_not_asked_for_again_at_once (sdk/python/tests/test_with_fake.py)
+  it('does not ask again at once for a key list that could not be read', async () => {
+    const s = await signIn(helper());
+    const fresh = helper();
+    idp.instead.keys = wrong.status(200, '<html>bad gateway</html>');
+    const before = idp.count('keys');
+    for (let i = 0; i < 5; i++) {
+      const e = await failure(fresh.verifyLogoutToken(await idp.logoutToken({ sub: s.identity.sub, sid: s.identity.sid })));
+      expect(e, 'token ' + i).toBeInstanceOf(SsoError);
+      expect((e as Error).message, 'token ' + i).toMatch(/key list request was not answered with a JSON object/); // the last trouble, said again
+    }
+    expect(idp.count('keys') - before).toBe(1);
+    // also when the list was read once and is now out of date
+    delete idp.instead.keys;
+    idp.clock.advance(10_000);
+    expect(await fresh.verifyLogoutToken(await idp.logoutToken())).toEqual({ sub: 'sub-asha', sid: 'sid-1' });
+    expect(idp.count('keys') - before).toBe(2);
+    idp.clock.advance(61 * 60_000);
+    idp.instead.keys = wrong.status(503);
+    for (let i = 0; i < 5; i++) expect(await failure(fresh.verifyLogoutToken(await idp.logoutToken())), 'stale ' + i).toBeInstanceOf(SsoError);
+    expect(idp.count('keys') - before).toBe(3);
+    // ten seconds on it is asked for again, and works when the service does
+    delete idp.instead.keys;
+    idp.clock.advance(10_000);
+    expect(await fresh.verifyLogoutToken(await idp.logoutToken())).toEqual({ sub: 'sub-asha', sid: 'sid-1' });
+    expect(idp.count('keys') - before).toBe(4);
   });
 });
 
@@ -411,25 +484,26 @@ describe('refresh', () => {
   });
 
   /* anything that is not a clear no: the service could not be asked */
-  const notANo: [name: string, set: () => void][] = [
-    ['a time-out', () => { idp.instead.token = wrong.hang(); }],
+  const notANo: [name: string, set: () => void, timeoutMs?: number][] = [
+    ['a time-out', () => { idp.instead.token = wrong.hang(); }, 300],
     ['a 500', () => { idp.instead.token = wrong.status(500); }],
     ['a 502 with a page instead of JSON', () => { idp.instead.token = wrong.status(502, '<html>Bad gateway</html>'); }],
     ['a rate limit', () => { idp.instead.token = wrong.status(429, { error: 'slow_down' }, { 'retry-after': '5' }); }],
     ['a wrong secret (invalid_client)', () => { idp.instead.token = wrong.status(401, { error: 'invalid_client' }); }],
     ['invalid_grant under a status that is not 400', () => { idp.instead.token = wrong.status(500, { error: 'invalid_grant' }); }],
-    ['an answer cut short', () => { idp.instead.token = wrong.status(200, '{"id_token":"eyJhbGciOiJSUzI1NiJ9.eyJpc3MiOiJodHRw'); }],
+    ['an answer cut short', () => { idp.instead.token = wrong.status(200, '{"id_token":"eyJhbGciOiJSUzI1NiJ9.eyJpc3MiOiJodHRw'); }], // gitleaks:allow (half of a made-up token header)
     ['an answer with half a token', () => { idp.tokenFor = async (c) => (await idp.sign(c)).slice(0, 120); }],
     ['an answer without an id token', () => { idp.instead.token = wrong.status(200, { access_token: 'x', refresh_token: 'y' }); }],
     ['a redirect', () => { idp.instead.token = wrong.redirect(idp.issuer + '/elsewhere'); }],
     ['an unknown key', () => { idp.tokenFor = (c) => idp.sign(c, { key: 'other', kid: 'nobody-knows-this-key' }); }],
+    ['a token that names no key', () => { idp.tokenFor = (c) => idp.sign(c, { kid: null }); }],
     ['a key list that cannot be read for a new key', () => { idp.clock.advance(11_000); idp.instead.keys = wrong.status(503); idp.tokenFor = (c) => idp.sign(c, { key: 'other', kid: 'brand-new-key' }); }],
     ['a signature that does not match', () => { idp.tokenFor = (c) => idp.sign(c, { key: 'other' }); }],
     ['the clocks disagreeing (token already expired)', () => { idp.tokenFor = (c) => idp.sign({ ...c, exp: nowSec() - 600, iat: nowSec() - 900 }); }],
     ['the clocks disagreeing (token from the future)', () => { idp.tokenFor = (c) => idp.sign({ ...c, iat: nowSec() + 600, exp: nowSec() + 900 }); }],
   ];
-  it.each(notANo)('reports %s as SsoError, not as a no', async (_name, set) => {
-    const sso = helper();
+  it.each(notANo)('reports %s as SsoError, not as a no', async (_name, set, timeoutMs) => {
+    const sso = helper({}, timeoutMs);
     const s = await signIn(sso, { sub: 'sub-ravi' });
     set();
     const e = await failure(sso.refresh(s.refreshToken, 'sub-ravi'));
@@ -471,6 +545,7 @@ describe('the back-channel logout token', () => {
     ['signed with the client secret (HS256)', {}, { alg: 'HS256', key: 'secret' }, 'token_algorithm'],
     ['signed by another key under the right key id', {}, { key: 'other' }, 'token_signature'],
     ['signed by a key that is not on the key list', {}, { key: 'other', kid: 'nobody-knows-this-key' }, 'token_key'],
+    ['that names no key (no kid)', {}, { kid: null }, 'token_key'],
     ['from another issuer', { iss: 'https://other.example/realms/halleydesk' }, {}, 'token_issuer'],
     ['for another client', { aud: 'renewals' }, {}, 'token_audience'],
     ['issued more than 5 minutes ago', { iat: nowSecLater(-331), exp: nowSecLater(60) }, {}, 'logout_token_time'],

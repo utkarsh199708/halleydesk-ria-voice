@@ -6,7 +6,7 @@ import type { AppConfig } from '../../src/server/contracts.js';
 import type { PlatformDb } from '../../src/server/db/index.js';
 import { createHdEvents, type HdEvents, type HdEventsSettings, type SenderOptions } from '../../src/server/hd-events/index.js';
 import { engines } from '../server/helpers.js';
-import { FakeClock, FIXED_NOW, world, type World, type WorldOptions } from '../ops/helpers.js';
+import { ADMIN, FakeClock, FIXED_NOW, world, type World, type WorldOptions } from '../ops/helpers.js';
 import { StandInCollector } from './collector.js';
 
 export const SETTINGS: HdEventsSettings = {
@@ -49,11 +49,13 @@ export async function outboxRows(db: PlatformDb): Promise<OutboxRow[]> {
 export interface HdWorldOptions extends Omit<WorldOptions, 'db' | 'clock' | 'outcomes' | 'runner'> {
   sender?: SenderOptions;
   settings?: Partial<HdEventsSettings>;
+  /** a database the test opened (to start the product again on it); the test closes it */
+  db?: PlatformDb;
 }
 
 /** a world with outcome events on; the sender runs only when the test calls hd.sender.runOnce() or starts it */
 export async function hdWorld(o: HdWorldOptions = {}): Promise<HdWorld> {
-  const db = await engines[0]!.open();
+  const db = o.db ?? await engines[0]!.open();
   const clock = new FakeClock((o.now ?? FIXED_NOW).getTime());
   const settings = { ...SETTINGS, ...o.settings };
   const collector = new StandInCollector(SETTINGS.key, SETTINGS.tenant);
@@ -61,15 +63,21 @@ export async function hdWorld(o: HdWorldOptions = {}): Promise<HdWorld> {
   const at = (level: string) => (obj: object | string, msg?: string) => { logs.push({ level, obj, msg }); };
   const log = { debug: at('debug'), info: at('info'), warn: at('warn'), error: at('error') };
   const hd = createHdEvents({ settings, db, log, now: clock.now, sender: { fetch: collector.fetch, ...o.sender } });
-  const { sender: _s, settings: _t, config, ...rest } = o;
+  const { sender: _s, settings: _t, db: _d, config, ...rest } = o;
   const w = await world({ ...rest, db, clock, outcomes: hd.outbox, config: { ...config, hdEvents: settings } as Partial<AppConfig> });
   // as in main.ts: a command that stored an event is followed by a look at the outbox
   w.bus.subscribe((e) => { if (e.type === 'changed') hd.sender.wake(); });
   return {
     w, db, clock, hd, collector, logs,
     rows: () => outboxRows(db),
-    async close() { await hd.sender.stop(); await w.close(); await db.close(); },
+    async close() { await hd.sender.stop(); await w.close(); if (!o.db) await db.close(); },
   };
+}
+
+/** an administrator chooses the comparison group's share (0% is a choice too): from then on every renewal loaded,
+    and every one still waiting, is reported in its group (src/core/calls/holdout.ts) */
+export async function chooseShare(w: World, pct: number): Promise<void> {
+  await w.runner.run('pilot.setComparisonGroup', { pct }, ADMIN);
 }
 
 /** send until nothing more is due now */

@@ -12,6 +12,7 @@ import { seesPolicy } from '../people/permissions.js';
 import { transferTarget } from '../people/routing.js';
 import { callingWindowReason, noCallReason } from './eligibility.js';
 import { milestoneAt, planNext, type PlannedAction } from './cadence.js';
+import { reportAssignment } from './holdout.js';
 import { syncInList } from './links.js';
 import { sendTemplate } from './messages.js';
 
@@ -79,6 +80,8 @@ export async function startCall(ctx: Ctx, policy: Policy, o: { lang?: LangCode |
     reason: o.reason, lang: input.lang, attempt: input.attempt, state: 'dialling', stoppedBy: null,
   };
   await ctx.store.put('callStart', callId, start);
+  /* outcome events: Ria's first call makes a waiting renewal's group final; the checks above passed, so it is hers */
+  if (reportAssignment(ctx, policy, ctx.rules.holdoutPct, false)) await ctx.store.put('policy', policy.no, policy);
   ctx.effect({ type: 'start_call', policyNo: policy.no, callId, lang: input.lang, reason: o.reason === 'manual' ? 'manual' : 'queue', ...(o.interactive ? { interactive: true } : {}) });
   ctx.audit('call', 'Started an AI call to ' + policy.name + ' in ' + getPack(input.lang).meta.name + ' (' + callId + ').', policy.no);
   return { callId, input };

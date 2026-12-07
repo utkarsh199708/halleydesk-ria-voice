@@ -10,7 +10,7 @@ import {
 import { fmtClock, fmtDate, fmtTime, istLong, lowerFirst, slotWords } from '../format.js';
 import type { MessageKey } from '../langs/pack.js';
 import { dialCount, isDoNotCall, linkOpen, messageChannel, noCallReason } from './eligibility.js';
-import { inComparisonGroup } from './holdout.js';
+import { heldOut } from './holdout.js';
 
 const HOUR = 3_600_000;
 /** a promised callback gets one retry this long after it */
@@ -102,7 +102,7 @@ export function planNext(policy: Policy, lead: Lead | null, calls: readonly Call
   if (rules.callingPaused === true) return null;
   if (CLOSED.has(p.status) || (p.link && p.link.status === 'paid')) return null;
   if (daysUntil(now, p.expiry) < 0) return null;
-  if (isDoNotCall(p) || p.paused || inComparisonGroup(p.no, rules.holdoutPct)) return null;
+  if (isDoNotCall(p) || p.paused || heldOut(p, rules.holdoutPct)) return null;
   /* the call limit stops calls; the follow-ups of calls already made (the missed-call message, the payment
      reminder, handing an unpaid link to its owner) still go */
   if (linkOpen(p)) return planLink(p, lead, rules, now);
