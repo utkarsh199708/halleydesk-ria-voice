@@ -8,13 +8,14 @@
    English rendering. */
 import { z } from 'zod';
 import type { LangCode } from '../../../core/kernel.js';
-import type { AudioFormat, Heard, SpeechToText } from '../../contracts.js';
+import type { AudioFormat, Heard, SpeechRecognitionStream, StreamingSpeechToText } from '../../contracts.js';
 import { convertAudio } from '../../audio/convert.js';
 import { durationMs } from '../../audio/frames.js';
 import { writeWav } from '../../audio/wav.js';
 import { ProviderError, requestWithRetry } from '../http.js';
 import { baseUrl, requireKey, type SarvamCommon } from './config.js';
 import { base, fromSarvamCode, SARVAM_STT_LANGS, toSarvamCode } from './languages.js';
+import { SarvamRealtimeSpeechStream } from './realtime-stt.js';
 
 export interface SarvamSttOptions extends SarvamCommon {
   model?: string;
@@ -38,7 +39,7 @@ const SttResponse = z.object({
 });
 type SttResponse = z.infer<typeof SttResponse>;
 
-export class SarvamSpeechToText implements SpeechToText {
+export class SarvamSpeechToText implements StreamingSpeechToText {
   readonly name = 'sarvam-saaras';
   private readonly o: Required<Pick<SarvamSttOptions, 'model' | 'output' | 'language' | 'uploadRate'>> & SarvamSttOptions;
 
@@ -53,7 +54,7 @@ export class SarvamSpeechToText implements SpeechToText {
 
   supports(lang: LangCode): boolean { return SARVAM_STT_LANGS.includes(base(lang)); }
 
-  async transcribe(audio: Buffer, format: AudioFormat, opts: { langHint?: LangCode }): Promise<Heard> {
+  async transcribe(audio: Buffer, format: AudioFormat, opts: { langHint?: LangCode; keyterms?: string[] }): Promise<Heard> {
     const key = requireKey(this.o, 'speech to text');
     if (audio.length === 0) throw new RangeError('no audio to transcribe');
     const sec = durationMs(audio.length, format) / 1000;
@@ -61,13 +62,14 @@ export class SarvamSpeechToText implements SpeechToText {
     const up: AudioFormat = { encoding: 'pcm16', sampleRate: this.o.uploadRate };
     const wav = writeWav(convertAudio(audio, format, up), up);
     const hint = opts.langHint && this.supports(opts.langHint) ? opts.langHint : undefined;
+    const keyterms = mergeKeyterms(this.o.keyterms, opts.keyterms);
     const englishCall = hint !== undefined && base(hint) === 'en';
     const detectCode = this.o.language === 'detect' || !hint ? 'unknown' : toSarvamCode(hint);
     const t0 = performance.now();
 
-    const translate = this.request(key, wav, 'translate', detectCode);
+    const translate = this.request(key, wav, 'translate', detectCode, keyterms);
     const native = this.o.output === 'both' && !englishCall
-      ? this.request(key, wav, 'transcribe', this.o.language === 'hint' && hint ? toSarvamCode(hint) : 'unknown')
+      ? this.request(key, wav, hint && base(hint) === 'hi' ? 'translit' : 'transcribe', this.o.language === 'hint' && hint ? toSarvamCode(hint) : 'unknown', keyterms)
       : undefined;
     const [en, nat] = await Promise.all([translate, native ?? Promise.resolve(undefined)]);
     const lang = fromSarvamCode(en.language_code) ?? fromSarvamCode(nat?.language_code) ?? hint;
@@ -87,7 +89,16 @@ export class SarvamSpeechToText implements SpeechToText {
     };
   }
 
-  private async request(key: string, wav: Buffer, mode: 'translate' | 'transcribe', languageCode: string): Promise<SttResponse> {
+  openStream(format: AudioFormat, opts: { langHint?: LangCode; keyterms?: string[] }): SpeechRecognitionStream {
+    const key = requireKey(this.o, 'realtime speech to text');
+    const langHint = opts.langHint && this.supports(opts.langHint) ? opts.langHint : undefined;
+    return new SarvamRealtimeSpeechStream({
+      apiKey: key, baseUrl: baseUrl(this.o), format, langHint, keyterms: mergeKeyterms(this.o.keyterms, opts.keyterms), output: this.o.output,
+      logger: this.o.logger,
+    });
+  }
+
+  private async request(key: string, wav: Buffer, mode: 'translate' | 'transcribe' | 'translit', languageCode: string, keyterms?: string[]): Promise<SttResponse> {
     const url = baseUrl(this.o) + '/speech-to-text';
     const res = await requestWithRetry('Sarvam', 'speech to text', url, () => {
       const form = new FormData();
@@ -95,7 +106,7 @@ export class SarvamSpeechToText implements SpeechToText {
       form.append('model', this.o.model);
       form.append('mode', mode);
       form.append('language_code', languageCode);
-      if (this.o.keyterms?.length) form.append('keyterms', JSON.stringify(this.o.keyterms));
+      if (keyterms?.length) form.append('keyterms', JSON.stringify(keyterms));
       return { method: 'POST', headers: { 'api-subscription-key': key }, body: form };
     }, this.o);
     let json: unknown;
@@ -104,4 +115,16 @@ export class SarvamSpeechToText implements SpeechToText {
     if (!parsed.success) throw new ProviderError('Sarvam', 'speech to text', 'the reply had no transcript', res.status, 'bad_response');
     return parsed.data;
   }
+}
+
+function mergeKeyterms(...lists: Array<string[] | undefined>): string[] {
+  const unique = new Map<string, string>();
+  for (const list of lists) for (const raw of list ?? []) {
+    const term = raw.replace(/[\u0000-\u001f,]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (term.length < 2 || term.length > 64) continue;
+    const key = term.toLocaleLowerCase('en-IN');
+    if (!unique.has(key)) unique.set(key, term);
+    if (unique.size >= 50) return [...unique.values()];
+  }
+  return [...unique.values()];
 }
