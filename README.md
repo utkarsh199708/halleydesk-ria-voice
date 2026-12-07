@@ -73,6 +73,7 @@ On a server, use Docker: `deploy/Dockerfile` and `deploy/docker-compose.yml` (th
 | `docs/SECURITY.md` | What personal data is held, who sees what, sign-in, the Activity log, third parties, threats, Indian rules to check |
 | `docs/halley-desk-sign-in.md` | Signing in with Halley Desk (off by default): how to switch it on, settings, roles, what happens to existing accounts, limits, what was not checked |
 | `docs/GO-LIVE.md` | The checklist before the first real call |
+| `docs/outcome-events.md` | The outcome events sent to the Halley Desk collector when `HD_EVENTS=on` (off by default): each event, when it is sent, where each field comes from, what was not checked |
 | `docs/langs/` | Review sheet for each translated script |
 | `.env.example` | Every setting, in plain words |
 

@@ -11,6 +11,8 @@
    step), so different series do not line up with each other. */
 import { z } from 'zod';
 import { CommandError, defineCommand } from '../kernel.js';
+import { istIso } from '../time.js';
+import { assignedFact } from './facts.js';
 
 /** the shares an administrator may choose (demo pilot.js) */
 export const COMPARISON_CHOICES = [0, 10, 20, 30, 50] as const;
@@ -71,11 +73,17 @@ export const setComparisonGroup = defineCommand({
       ctx.rules.holdoutPct = pct;
       ctx.audit('rule', 'Comparison group changed from ' + old + '% to ' + pct + '% of the list');
     }
+    /* outcome fact: a policy that changes sides before any call connected is assigned again under the new share.
+       One that Ria already reached keeps the assignment it was contacted under. */
+    const reached = ctx.outcome ? new Set((await ctx.store.list('call')).filter(c => c.connected).map(c => c.policyNo)) : null;
     let inGroup = 0;
     for (const p of policies) {
       const want = inComparisonGroup(p.no, pct);
       if (want) inGroup++;
-      if (p.holdout !== want) { p.holdout = want; await ctx.store.put('policy', p.no, p); }
+      if (p.holdout !== want) {
+        p.holdout = want; await ctx.store.put('policy', p.no, p);
+        if (reached && !reached.has(p.no)) ctx.outcome?.(assignedFact(p, pct, istIso(ctx.now)));
+      }
     }
     return { pct, inGroup };
   },

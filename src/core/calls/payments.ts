@@ -13,6 +13,7 @@ import { isOpen, syncInList } from './links.js';
 import { sendTemplate } from './messages.js';
 import { cancelQueuedCalls } from './queued.js';
 import { payable } from './book.js';
+import { personWorked } from './facts.js';
 
 export { payable };
 
@@ -143,6 +144,20 @@ export const confirmPayment = defineCommand({
     await ctx.store.put('lead', l.id, l);
     await syncCalls(ctx, p, l);
     ctx.audit('payment', 'Payment for ' + p.name + ' confirmed by ' + words + ', ' + inr(a.amount) + ', reference ' + a.ref + ', link ' + a.linkId, p.no);
+    /* outcome fact (types.outcomes.ts): the renewal is completed now that the gateway or the insurer confirmed the
+       payment. It is this product's renewal only when the link was agreed on one of its calls; a payment on any
+       other link means the policy was renewed another way. */
+    if (ctx.outcome) {
+      const renewal = { policyNo: p.no, endDate: p.expiry, at: istIso(ctx.now) };
+      if (current.callId) {
+        const calls = await ctx.store.list('call', { where: { policyNo: p.no } });
+        // a paid-on date from a file is noon of that day, which can be later than the moment the file is loaded
+        const completedAt = Date.parse(at) > ctx.now.getTime() ? istIso(ctx.now) : at;
+        ctx.outcome({ event: 'renewal.completed', ...renewal, completedAt, confirmedBy: a.source, amount: a.amount, personInvolved: personWorked(l, calls) });
+      } else {
+        ctx.outcome({ event: 'renewal.closed', ...renewal, reason: 'renewed_elsewhere' });
+      }
+    }
     return { status: 'confirmed', policyNo: p.no, linkId: a.linkId, amount: a.amount };
   },
 });

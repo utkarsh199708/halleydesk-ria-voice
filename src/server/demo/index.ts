@@ -16,6 +16,8 @@ import type { PlatformDb } from '../db/index.js';
 import { PgStore } from '../db/store.js';
 import type { PlatformRunner } from '../runner.js';
 import { istIso } from '../../core/time.js';
+import { assignedFact } from '../../core/calls/facts.js';
+import { HdOutbox } from '../hd-events/outbox.js';
 
 /** the sample team of the demo, with the titles the screens show */
 export const DEMO_TEAM: readonly { name: string; role: Role; title: string; email: string }[] = [
@@ -43,7 +45,13 @@ export async function seedDemo(deps: ServerDeps & { ops: PlatformRunner }, o: { 
     const store = new PgStore(db, { defaultRules });
     const { rows } = await db.query<{ n: number }>('SELECT count(*)::int AS n FROM rules');
     if (!Number(rows[0]?.n ?? 0)) await store.saveRules(defaultRules());
-    for (const p of samplePolicies(now)) await store.put('policy', p.no, { ...p, addedAt: istIso(now) });
+    const policies = samplePolicies(now);
+    for (const p of policies) await store.put('policy', p.no, { ...p, addedAt: istIso(now) });
+    /* the sample list is this mode's list import: with HD_EVENTS=on each sample policy is placed in its group here */
+    if (deps.config.hdEvents) {
+      const share = (await store.rules()).holdoutPct;
+      await new HdOutbox(deps.config.hdEvents, deps.log, deps.now).record(db, policies.map((p) => assignedFact(p, share, istIso(now))));
+    }
   });
 
   const auth = createAuth({ db, now: deps.now, record: deps.ops.record, ...(o.scrypt ? { scrypt: o.scrypt } : {}) });

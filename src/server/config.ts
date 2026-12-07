@@ -4,6 +4,7 @@
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import type { AppConfig } from './contracts.js';
+import { checkHdEvents } from './hd-events/settings.js';
 import { readHdSsoSettings, type HdSsoSettings } from './auth/hd-sso.js';
 
 export class ConfigError extends Error {
@@ -92,6 +93,12 @@ const envSchema = z.object({
   RAZORPAY_KEY_ID: opt,
   RAZORPAY_KEY_SECRET: opt,
   RAZORPAY_WEBHOOK_SECRET: opt,
+
+  HD_EVENTS: oneOf('HD_EVENTS', ['off', 'on'] as const),
+  HD_EVENTS_URL: opt,
+  HD_EVENTS_KEY: opt,
+  HD_EVENTS_TENANT: opt,
+  HD_EVENTS_HASH_SECRET: opt,
 
   TRANSCRIPT_RETENTION_DAYS: intIn('TRANSCRIPT_RETENTION_DAYS', 1, 3650),
   RECORDING_RETENTION_DAYS: intIn('RECORDING_RETENTION_DAYS', 1, 3650),
@@ -231,6 +238,9 @@ export function loadConfigWithNotes(env: Env): LoadedConfig {
     if (!u || u.protocol !== 'https:') problems.push('PAYMENT_LINK_BASE must be a web address starting with https://');
   }
 
+  /* ---- outcome events for the Halley Desk dashboard (off unless HD_EVENTS=on) ---- */
+  const hdEvents = checkHdEvents(e, problems);
+
   /* ---- Halley Desk shared sign-in (off unless HD_SSO=on) ---- */
   const hd = readHdSsoSettings(env);
   problems.push(...hd.problems);
@@ -284,6 +294,7 @@ export function loadConfigWithNotes(env: Env): LoadedConfig {
       linkBase: e.PAYMENT_LINK_BASE,
       razorpay: payProvider === 'razorpay' ? { keyId: e.RAZORPAY_KEY_ID!, keySecret: e.RAZORPAY_KEY_SECRET!, webhookSecret: e.RAZORPAY_WEBHOOK_SECRET! } : undefined,
     },
+    ...(hdEvents ? { hdEvents } : {}),
     retention: {
       transcriptDays: e.TRANSCRIPT_RETENTION_DAYS ?? 365,
       recordingDays: e.RECORDING_RETENTION_DAYS ?? 180,
@@ -292,6 +303,7 @@ export function loadConfigWithNotes(env: Env): LoadedConfig {
   };
   if (!config.databaseUrl) notes.push(config.dataDir === ':memory:' ? 'Database: built-in, in memory (nothing is kept after the process stops).' : `Database: built-in, stored in ${config.dataDir}.`);
   if (voiceMode === 'simulated') notes.push('Calls are simulated: nobody is dialled (VOICE_MODE=simulated).');
+  if (hdEvents) notes.push('Outcome events are on (HD_EVENTS=on): renewal and call outcomes, without personal data, are sent to the Halley Desk collector.');
   return { config, notes, trustProxy, host: e.HOST ?? '0.0.0.0', ...(hd.settings ? { hdSso: hd.settings } : {}) };
 }
 

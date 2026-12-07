@@ -75,6 +75,7 @@ The log filter replaces cookies, authorization headers, passwords, tokens and ke
 | `META_TOKEN`, `META_APP_SECRET`, `META_VERIFY_TOKEN` | WhatsApp |
 | `SMS_HTTP_API_KEY` | SMS gateway |
 | `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | Payments, if that provider is used |
+| `HD_EVENTS_KEY`, `HD_EVENTS_HASH_SECRET` | Outcome events, only with `HD_EVENTS=on`: the collector's credential, and the secret that hides policy numbers and call ids |
 | `BOOTSTRAP_ADMIN_PASSWORD` | Optional first password |
 
 Anyone who can read the environment of the running container, the env file, or a backup of the server's configuration can read these. Restrict that (file mode 600, few administrators on the server). Rotation steps: `docs/RUNBOOK.md`, section 6.
@@ -110,7 +111,7 @@ It is an aid to showing that the trail was not altered quietly. It is not a lega
 | `/voice/*` | Anyone can reach it; each carrier adapter checks the carrier's signature (Twilio-style: `X-Twilio-Signature`; Plivo and Vobiz: their V3 signatures; Exotel, which does not sign: a secret in the address) and refuses with 403 otherwise. An adapter whose account settings are missing is not built at all, so nothing is accepted unsigned. The audio WebSocket checks a per-call secret and closes with code 1008 if it is wrong. These signatures carry no time, so a captured callback could be sent again for the same call. | Raw webhook bodies are used for the signature; bodies up to 1 MB |
 | `/hooks/whatsapp`, `/hooks/razorpay` | Anyone can reach them | Mounted only when that provider is configured (404 otherwise, and always in demo mode); the server refuses to start with the provider selected but its secret missing. Each checks an HMAC-SHA-256 of the raw body with the provider's secret, compared in constant time, and answers 401 when the header is missing or wrong. A WhatsApp message is applied once per message id; a Razorpay payment once per link and payment named inside the signed body, whatever event id header comes with it. A payment is confirmed only for the open link's exact amount. |
 
-Outbound, the server connects to: the carrier's API, `api.sarvam.ai` (and the language model address if one is set), the WhatsApp (Meta) API, the SMS gateway's address, and the payment provider's API if one is used. Nothing else is needed. Restrict the server's outbound traffic to these if your firewall allows.
+Outbound, the server connects to: the carrier's API, `api.sarvam.ai` (and the language model address if one is set), the WhatsApp (Meta) API, the SMS gateway's address, and the payment provider's API if one is used. With `HD_EVENTS=on` it also connects to the address in `HD_EVENTS_URL`. Nothing else is needed. Restrict the server's outbound traffic to these if your firewall allows.
 
 The container runs as a non-root user, with a read-only root filesystem, no added privileges and all Linux capabilities dropped, as written in `deploy/docker-compose.yml`. That file and the image have not been run under Docker yet.
 
@@ -125,6 +126,7 @@ The container runs as a non-root user, with a read-only root filesystem, no adde
 | WhatsApp (Meta) | The customer's number, the message text: name, vehicle, last digits of the registration, insurer, premium, expiry date, the payment link, callback time | The transcript |
 | SMS gateway | The customer's number and the same message text | The transcript |
 | Payment page (the insurer's or the broker's own, or Razorpay) | The payment link id the customer opens, and with Razorpay the amount and what that module sends to create the link. The customer types card or bank details only on that page. | Ria never asks for, hears or stores card numbers, one-time passwords or passwords: she has no approved line for them and hands over to a person. |
+| Halley Desk collector, only with `HD_EVENTS=on` (off by default; `docs/outcome-events.md`) | What happened to each renewal: placed in a group, first call connected, paid (with the amount), closed and why; how each call that reached the owner ended; that a person took a handover. A policy and a call appear only as a keyed hash (`HMAC-SHA256` with `HD_EVENTS_HASH_SECRET`). | Names, phone numbers, emails, registrations, policy numbers, call text, recordings, notes |
 
 Each of these is a processor of the broker's customers' data. The operator needs agreements with them (see section 9). Where a provider stores or processes data, and for how long, is that provider's own policy and is not controlled by this product.
 
