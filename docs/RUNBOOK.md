@@ -40,7 +40,7 @@ Edit `deploy/.env`. Every line in it is a setting; the ones you must fill in or 
 | `VOICE_MODE` | `simulated` dials nobody and plays calls in the browser. `native` makes real calls. Keep `simulated` until `docs/GO-LIVE.md` says otherwise. | `simulated` at first |
 | `CARRIER`, `CALLER_ID`, `CARRIER_ACCOUNT_*` | Which phone carrier, the number customers see (the broker's 1600-series number, written like `+911600123456`), and the carrier's account values. Needed when `VOICE_MODE=native`. The names after `CARRIER_ACCOUNT_` depend on the carrier: `docs/TELEPHONY.md`, section 3. | From the broker's carrier account |
 | `SARVAM_API_KEY` | Key for speech and voice. Needed when `VOICE_MODE=native`. Never put it in a repository or a chat message. | From the Sarvam account |
-| `MAX_CONCURRENT_CALLS` | How many calls may be live together. | `2` for the pilot |
+| `MAX_CONCURRENT_CALLS` | How many calls may be live together. | `3` for the pilot |
 | `RECORD_CALLS` | `true` saves call audio on this server. Ria already says the call may be recorded. | `false` unless the broker has decided otherwise |
 | `WHATSAPP_PROVIDER`, `META_*` | `log` writes messages to the log only and sends nothing. `meta` sends through WhatsApp Business. | `log` until templates are approved |
 | `SMS_PROVIDER`, `SMS_HTTP_*`, `SMS_DLT_ENTITY_ID` | Same idea for SMS. | `log` until DLT is done |
