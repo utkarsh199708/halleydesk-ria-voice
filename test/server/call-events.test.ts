@@ -68,6 +68,22 @@ describe('side-channel events', () => {
     expect(log.recent(9)).toEqual([]);
   });
 
+  it('forgets the longest-silent calls, so memory stays bounded over a long day', () => {
+    const log = new CallEventLog(10, { calls: 2 });
+    log.remember(sideEvent('C1', 'P1', 'card_show', {}));
+    log.remember(sideEvent('C2', 'P1', 'card_show', {}));
+    log.remember(sideEvent('C1', 'P1', 'card_show', {}));
+    log.remember(sideEvent('C3', 'P1', 'card_show', {}));
+    expect([log.kept('C1'), log.kept('C2'), log.kept('C3')]).toEqual([2, 0, 1]);
+  });
+
+  it('numbers from the given start, so ids stay above those of an earlier server process', () => {
+    const log = new CallEventLog(10, { startAt: 5000 });
+    expect(log.latest()).toBe(5000);
+    expect(log.remember(sideEvent('C1', 'P1', 'card_show', {}))).toBe(5001);
+    expect(log.recent(400).map((l) => l.seq)).toEqual([5001]);
+  });
+
   it('parses the per-session filter and applies it', () => {
     expect(parseOnlyCalls(undefined)).toBeUndefined();
     expect(parseOnlyCalls('')).toBeUndefined();
@@ -150,6 +166,52 @@ describe('live updates for one call session', () => {
     two.close();
     expect(second).toContain('"score":65');
     expect(second).not.toContain('"score":10');
+  });
+
+  const idsOf = (text: string) => [...text.matchAll(/^id: (\d+)$/gm)].map((m) => Number(m[1]));
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  it('replays to a screen that dropped before it had received any call event', async () => {
+    const one = await open('/api/events');
+    await wait(100);
+    const lastId = idsOf(one.read()).pop();
+    one.close();
+    expect(lastId).toBeDefined();
+    bus.publish(sideEvent('C5', 'P1', 'score_changed', { score: 42 }));
+    await wait(30);
+    const two = await open('/api/events', String(lastId));
+    await wait(150);
+    expect(two.read()).toContain('"score":42');
+    two.close();
+  });
+
+  it('accepts ?lastEventId= from a page that had to open a new EventSource', async () => {
+    const one = await open('/api/events');
+    await wait(100);
+    const lastId = idsOf(one.read()).pop()!;
+    one.close();
+    bus.publish(sideEvent('C6', 'P1', 'score_changed', { score: 43 }));
+    await wait(30);
+    const two = await open('/api/events?lastEventId=' + lastId);
+    await wait(150);
+    expect(two.read()).toContain('"score":43');
+    two.close();
+  });
+
+  it('replays several calls of one session in the order they happened', async () => {
+    const one = await open('/api/events?onlyCall=A1,A2');
+    await wait(100);
+    const lastId = idsOf(one.read()).pop() ?? 0;
+    one.close();
+    bus.publish(sideEvent('A2', 'P1', 'score_changed', { n: 'first' }));
+    bus.publish(sideEvent('A1', 'P1', 'score_changed', { n: 'second' }));
+    await wait(30);
+    const two = await open('/api/events?onlyCall=A1,A2', String(lastId));
+    await wait(150);
+    const text = two.read();
+    two.close();
+    expect(text.indexOf('"first"')).toBeGreaterThan(-1);
+    expect(text.indexOf('"first"')).toBeLessThan(text.indexOf('"second"'));
   });
 
   it('replays what a full-screen reconnect missed, without ?onlyCall (RR-225)', async () => {

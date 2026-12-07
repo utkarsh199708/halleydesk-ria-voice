@@ -46,15 +46,26 @@ export interface LoggedCallEvent {
   event: ServerEvent;
 }
 
-/** Bounded per-call replay buffer. Keeps the last `perCall` call events of every
-    call (default 200): enough for a screen reconnect, small enough that a long
-    day of calls cannot grow memory without end. */
+/** Bounded replay buffer. Keeps the last `perCall` events (default 200) of the
+    `calls` most recently active calls (default 200): enough for a screen
+    reconnect, small enough that a long day of calls cannot grow memory without
+    end. `startAt` is where numbering begins: the server passes the start time, so
+    ids keep rising across restarts and an old Last-Event-ID hides nothing new. */
 export class CallEventLog {
-  private seq = 0;
+  private seq: number;
+  private readonly maxCalls: number;
   private readonly tagged = new WeakMap<object, number>();
   private readonly byCall = new Map<string, LoggedCallEvent[]>();
 
-  constructor(private readonly perCall = 200) {}
+  constructor(private readonly perCall = 200, o: { calls?: number; startAt?: number } = {}) {
+    this.maxCalls = o.calls ?? 200;
+    this.seq = o.startAt ?? 0;
+  }
+
+  /** The id of the newest event (the start value when there is none yet). */
+  latest(): number {
+    return this.seq;
+  }
 
   /** Number a call event and remember it; other event types pass through
       untouched. Returns the SSE id, or undefined for non-call events. */
@@ -66,7 +77,10 @@ export class CallEventLog {
     const list = this.byCall.get(callId) ?? [];
     list.push({ seq, event: e });
     while (list.length > this.perCall) list.shift();
+    // re-insert so the map stays ordered from longest silent to most recent
+    this.byCall.delete(callId);
     this.byCall.set(callId, list);
+    while (this.byCall.size > this.maxCalls) this.byCall.delete(this.byCall.keys().next().value!);
     return seq;
   }
 

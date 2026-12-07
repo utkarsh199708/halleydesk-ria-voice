@@ -46,7 +46,7 @@ function livePasswordNeeded() { liveDisconnect(); LIVE.booted = false; siPasswor
 async function liveSignOut(btn) {
   if (btn) btn.disabled = true;
   try { await api('POST', '/api/logout', {}); } catch (e) { /* signed out anyway */ }
-  liveDisconnect(); LIVE.user = null; LIVE.booted = false; LIVE.users = null; LIVE.kept = null; S = null;
+  liveDisconnect(); LIVE.lastEventId = ''; LIVE.user = null; LIVE.booted = false; LIVE.users = null; LIVE.kept = null; S = null;
   siSignInForm('You are signed out.');
 }
 document.addEventListener('submit', async e => {

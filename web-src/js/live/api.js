@@ -111,16 +111,19 @@ function liveSaveText(text, name) { liveSaveBlob(new Blob([text], { type: 'text/
 /* ---------- Live updates (server-sent events) ---------- */
 function liveConnect() {
   if (LIVE.source) return;
-  const es = new EventSource('/api/events', { withCredentials: true });
+  /* a new EventSource forgets the browser's Last-Event-ID, so the id is passed on to get the missed call events */
+  const resume = LIVE.lastEventId ? '?lastEventId=' + encodeURIComponent(LIVE.lastEventId) : '';
+  const es = new EventSource('/api/events' + resume, { withCredentials: true });
+  const keepId = ev => { if (ev.lastEventId) LIVE.lastEventId = ev.lastEventId; };
   LIVE.source = es;
   es.addEventListener('changed', ev => { let d = null; try { d = JSON.parse(ev.data); } catch (e) { /* no number: catch up anyway */ } liveChanged(d); });
-  es.addEventListener('call', ev => { try { liveCallEvent(JSON.parse(ev.data)); } catch (e) { console.error(e); } });
+  es.addEventListener('call', ev => { keepId(ev); try { liveCallEvent(JSON.parse(ev.data)); } catch (e) { console.error(e); } });
   es.addEventListener('handover', ev => {
     try { const d = JSON.parse(ev.data); if (d && d.text) toast(d.text); } catch (e) { /* ignore a malformed event */ }
     liveSyncSoon();
   });
   es.addEventListener('signed_out', () => { liveDisconnect(); liveSignedOut(); });
-  es.addEventListener('ready', () => { liveOnline(); if (LIVE.booted) liveSyncSoon(); });
+  es.addEventListener('ready', ev => { keepId(ev); liveOnline(); if (LIVE.booted) liveSyncSoon(); });
   es.onerror = () => {
     liveOffline();
     if (es.readyState !== EventSource.CLOSED) return; // the browser reconnects by itself

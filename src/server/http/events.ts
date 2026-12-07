@@ -52,7 +52,7 @@ export function registerEventRoutes(app: FastifyInstance, deps: AppDeps, o: { co
   /* Replay buffer for the call side channel (RR-214): remembers every call event
      with an SSE id, so a screen that reconnects gets what it missed. Subscribed
      first, so every call event is numbered before any stream sees it. */
-  const callLog = new CallEventLog();
+  const callLog = new CallEventLog(200, { startAt: Date.now() });
   deps.bus.subscribe((e) => { callLog.remember(e); });
 
   async function visible(actor: Actor, e: ServerEvent, onlyCalls?: readonly string[]): Promise<ServerEvent | undefined> {
@@ -91,7 +91,13 @@ export function registerEventRoutes(app: FastifyInstance, deps: AppDeps, o: { co
     });
     res.write('retry: 5000\n\n');
 
-    const onlyCalls = parseOnlyCalls((req.query as Record<string, unknown> | undefined)?.onlyCall as string | string[] | undefined);
+    const query = req.query as Record<string, unknown> | undefined;
+    const onlyCalls = parseOnlyCalls(query?.onlyCall as string | string[] | undefined);
+    // the browser sends the header when it reconnects by itself; a page that opens a new
+    // EventSource cannot set headers and passes the same id in the query
+    const resume = req.headers['last-event-id'] ?? query?.lastEventId;
+    const lastId = typeof resume === 'string' && resume !== '' ? Number(resume) : NaN;
+    const resuming = Number.isInteger(lastId) && lastId >= 0;
     let chain = Promise.resolve();
     let ended = false;
     const write = (event: string, data: unknown, id?: number) => {
@@ -125,15 +131,16 @@ export function registerEventRoutes(app: FastifyInstance, deps: AppDeps, o: { co
     const auth = async () => !!(await deps.auth.resolve(token, { touch: false }));
     open.add(end);
     req.raw.on('close', end);
-    write('ready', { type: 'ready', at: o.now().toISOString() });
+    // a new screen learns where it stands, so a drop before its first call event is still replayed.
+    // A resuming one keeps its own id until the replay below has reached it.
+    write('ready', { type: 'ready', at: o.now().toISOString() }, resuming ? undefined : callLog.latest());
     // a reconnecting screen sends Last-Event-ID: replay what it missed, in order. A screen
     // with ?onlyCall gets only its own session's events; one that listens to everything (the
     // Live call screen connects without it) gets the recent missed events across calls (RR-225).
-    const lastId = Number(req.headers['last-event-id']);
-    if (Number.isInteger(lastId) && lastId >= 0) {
+    if (resuming) {
       chain = chain.then(async () => {
         const missed = onlyCalls
-          ? onlyCalls.flatMap((callId) => callLog.eventsSince(callId, lastId).slice(0, 200))
+          ? onlyCalls.flatMap((callId) => callLog.eventsSince(callId, lastId)).sort((a, b) => a.seq - b.seq).slice(-200)
           : callLog.recent(lastId, 200);
         for (const m of missed) {
           const out = await visible(actor, m.event, onlyCalls);
