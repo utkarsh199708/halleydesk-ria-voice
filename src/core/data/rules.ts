@@ -40,6 +40,13 @@ export const rulesPatchSchema = z.object({
   /** why calling is paused, shown with the pause */
   callingPausedReason: z.string().max(300).optional(),
   money: z.object({ brokeragePct: figure, costPerMinute: figure, pilotFee: figure }).strict().optional(),
+  /** the fact sheet (RR-217): free text, capped so one field cannot flood the Activity log */
+  facts: z.object({
+    company: z.string().max(2000, 'Keep each fact under 2000 characters.').optional(),
+    plans: z.string().max(2000, 'Keep each fact under 2000 characters.').optional(),
+    offerTerms: z.string().max(2000, 'Keep each fact under 2000 characters.').optional(),
+    neverPromise: z.string().max(2000, 'Keep each fact under 2000 characters.').optional(),
+  }).strict().optional(),
 }).strict();
 export type RulesPatch = z.infer<typeof rulesPatchSchema>;
 
@@ -168,6 +175,21 @@ export function applyRulesPatch(cur: Rules, patch: RulesPatch, env: RulesCheckEn
     }
     next.money = m;
   }
+  if (patch.facts) {
+    const known = ['company', 'plans', 'offerTerms', 'neverPromise'] as const;
+    for (const k of Object.keys(patch.facts)) {
+      if (!(known as readonly string[]).includes(k)) bad('There is no fact sheet field ' + k + ' to change.');
+    }
+    const f = { ...(next.facts ?? { company: '', plans: '', offerTerms: '', neverPromise: '' }) };
+    for (const k of known) {
+      if (k in patch.facts) {
+        const t = String(patch.facts[k] ?? '').replace(/\s+/g, ' ').trim();
+        if (t.length > 2000) bad('Keep each fact under 2000 characters.');
+        f[k] = t;
+      }
+    }
+    next.facts = f;
+  }
   return next;
 }
 
@@ -182,6 +204,12 @@ export function figWords(v: number | null | undefined, kind?: 'pct'): string {
   if (kind === 'pct') return v + '%';
   const paise = Math.round(v * 100) % 100;
   return '₹' + grp(Math.floor(v)) + (paise ? '.' + String(paise).padStart(2, '0') : '');
+}
+/** A fact-sheet field in the Activity log: empty reads 'not set', long text is cut to 80 characters. */
+export function factWords(v: string | null | undefined): string {
+  const t = String(v ?? '').replace(/\s+/g, ' ').trim();
+  if (!t) return 'not set';
+  return t.length > 80 ? t.slice(0, 77) + '...' : t;
 }
 function langsWords(r: Rules): string { return r.languages.enabled.map(languageName).join(', ') + '; calls start in ' + languageName(r.languages.default) + ' when no preference is known'; }
 
@@ -205,6 +233,13 @@ export function ruleDiff(a: Rules, b: Rules): string[] {
   add('Brokerage, percent of premium', figWords(a.money.brokeragePct, 'pct'), figWords(b.money.brokeragePct, 'pct'));
   add('Cost per connected minute', figWords(a.money.costPerMinute), figWords(b.money.costPerMinute));
   add('Fixed monthly or pilot fee', figWords(a.money.pilotFee), figWords(b.money.pilotFee));
+  /* rules stored before the fact sheet existed carry no facts: read them as empty */
+  const af = a.facts ?? { company: '', plans: '', offerTerms: '', neverPromise: '' };
+  const bf = b.facts ?? { company: '', plans: '', offerTerms: '', neverPromise: '' };
+  add('Company facts', factWords(af.company), factWords(bf.company));
+  add('Plans facts', factWords(af.plans), factWords(bf.plans));
+  add('Offer-terms facts', factWords(af.offerTerms), factWords(bf.offerTerms));
+  add('Never-promise facts', factWords(af.neverPromise), factWords(bf.neverPromise));
   return out;
 }
 
@@ -228,8 +263,8 @@ export function ruleChangeSummary(a: Rules, b: Rules): string {
 
 /* ---------- defaults ---------- */
 
-/** The rule fields "Restore defaults" puts back. The broker's figures, the team, the comparison group,
-    languages, provider settings and insurer names the broker's lists added are kept. */
+/** The rule fields "Restore defaults" puts back. The broker's figures, the fact sheet, the team, the
+    comparison group, languages, provider settings and insurer names the broker's lists added are kept. */
 export function restoredRules(cur: Rules, team: readonly string[]): Rules {
   const d = defaultRules();
   const next: Rules = structuredClone(cur);
@@ -254,6 +289,7 @@ export function rulesChanged(r: Rules): boolean {
     cadenceDays: x.cadenceDays, start: x.callingWindow.start, end: x.callingWindow.end, maxAttempts: x.maxAttempts, retryGapHours: x.retryGapHours,
     maxCallsPerCycle: x.maxCallsPerCycle, transferDesk: x.transferDesk, transferBackup: x.transferBackup || '', handoverWaitSecs: x.handoverWaitSecs,
     brokerName: x.brokerName, agentName: x.agentName, insurers: Object.keys(d.insurers).map((k) => x.insurers[k] ?? null),
+    facts: x.facts ?? { company: '', plans: '', offerTerms: '', neverPromise: '' },
   });
   return JSON.stringify(pick(r)) !== JSON.stringify(pick(d)) || !!Number(r.holdoutPct);
 }

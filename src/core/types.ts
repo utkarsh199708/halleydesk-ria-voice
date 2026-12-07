@@ -103,6 +103,18 @@ export interface MoneyRules {
   /** monthly pilot fee in rupees */
   pilotFee?: number | null;
 }
+/** The fact sheet: what Ria may claim about the broker (RR-217). Edited on the
+    Rules screen by an administrator; empty until someone fills it in. */
+export interface Facts {
+  /** the company as Ria names it, e.g. licence and line of business */
+  company: string;
+  /** which plans and insurers are offered */
+  plans: string;
+  /** offer terms: prices, discounts, payment by link only */
+  offerTerms: string;
+  /** what Ria must never promise */
+  neverPromise: string;
+}
 export interface Rules {
   brokerName: string;
   /** Ria's name as written on screens */
@@ -130,6 +142,8 @@ export interface Rules {
   holdoutPct: number;
   /** the broker's own figures; empty until someone enters them */
   money: MoneyRules;
+  /** the fact sheet; empty until an administrator fills it in on the Rules screen */
+  facts: Facts;
   /** which languages Ria may speak. With `requireApproval`, a language is used on a call or in a message only while
       its script is approved at the current version (Script screen); a missing value counts as true. */
   languages: { enabled: LangCode[]; default: LangCode; requireApproval?: boolean };
@@ -170,6 +184,7 @@ export function defaultRules(): Rules {
     handoverWaitSecs: 60,
     holdoutPct: 0,
     money: {},
+    facts: { company: '', plans: '', offerTerms: '', neverPromise: '' },
     languages: { enabled: ['en', 'ta'], default: 'en', requireApproval: false },
     callingPaused: false,
     callingPausedReason: '',

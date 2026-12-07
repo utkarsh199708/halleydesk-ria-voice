@@ -94,3 +94,34 @@ describe('rules commands', () => {
     expect(ruleDiff(a, b)).toEqual(['Handover backup changed from Kowsalya Ravi to no backup', 'Cost per connected minute changed from not set to ₹7.50']);
   });
 });
+
+describe('fact sheet (RR-217)', () => {
+  it('edits each field and trims spacing', () => {
+    const r = tryPatch({ facts: { company: '  Acme Brokers,\nIRDAI 123  ', plans: 'Motor renewals', offerTerms: '', neverPromise: 'Same-day issue' } });
+    expect(r.facts).toEqual({ company: 'Acme Brokers, IRDAI 123', plans: 'Motor renewals', offerTerms: '', neverPromise: 'Same-day issue' });
+    expect(rulesChanged(r)).toBe(true);
+    expect(rulesChanged(defaultRules())).toBe(false);
+  });
+  it('refuses over-long fields and unknown fact keys', () => {
+    refused({ facts: { company: 'x'.repeat(2001) } }, /under 2000 characters/);
+    let err: unknown;
+    try { applyRulesPatch(defaultRules(), { facts: { slogan: 'hi' } } as unknown as RulesPatch, env); } catch (e) { err = e; }
+    expect(err).toBeDefined();
+  });
+  it('words fact changes for the Activity log and keeps them on restore', async () => {
+    const a = defaultRules();
+    const b = { ...defaultRules(), facts: { company: 'Acme', plans: '', offerTerms: '', neverPromise: '' } };
+    expect(ruleDiff(a, b)).toEqual(['Company facts changed from not set to Acme']);
+    const store = new MemoryStore();
+    const t = makeCtx({ now: NOW, store });
+    const r = await rulesUpdate.run(t.ctx, { facts: { company: 'Acme Brokers' } });
+    expect(r.changed).toEqual(['Company facts changed from not set to Acme Brokers']);
+    expect((await store.rules()).facts.company).toBe('Acme Brokers');
+    const r2 = await rulesRestoreDefaults.run(t.ctx, {});
+    expect(r2.rules.facts.company).toBe('Acme Brokers');
+  });
+  it('reads rules stored before the fact sheet as empty', () => {
+    const { facts: _dropped, ...old } = defaultRules();
+    expect(ruleDiff(old as Rules, defaultRules())).toEqual([]);
+  });
+});
