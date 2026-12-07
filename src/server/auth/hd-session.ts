@@ -77,6 +77,9 @@ export interface HdSessions {
   endBy(who: { sub?: string; sid?: string }): Promise<number>;
   /** delete the session behind this cookie; gives back the id token of a shared session for the sign-out address */
   signOut(token: string | undefined): Promise<{ idToken?: string }>;
+  /** for the top bar: the shared session behind this cookie, checked as on every request, with the products and
+      name the identity service last gave. Undefined for no session or a session made with a password. */
+  barFor(token: string | undefined): Promise<{ tokenHash: string; products: unknown[]; name: string } | undefined>;
 }
 
 interface AccountRow { id: string; name: string; role: Role; disabled: boolean; hd_sub: string | null }
@@ -116,7 +119,8 @@ export function createHdSessions(o: HdSessionsOptions): HdSessions {
     return { id: made.user.id, name: made.user.name, role, disabled: false, hd_sub: id.sub };
   }
 
-  const stored = (id: HdIdentity) => ({ email: id.email, roles: id.roles, ...(id.dealer ? { dealer: id.dealer } : {}) });
+  /* what is kept with the session from the last accepted token; products and name are for the top bar */
+  const stored = (id: HdIdentity) => ({ email: id.email, roles: id.roles, ...(id.dealer ? { dealer: id.dealer } : {}), products: id.products, ...(id.name ? { name: id.name } : {}) });
 
   async function end(s: Session, why: string): Promise<undefined> {
     const { rows } = await db.query<{ token_hash: string }>('DELETE FROM sessions WHERE token_hash = $1 RETURNING token_hash', [s.tokenHash]);
@@ -164,6 +168,18 @@ export function createHdSessions(o: HdSessionsOptions): HdSessions {
     }
   }
 
+  async function resolve(token: string | undefined, opts?: { touch?: boolean }): Promise<Session | undefined> {
+    const s = await auth.resolve(token, opts);
+    if (!s?.shared || o.now() <= s.shared.checkAgainAt) return s;
+    // one check at a time for a session: requests that arrive meanwhile wait for the same answer
+    let running = checking.get(s.tokenHash);
+    if (!running) {
+      running = check(s).finally(() => { checking.delete(s.tokenHash); });
+      checking.set(s.tokenHash, running);
+    }
+    return running;
+  }
+
   return {
     sso,
 
@@ -185,16 +201,20 @@ export function createHdSessions(o: HdSessionsOptions): HdSessions {
       }
     },
 
-    async resolve(token, opts) {
-      const s = await auth.resolve(token, opts);
-      if (!s?.shared || o.now() <= s.shared.checkAgainAt) return s;
-      // one check at a time for a session: requests that arrive meanwhile wait for the same answer
-      let running = checking.get(s.tokenHash);
-      if (!running) {
-        running = check(s).finally(() => { checking.delete(s.tokenHash); });
-        checking.set(s.tokenHash, running);
-      }
-      return running;
+    resolve,
+
+    async barFor(token) {
+      const s = await resolve(token);
+      if (!s?.shared) return undefined;
+      const { rows } = await db.query<{ hd_identity: unknown }>('SELECT hd_identity FROM sessions WHERE token_hash = $1', [s.tokenHash]);
+      let kept = rows[0]?.hd_identity;
+      if (typeof kept === 'string') { try { kept = JSON.parse(kept); } catch { kept = undefined; } }
+      const k = (kept && typeof kept === 'object' ? kept : {}) as { products?: unknown; name?: unknown };
+      /* a session started before the bar kept no products: until its next check (at most five minutes) it shows this
+         product only */
+      const products = Array.isArray(k.products) ? k.products : [];
+      const name = typeof k.name === 'string' && k.name.trim() ? k.name.trim() : s.user.name;
+      return { tokenHash: s.tokenHash, products, name };
     },
 
     async endBy(who) {

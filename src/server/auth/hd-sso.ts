@@ -14,13 +14,16 @@
    - Two kinds of failure. `Refused`: a clear "no" (the person may not come in, or the session
      is over). `SsoError`: the identity service could not be asked or did not give a usable
      answer, so nothing is known either way. */
-import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, createHmac, hkdfSync, randomBytes, timingSafeEqual } from 'node:crypto';
 import { compactVerify, createLocalJWKSet, decodeProtectedHeader, errors as joseErrors, type JSONWebKeySet } from 'jose';
 
 /** the name the identity service knows this product by (the `products` claim) */
 export const HD_PRODUCT = 'ria-voice';
 export const HD_ROLES = ['administrator', 'operations', 'finance', 'compliance', 'dealer', 'read-only'] as const;
 export type HdRole = (typeof HD_ROLES)[number];
+/** the six Halley Desk products, in the order the top bar lists them (the `products` claim) */
+export const HD_PRODUCTS = ['renewals', 'ria-voice', 'solutionai', 'ria', 'reconmate-runs', 'reconmate-payouts'] as const;
+export type HdProduct = (typeof HD_PRODUCTS)[number];
 
 export const HD_CALLBACK_PATH = '/auth/hd/callback';
 export const STATE_SECONDS = 600;
@@ -122,7 +125,22 @@ export interface HdSsoSettings {
   publicUrl: string;
   /** true: the product's own email and password sign-in is switched off */
   only: boolean;
+  /** what the Halley Desk top bar links to; read only when HD_SSO=on. Missing: nothing is set up */
+  bar?: HdBarSettings;
 }
+
+/** The top bar's settings (docs/halley-desk-sign-in.md, section 10). An address that is not set is left out. */
+export interface HdBarSettings {
+  /** HD_HOME_URL: the Halley Desk home page */
+  home?: string;
+  /** HD_HOME_URL_<PRODUCT>: where each product is */
+  products: Partial<Record<HdProduct, string>>;
+  /** HD_SSO_TENANT_NAME: the tenant's display name; the alias is shown without it */
+  tenantName?: string;
+}
+
+/** the setting that holds a product's address, for example HD_HOME_URL_RIA_VOICE */
+export const barSettingName = (product: HdProduct) => 'HD_HOME_URL_' + product.toUpperCase().replace(/-/g, '_');
 
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 
@@ -178,8 +196,24 @@ export function readHdSsoSettings(env: Record<string, string | undefined>): { se
   if (secret && secret.length < 32) problems.push('HD_SSO_CLIENT_SECRET must be at least 32 characters: use the long random secret the identity service generates');
   const tenant = get('HD_SSO_TENANT');
   if (tenant && !TENANT_ALIAS.test(tenant)) problems.push('HD_SSO_TENANT must be a tenant alias such as demo-motors: lower-case letters, digits and hyphens, starting with a letter or digit, at most 63 characters');
+  /* the top bar: each address is checked like the issuer (https, or http on this machine; a path is allowed, so an
+     address can be a product's /auth/hd/login). A setting that is left out is "not set up yet" in the bar. */
+  const bar: HdBarSettings = { products: {} };
+  const home = get('HD_HOME_URL');
+  if (home) { const p = addressProblem('HD_HOME_URL', home, { path: true }); if (p) problems.push(p); else bar.home = home; }
+  for (const product of HD_PRODUCTS) {
+    const name = barSettingName(product);
+    const v = get(name);
+    if (!v) continue;
+    const p = addressProblem(name, v, { path: true });
+    if (p) problems.push(p); else bar.products[product] = v;
+  }
+  const tenantName = get('HD_SSO_TENANT_NAME');
+  // eslint-disable-next-line no-control-regex
+  if (tenantName && (tenantName.length > 100 || /[\u0000-\u001f\u007f]/.test(tenantName))) problems.push('HD_SSO_TENANT_NAME must be a name of at most 100 characters on one line');
+  else if (tenantName) bar.tenantName = tenantName;
   if (problems.length || !issuer || !publicUrl || !clientId || !secret || !tenant) return { problems, notes };
-  const settings: HdSsoSettings = { issuer, clientId, clientSecret: '', tenant, publicUrl: new URL(publicUrl).origin, only };
+  const settings: HdSsoSettings = { issuer, clientId, clientSecret: '', tenant, publicUrl: new URL(publicUrl).origin, only, bar };
   // not enumerable: a settings object that is logged, printed or turned into JSON by mistake does not show the secret
   Object.defineProperty(settings, 'clientSecret', { value: secret, enumerable: false, writable: false });
   return { settings, problems, notes };
@@ -198,6 +232,8 @@ export interface HdIdentity {
   /** the dealer's code; present when `roles` has `dealer` */
   dealer?: string;
   tenant: string;
+  /** the Halley Desk products the person may open, of the six known ones, in the fixed order; always holds this one */
+  products: HdProduct[];
 }
 export interface HdTokens { identity: HdIdentity; idToken: string; refreshToken: string }
 export interface HdSignedIn extends HdTokens { returnTo: string }
@@ -207,6 +243,17 @@ export interface HdSso {
   readonly only: boolean;
   /** true when the public address is https: cookies are then marked Secure */
   readonly secureCookies: boolean;
+  /** the identity service's origin: the browser is sent there after "Sign out", so form-action must allow it */
+  readonly issuerOrigin: string;
+  /** HD_SSO_TENANT, the tenant alias */
+  readonly tenant: string;
+  /** what the top bar links to */
+  readonly bar: HdBarSettings;
+  /** the token the top bar's sign-out form carries for this session (by the hash of its cookie); made with a key
+      from the client secret, so only this server can make it */
+  formToken(sessionTokenHash: string): string;
+  /** is this the sign-out form token of this session? Compared in the same time whatever it is */
+  formTokenMatches(sessionTokenHash: string, given: unknown): boolean;
   /** start a sign-in: where to send the browser, and the value of the state cookie to set */
   begin(returnTo?: unknown): Promise<{ url: string; stateCookie: string }>;
   /** finish a sign-in from the callback's query and the state cookie */
@@ -299,6 +346,8 @@ export function createHdSso(settings: HdSsoSettings, o: HdSsoOptions = {}): HdSs
   const derive = (use: string) => Buffer.from(hkdfSync('sha256', Buffer.from(secret, 'utf8'), salt, use, 32));
   const stateKey = derive('state cookie v1');
   const storeKey = derive('stored tokens v1');
+  const formKey = derive('sign-out form v1');
+  const formToken = (sessionTokenHash: string) => createHmac('sha256', formKey).update(sessionTokenHash, 'utf8').digest('base64url');
 
   /* ---- talking to the identity service ---- */
 
@@ -495,7 +544,9 @@ export function createHdSso(settings: HdSsoSettings, o: HdSsoOptions = {}): HdSs
     if (claims.email_verified !== true) throw new Refused('email_unverified', 'email_verified is not true');
     const name = text(typeof claims.name === 'string' ? claims.name.trim() : undefined, 200)
       ?? text([claims.given_name, claims.family_name].filter((p) => typeof p === 'string' && p.trim()).map((p) => (p as string).trim()).join(' '), 200);
-    return { sub, sid, email, ...(name ? { name } : {}), roles: [...new Set(roles as HdRole[])], ...(dealer ? { dealer } : {}), tenant };
+    // the products this person may open, of the six known ones, in the fixed order; anything else is ignored
+    const products = HD_PRODUCTS.filter((p) => (claims.products as unknown[]).includes(p));
+    return { sub, sid, email, ...(name ? { name } : {}), roles: [...new Set(roles as HdRole[])], ...(dealer ? { dealer } : {}), tenant, products };
   }
 
   /** the token endpoint. `noMeans` is the reason given when the service answers invalid_grant. */
@@ -521,6 +572,11 @@ export function createHdSso(settings: HdSsoSettings, o: HdSsoOptions = {}): HdSs
     publicUrl,
     only: settings.only,
     secureCookies: publicUrl.startsWith('https:'),
+    issuerOrigin: new URL(issuer).origin,
+    tenant,
+    bar: settings.bar ?? { products: {} },
+    formToken,
+    formTokenMatches: (sessionTokenHash, given) => typeof given === 'string' && given.length > 0 && given.length <= 100 && sameText(given, formToken(sessionTokenHash)),
 
     async begin(returnTo) {
       const d = await discovery();

@@ -260,7 +260,7 @@ describe('begin', () => {
 describe('finish', () => {
   it('signs a person in and says who they are', async () => {
     const s = await signIn(helper(), { roles: ['dealer', 'read-only'], dealer: 'DLR-014', name: 'Kiran Demo', email: 'Kiran@Demo-Motors.example', sub: 'sub-kiran', sid: 'sid-9' }, '/leads');
-    expect(s.identity).toEqual({ sub: 'sub-kiran', sid: 'sid-9', email: 'Kiran@Demo-Motors.example', name: 'Kiran Demo', roles: ['dealer', 'read-only'], dealer: 'DLR-014', tenant: 'demo-motors' });
+    expect(s.identity).toEqual({ sub: 'sub-kiran', sid: 'sid-9', email: 'Kiran@Demo-Motors.example', name: 'Kiran Demo', roles: ['dealer', 'read-only'], dealer: 'DLR-014', tenant: 'demo-motors', products: ['renewals', 'ria-voice'] });
     expect(s.returnTo).toBe('/leads');
     expect(s.idToken.split('.')).toHaveLength(3);
     expect(s.refreshToken).toMatch(/^rt-/);
