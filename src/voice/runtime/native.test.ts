@@ -134,6 +134,21 @@ describe('greeting prewarm (RR-223)', () => {
     expect(rig.voice.requests.filter((r) => r.key === 'open1')).toHaveLength(1);
   });
 
+  it('logs how long after dialling the greeting was asked for', async () => {
+    const entries: object[] = [];
+    const rig = loopbackRig({
+      script: { steps: [{ silence: true }, { silence: true }] },
+      runtime: {
+        previewGreeting: (input) => new FakeDialogue({ lang: input.lang }).start().say,
+        log: { info: (o) => { entries.push(o); }, warn: () => undefined, error: () => undefined },
+      },
+    });
+    const place = rig.carrier.placeCall.bind(rig.carrier);
+    rig.carrier.placeCall = async (r) => { await rig.clock.advance(700); return place(r); };
+    await rig.call();
+    expect(entries.find((e) => 'msSinceDial' in e)).toMatchObject({ msSinceDial: 700 });
+  });
+
   it('a preview that fails changes nothing: the greeting is fetched when answered', async () => {
     const rig = loopbackRig({
       script: { steps: [{ silence: true }, { silence: true }] },

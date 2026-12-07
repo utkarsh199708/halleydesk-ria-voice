@@ -129,7 +129,6 @@ export class NativeVoiceRuntime implements VoiceRuntime {
   private prewarmGreeting(call: LiveCall): void {
     const preview = this.o.previewGreeting;
     if (!preview) return;
-    const dialledAt = this.clock.now();
     let say: SpokenLine[];
     try {
       say = preview({ ...call.input, callId: call.callId });
@@ -142,7 +141,7 @@ export class NativeVoiceRuntime implements VoiceRuntime {
     } catch {
       return;
     }
-    this.log.info({ callId: call.callId, lines: say.length, msSinceDial: Math.max(0, this.clock.now() - dialledAt) }, 'greeting audio requested ahead of answer');
+    this.log.info({ callId: call.callId, lines: say.length, msSinceDial: Math.max(0, this.clock.now() - call.startedAt) }, 'greeting audio requested ahead of answer');
   }
 
   onFinished(cb: (r: CallReport) => Promise<void>): void { this.finishedCbs.push(cb); }
