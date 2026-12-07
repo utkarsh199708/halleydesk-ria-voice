@@ -40,8 +40,26 @@ export interface CallProgress {
   transcript: TranscriptItem[];
 }
 
+/* The record is read, extended and written back, so two appends of one call must not
+   overlap or one turn is lost. This queues them inside the one server process. */
+const appending = new Map<string, Promise<unknown>>();
+
 /** Append one turn to the in-progress transcript (creates the record on the first turn). */
-export async function appendTurn(
+export function appendTurn(
+  store: Store,
+  call: { callId: string; policyNo: string; startedAt: string },
+  item: TranscriptItem,
+  now: string,
+): Promise<CallProgress> {
+  const run = () => writeTurn(store, call, item, now);
+  const next = (appending.get(call.callId) ?? Promise.resolve()).then(run, run);
+  appending.set(call.callId, next);
+  const done = () => { if (appending.get(call.callId) === next) appending.delete(call.callId); };
+  next.then(done, done);
+  return next;
+}
+
+async function writeTurn(
   store: Store,
   call: { callId: string; policyNo: string; startedAt: string },
   item: TranscriptItem,

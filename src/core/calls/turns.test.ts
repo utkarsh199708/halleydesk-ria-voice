@@ -22,6 +22,24 @@ describe('call turn metrics', () => {
     expect(await readProgress(store, 'C1')).toBeUndefined();
   });
 
+  it('keeps every turn when two are appended at once', async () => {
+    const store = new MemoryStore();
+    const call = { callId: 'C2', policyNo: 'P1', startedAt: '2026-11-20T04:30:00.000+05:30' };
+    await Promise.all(['one', 'two', 'three'].map((t) => appendTurn(store, call, line(t), '2026-11-20T04:31:00.000+05:30')));
+    expect((await readProgress(store, 'C2'))?.transcript.map((t) => t.text)).toEqual(['one', 'two', 'three']);
+  });
+
+  it('a failed write does not block the turns after it', async () => {
+    const store = new MemoryStore();
+    const call = { callId: 'C3', policyNo: 'P1', startedAt: '2026-11-20T04:30:00.000+05:30' };
+    const put = store.put.bind(store);
+    store.put = async () => { throw new Error('disk full'); };
+    await expect(appendTurn(store, call, line('lost'), call.startedAt)).rejects.toThrow('disk full');
+    store.put = put;
+    await appendTurn(store, call, line('kept'), call.startedAt);
+    expect((await readProgress(store, 'C3'))?.transcript.map((t) => t.text)).toEqual(['kept']);
+  });
+
   it('counts turns and interruptions with avg and p95 latency', () => {
     const stats = turnStats([
       line('a', { latencyMs: 800 }),
