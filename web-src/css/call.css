@@ -379,3 +379,22 @@
   /* base.css stops all animation; call.js then draws a still voice shape while Ria speaks. */
   #view-call .cl-wave i{transition:none}
 }
+
+/* ---------- RR-227 recording notice, replay and download ---------- */
+#view-call .cl-rec{display:inline-flex;align-items:center;gap:6px;font-size:var(--t-xs);font-weight:600;color:#ffb4a8}
+#view-call .cl-rec-maybe{font-weight:500;color:var(--on-dark-2)}
+#view-call .cl-rec-sec audio{width:100%;margin-top:var(--s-2)}
+#view-call .cl-rec-a{display:flex;gap:var(--s-2);margin-top:var(--s-2)}
+
+/* ---------- RR-229 text test mode: type what the customer says ---------- */
+#view-call .cl-say{margin-top:var(--s-3)}
+#view-call .cl-say label{display:block;font-size:var(--t-xs);color:var(--ink-2);margin-bottom:4px}
+#view-call .cl-say-row{display:flex;gap:var(--s-2);align-items:center}
+#view-call .cl-say-row input{min-width:0;width:auto;flex:1 1 16ch;max-width:40ch;height:32px}
+
+/* ---------- RR-228 microphone and speaker picker, RR-230 capture settings ---------- */
+#view-call .cl-dev{display:flex;flex-wrap:wrap;gap:var(--s-2) var(--s-3);align-items:flex-end}
+#view-call .cl-dev .cl-field{min-width:0}
+#view-call .cl-dev select{height:36px;max-width:24ch;font-size:var(--t-sm);color:var(--ink)}
+#view-call .cl-dev-note{flex-basis:100%;font-size:var(--t-xs);color:var(--ink-3)}
+#view-call .cl-dev-ok{flex-basis:100%;font-size:var(--t-xs);color:var(--ink-2)}
