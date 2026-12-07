@@ -77,6 +77,23 @@ describe('the HD_SSO settings', () => {
     expect(problems({ HD_SSO_PUBLIC_URL: `https://someone:${MADE_UP}@voice.demo-motors.example` })).toEqual(['HD_SSO_PUBLIC_URL must not contain a user name or password']);
   });
 
+  it('refuses to start with another client id, a short client secret or a tenant that is not an alias, as the reference helper does', () => {
+    const problems = (over: Record<string, string | undefined>) => readHdSsoSettings({ ...on(), ...over }).problems;
+    const clientId = 'HD_SSO_CLIENT_ID must be ria-voice: tokens are checked for this product by that name';
+    for (const id of ['renewals', 'Ria-Voice', 'ria-voice-2', 'ria voice']) expect(problems({ HD_SSO_CLIENT_ID: id }), id).toEqual([clientId]);
+    const secret = 'HD_SSO_CLIENT_SECRET must be at least 32 characters: use the long random secret the identity service generates';
+    for (const n of [1, 16, 31]) expect(problems({ HD_SSO_CLIENT_SECRET: idp.secret.slice(0, n) }), String(n)).toEqual([secret]);
+    expect(problems({ HD_SSO_CLIENT_SECRET: idp.secret.slice(0, 32) })).toEqual([]);
+    expect(problems({ HD_SSO_CLIENT_SECRET: '  ' + idp.secret.slice(0, 31) + '  ' })).toEqual([secret]); // spaces around it do not count
+    const tenant = 'HD_SSO_TENANT must be a tenant alias such as demo-motors: lower-case letters, digits and hyphens, starting with a letter or digit, at most 63 characters';
+    for (const t of ['Demo-Motors', '-demo-motors', 'demo_motors', 'demo motors', 'demo.motors', 'demo\nmotors', 'd'.repeat(64), 'démo-motors']) {
+      expect(problems({ HD_SSO_TENANT: t }), JSON.stringify(t)).toEqual([tenant]);
+    }
+    for (const t of ['d', '7', 'demo-motors', 'demo-motors-2', 'd'.repeat(63), 'demo-']) expect(problems({ HD_SSO_TENANT: t }), t).toEqual([]);
+    // all three at once: each is named
+    expect(problems({ HD_SSO_CLIENT_ID: 'renewals', HD_SSO_CLIENT_SECRET: 'short', HD_SSO_TENANT: 'Demo' })).toEqual([clientId, secret, tenant]);
+  });
+
   it('never prints a value: not in a problem, and not when the settings are logged or turned into JSON', () => {
     const bad = { ...on(), HD_SSO_ISSUER: `http://someone:${MADE_UP}@id.demo-motors.example/x`, HD_SSO_PUBLIC_URL: 'https://voice.demo-motors.example/a-path' };
     const err = (() => { try { loadConfigWithNotes({ DATA_KEY: KEY, ...bad }); } catch (e) { return e; } return undefined; })();
@@ -92,7 +109,15 @@ describe('the HD_SSO settings', () => {
     expect(inspect(loaded, { depth: 6 })).not.toContain(idp.secret);
     expect(loaded.notes.join(' ')).toMatch(/Halley Desk shared sign-in is on/);
     expect(loaded.notes.join(' ')).not.toContain(idp.secret);
-    expect(readHdSsoSettings({ ...on(), HD_SSO_CLIENT_SECRET: 'short' }).notes[0]).toMatch(/^HD_SSO_CLIENT_SECRET is shorter than 16 characters/);
+
+    // a wrong client id, a short secret and a wrong tenant: named, and none of the three values said
+    const shortSecret = randomBytes(12).toString('hex');
+    const wrongId = 'client-' + MADE_UP, wrongTenant = 'Tenant_' + MADE_UP;
+    const three = (() => { try { loadConfigWithNotes({ DATA_KEY: KEY, ...on(), HD_SSO_CLIENT_ID: wrongId, HD_SSO_CLIENT_SECRET: shortSecret, HD_SSO_TENANT: wrongTenant }); } catch (e) { return e; } return undefined; })();
+    expect(three).toBeInstanceOf(ConfigError);
+    const told = (three as ConfigError).message;
+    for (const name of ['HD_SSO_CLIENT_ID', 'HD_SSO_CLIENT_SECRET', 'HD_SSO_TENANT']) expect(told).toContain(name);
+    for (const value of [shortSecret, wrongId, wrongTenant, MADE_UP]) expect(told).not.toContain(value);
   });
 });
 

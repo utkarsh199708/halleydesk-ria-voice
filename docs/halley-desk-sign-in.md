@@ -20,7 +20,7 @@ tokens), `src/server/auth/hd-session.ts` (accounts and sessions), `src/server/ht
 
    | In the identity service | Value |
    |---|---|
-   | Client id | what you will put in `HD_SSO_CLIENT_ID` |
+   | Client id | `ria-voice` (the same in `HD_SSO_CLIENT_ID`) |
    | Redirect address | `<public address>/auth/hd/callback` |
    | Back-channel logout address | `<public address>/auth/hd/backchannel-logout`, with the session id sent |
    | Address after sign-out | `<public address>/` |
@@ -56,9 +56,9 @@ carry on.
 | `HD_SSO` | `on` or `off`. Default `off`. Nothing below is read while it is off. |
 | `HD_SSO_ONLY` | `on` or `off`. Default `off`. `on` switches the email and password sign-in off. Needs `HD_SSO=on`. |
 | `HD_SSO_ISSUER` | The address of the realm, exactly as the identity service names itself, for example `https://id.demo-motors.example/realms/halleydesk`. Must start with `https://` (plain `http://` is accepted for `localhost` and `127.0.0.1` only). |
-| `HD_SSO_CLIENT_ID` | The client id registered for Ria Voice. |
-| `HD_SSO_CLIENT_SECRET` | Secret. The client secret the identity service generated. It is sent only to the identity service's token endpoint and is never logged. The keys that protect the sign-in cookie and the stored tokens are made from it, so changing it ends every session started through Halley Desk (people sign in again). |
-| `HD_SSO_TENANT` | The organisation this Ria Voice belongs to, for example `demo-motors`. A person whose token names another tenant is refused. |
+| `HD_SSO_CLIENT_ID` | The client id registered for Ria Voice. Must be `ria-voice`, the name the `products` claim is checked for. |
+| `HD_SSO_CLIENT_SECRET` | Secret. The client secret the identity service generated, at least 32 characters. It is sent only to the identity service's token endpoint and is never logged. The keys that protect the sign-in cookie and the stored tokens are made from it, so changing it ends every session started through Halley Desk (people sign in again). |
+| `HD_SSO_TENANT` | The organisation this Ria Voice belongs to, as its tenant alias, for example `demo-motors`: lower-case letters, digits and hyphens, starting with a letter or digit, at most 63 characters. A person whose token names another tenant is refused. |
 | `HD_SSO_PUBLIC_URL` | The public address of Ria Voice, without a path. The redirect address is this plus `/auth/hd/callback`. It should be the same address as `PUBLIC_URL`; the start-up log says so when the two differ. |
 
 ## 3. Routes
