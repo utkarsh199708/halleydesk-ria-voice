@@ -4,6 +4,7 @@
 import type { AudioFormat } from '../contracts.js';
 import { createVad, type Vad } from '../audio/index.js';
 import { convertAudio } from '../audio/convert.js';
+import { createLocalVad, type VadBackend } from '../audio/local-vad.js';
 import type { Clock, TimerId } from '../runtime/clock.js';
 import { BeepDetector } from './machine.js';
 
@@ -39,6 +40,12 @@ export interface ListenerTuning {
   vadStartMs?: number;
   /** audio retained before confirmed speech; defaults to 250 ms */
   vadPreRollMs?: number;
+  /** Silero entry probability; defaults to 0.5 */
+  vadStartThreshold?: number;
+  /** Silero exit probability; defaults to 0.35 */
+  vadEndThreshold?: number;
+  /** WebRTC VAD aggressiveness used only when Silero cannot load */
+  webRtcVadMode?: 0 | 1 | 2 | 3;
 }
 
 export interface ListenerEvents {
@@ -48,12 +55,19 @@ export interface ListenerEvents {
   onMachine(why: 'long_greeting' | 'beep'): void;
   /** speech too short to be an answer was dropped */
   onBlip(): void;
+  /** The selected local detector, and the reason for any fallback. */
+  onVadBackend?(backend: VadBackend, fallbackReason?: string): void;
 }
 
 export class Listener {
   private static readonly analysisFormat: AudioFormat = { encoding: 'pcm16', sampleRate: 16000 };
   private static readonly analysisFrameMs = 32;
   private vad: Vad;
+  private vadReady = false;
+  private backendLocked = false;
+  private closed = false;
+  private pendingAudio: { audio: Buffer; at: number }[] = [];
+  private pendingAudioBytes = 0;
   private beep: BeepDetector;
   private speechStartedAt: number | null = null;
   private confirmTimer: TimerId | null = null;
@@ -77,6 +91,40 @@ export class Listener {
     this.beep = new BeepDetector({ format });
     this.answeredAt = clock.now();
     void frameMs;
+
+    void createLocalVad({
+      format: Listener.analysisFormat,
+      frameMs: Listener.analysisFrameMs,
+      hangMs: t.endPauseMs,
+      maxUtteranceMs: t.maxUtteranceMs,
+      startMs: t.vadStartMs ?? 200,
+      preRollMs: t.vadPreRollMs ?? 250,
+      startThreshold: t.vadStartThreshold ?? 0.5,
+      endThreshold: t.vadEndThreshold ?? 0.35,
+      ...(t.vadThresholdDb !== undefined ? { thresholdDb: t.vadThresholdDb } : {}),
+      ...(t.webRtcVadMode !== undefined ? { webRtcMode: t.webRtcVadMode } : {}),
+    }).then((runtime) => {
+      if (this.closed || this.backendLocked) { runtime.vad.close?.(); return; }
+      this.vad.close?.();
+      this.vad = runtime.vad;
+      this.vad.setHangMs(this.activeEndPauseMs);
+      this.vadReady = true;
+      this.ev.onVadBackend?.(runtime.backend, runtime.fallbackReason);
+      const queued = this.pendingAudio;
+      this.pendingAudio = [];
+      this.pendingAudioBytes = 0;
+      for (const item of queued) this.processAnalysisAudio(item.audio, item.at);
+    }).catch((error: unknown) => {
+      // The selector already handles both model failures. This last guard is
+      // for unexpected module/runtime errors and preserves the energy fallback.
+      if (this.closed || this.backendLocked) return;
+      this.vadReady = true;
+      this.ev.onVadBackend?.('energy', error instanceof Error ? error.message : String(error));
+      const queued = this.pendingAudio;
+      this.pendingAudio = [];
+      this.pendingAudioBytes = 0;
+      for (const item of queued) this.processAnalysisAudio(item.audio, item.at);
+    });
   }
 
   get speaking(): boolean { return this.vad.speaking; }
@@ -98,6 +146,20 @@ export class Listener {
       return;
     }
     const analysisFrame = convertAudio(frame, this.format, Listener.analysisFormat);
+    if (!this.vadReady) {
+      this.pendingAudio.push({ audio: analysisFrame, at: now });
+      this.pendingAudioBytes += analysisFrame.length;
+      // A model initializer should finish while the opening prompt is playing.
+      // Cap queued PCM to avoid unbounded memory if the local WASM runtime fails
+      // to settle; use the known energy detector for this call if that happens.
+      const queueLimit = Math.max(5_000, this.t.maxUtteranceMs) * 32;
+      if (this.pendingAudioBytes >= queueLimit) this.useEnergyFallback('Local VAD initialization exceeded the audio queue limit');
+      return;
+    }
+    this.processAnalysisAudio(analysisFrame, now);
+  }
+
+  private processAnalysisAudio(analysisFrame: Buffer, now: number): void {
     for (const e of this.vad.push(analysisFrame)) {
       if (e.type === 'speech_start') {
         this.speechStartedAt = this.vadBaseAt + e.atMs;
@@ -124,15 +186,33 @@ export class Listener {
     }
   }
 
+  private useEnergyFallback(reason: string): void {
+    if (this.closed || this.vadReady) return;
+    this.backendLocked = true;
+    this.vadReady = true;
+    this.vad.reset();
+    this.ev.onVadBackend?.('energy', reason);
+    const queued = this.pendingAudio;
+    this.pendingAudio = [];
+    this.pendingAudioBytes = 0;
+    for (const item of queued) this.processAnalysisAudio(item.audio, item.at);
+  }
+
   /** drop whatever was heard so far (Ria starts listening afresh) */
   reset(): void {
     this.vad.reset();
+    this.pendingAudio = [];
+    this.pendingAudioBytes = 0;
     this.vadBaseAt = this.clock.now();
     this.speechStartedAt = null;
     if (this.confirmTimer !== null) { this.clock.clearTimeout(this.confirmTimer); this.confirmTimer = null; }
   }
 
   close(): void {
+    this.closed = true;
+    this.pendingAudio = [];
+    this.pendingAudioBytes = 0;
     if (this.confirmTimer !== null) { this.clock.clearTimeout(this.confirmTimer); this.confirmTimer = null; }
+    this.vad.close?.();
   }
 }

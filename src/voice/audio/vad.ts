@@ -43,6 +43,8 @@ export interface Vad {
   reset(): void;
   /** change the silence endpoint without losing speech already buffered */
   setHangMs(ms: number): void;
+  /** release backend resources when the call listener is closed */
+  close?(): void;
   readonly speaking: boolean;
   /** level of the last frame, dBFS */
   readonly levelDb: number;
