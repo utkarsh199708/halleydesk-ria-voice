@@ -4,7 +4,7 @@
    the server returns. Nothing about money, do not call or consent is changed on
    screen before the server has said yes.
    ===================================================================== */
-const LIVE = { user: null, state: null, sync: null, source: null, refreshTimer: 0, refreshing: null, again: false, inflight: {}, booted: false };
+const LIVE = { user: null, state: null, sync: null, source: null, refreshTimer: 0, refreshing: null, again: false, inflight: {}, booted: false, sso: null };
 
 class ApiError extends Error {
   constructor(status, code, message) { super(message); this.name = 'ApiError'; this.status = status; this.code = code; }
@@ -19,6 +19,9 @@ async function api(method, path, body) {
   try { res = await fetch(path, init); }
   catch (e) { liveOffline(); throw new ApiError(0, 'offline', 'The server cannot be reached. Check the connection and try again.'); }
   if (res.status >= 502 && res.status <= 504) liveOffline(); else liveOnline();
+  /* the server says on every reply whether the Halley Desk shared sign-in is on here ('on'), is the only way in
+     ('only'), or is off (no header) */
+  LIVE.sso = res.headers.get('x-hd-sign-in') || null;
   let data = null;
   try { data = await res.json(); } catch (e) { data = null; }
   if (res.ok && data && data.ok !== false) return data;

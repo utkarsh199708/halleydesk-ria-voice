@@ -4,6 +4,8 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { Rules } from '../core/types.js';
 import { createAuth } from './auth/index.js';
+import { createHdSessions } from './auth/hd-session.js';
+import { createHdSso } from './auth/hd-sso.js';
 import { createBus } from './bus.js';
 import { ConfigError, loadConfigWithNotes } from './config.js';
 import type { CreateOperations, Operations, ServerDeps } from './contracts.js';
@@ -60,7 +62,13 @@ async function main(): Promise<void> {
   const first = await ensureRules(db, config.demo);
   if (first.state === 'created') log.info('First start: the rules were saved with script approval required. Ria dials nobody until an administrator approves a script on the Script and consent screen.');
   const runner = createRunner({ db, commands: compose.commands, bus, now, defaultRules });
-  const auth = createAuth({ db, now, record: runner.record });
+  /* the Halley Desk shared sign-in, only when HD_SSO=on; nothing is asked of the identity service until someone signs in */
+  const hdSso = loaded.hdSso ? createHdSso(loaded.hdSso) : undefined;
+  const auth = createAuth({ db, now, record: runner.record, ...(loaded.hdSso ? { shared: { only: loaded.hdSso.only } } : {}) });
+  const hd = hdSso ? createHdSessions({
+    db, sso: hdSso, auth, now, record: runner.record, log,
+    nameOnTeam: async (name) => (await runner.read((store) => store.list('teamMember'))).some((m) => m.active && m.name.trim().toLowerCase() === name.trim().toLowerCase()),
+  }) : undefined;
 
   const admin = await auth.ensureAdmin(config.bootstrapAdmin);
   if (admin.created && admin.generatedPassword) {
@@ -89,7 +97,7 @@ async function main(): Promise<void> {
 
   let closing = false;
   const app = await createApp({
-    config, db, runner, vault, bus, auth,
+    config, db, runner, vault, bus, auth, ...(hd ? { hd } : {}),
     composition: { commands: compose.commands, exportsByName: compose.exportsByName, buildClientState: compose.buildClientState, buildClientDelta: compose.buildClientDelta, mayAct: compose.mayAct },
     routes: ops?.routes, voiceHttp: ops?.voiceHttp, status, now, logger: log,
     trustProxy: loaded.trustProxy,

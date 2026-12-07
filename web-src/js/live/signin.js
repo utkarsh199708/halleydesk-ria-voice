@@ -12,9 +12,19 @@ function siShow(html) {
   const first = $('#siBody input'); if (first) { try { first.focus(); } catch (e) { /* not focusable */ } }
 }
 function siHide() { const si = $('#signin'); if (si) si.hidden = true; const app = $('#app'); if (app) app.hidden = false; }
+/* "Sign in with Halley Desk" is offered only when the server has said the shared sign-in is on (LIVE.sso, set in
+   api()). It is a plain link: the server sends the browser to Halley Desk and back. */
+const SI_HD = '<a class="btn btn-primary si-go" id="siHd" href="/auth/hd/login">Sign in with Halley Desk</a>';
 function siSignInForm(note) {
+  if (LIVE.sso === 'only') {
+    siShow('<div class="si-form"><h1 class="si-h">Sign in</h1>' +
+      (note ? '<p class="si-note" role="status">' + esc(note) + '</p>' : '') + SI_HD +
+      '<p class="sub2 si-help">This product uses your Halley Desk account. Your administrator gives you access there.</p></div>');
+    return;
+  }
   siShow('<form class="si-form" id="siForm" novalidate data-errhost><h1 class="si-h">Sign in</h1>' +
     (note ? '<p class="si-note" role="status">' + esc(note) + '</p>' : '') +
+    (LIVE.sso ? SI_HD + '<p class="si-note si-or">Or with the email and password of your account here:</p>' : '') +
     '<label class="si-l" for="siEmail">Email</label><input class="search si-in" id="siEmail" type="email" autocomplete="username" maxlength="254" required>' +
     '<label class="si-l" for="siPass">Password</label><input class="search si-in" id="siPass" type="password" autocomplete="current-password" maxlength="1024" required>' +
     '<button type="submit" class="btn btn-primary si-go" id="siGo">Sign in</button>' +
@@ -45,6 +55,8 @@ function liveSignedOut() {
 function livePasswordNeeded() { liveDisconnect(); LIVE.booted = false; siPasswordForm(LIVE.user); }
 async function liveSignOut(btn) {
   if (btn) btn.disabled = true;
+  /* signed in with Halley Desk: the server ends this session and sends the browser to Halley Desk to sign out there */
+  if (LIVE.user && LIVE.user.sso) { liveDisconnect(); LIVE.kept = null; location.assign('/auth/hd/logout'); return; }
   try { await api('POST', '/api/logout', {}); } catch (e) { /* signed out anyway */ }
   liveDisconnect(); LIVE.user = null; LIVE.booted = false; LIVE.users = null; LIVE.kept = null; S = null;
   siSignInForm('You are signed out.');

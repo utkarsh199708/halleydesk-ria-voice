@@ -71,6 +71,7 @@ On a server, use Docker: `deploy/Dockerfile` and `deploy/docker-compose.yml` (th
 | `docs/COSTS-AND-PRICING.md` | Market prices, cost per connected minute, proposed price |
 | `docs/RUNBOOK.md` | First deployment, daily operation, backups, upgrades, what to do when something goes wrong, known gaps |
 | `docs/SECURITY.md` | What personal data is held, who sees what, sign-in, the Activity log, third parties, threats, Indian rules to check |
+| `docs/halley-desk-sign-in.md` | Signing in with Halley Desk (off by default): how to switch it on, settings, roles, what happens to existing accounts, limits, what was not checked |
 | `docs/GO-LIVE.md` | The checklist before the first real call |
 | `docs/langs/` | Review sheet for each translated script |
 | `.env.example` | Every setting, in plain words |
