@@ -5,7 +5,7 @@ import type { CallRecord, Channel, Policy, PolicyStatus, Rules } from '../types.
 import type { LangCode } from '../kernel.js';
 import { chooseLang, noLanguageWords } from '../compliance/script.js';
 import { inCallingWindow, windowLabel } from '../time.js';
-import { inComparisonGroup } from './holdout.js';
+import { heldOut } from './holdout.js';
 
 export type NoCallCode =
   | 'calling_paused' | 'dnc' | 'renewed' | 'call_in_progress' | 'paused' | 'link_open' | 'comparison_group' | 'with_team' | 'no_more_calls'
@@ -91,7 +91,7 @@ export function noCallReason(
   if (more.live) return { code: 'call_in_progress', word: 'Call in progress', explain: 'A call to ' + name + ' is already in progress (' + more.live.id + ').' };
   if (p.paused) return { code: 'paused', word: 'Paused', explain: name + ': ' + ria + ' is paused for this customer. Resume her on the lead card to call.' };
   if (linkOpen(p)) return { code: 'link_open', word: 'Payment link out', explain: name + ': a payment link is open, so ' + ria + ' sends a reminder message instead of calling.' };
-  if (inComparisonGroup(p.no, rules.holdoutPct)) {
+  if (heldOut(p, rules.holdoutPct)) {
     return { code: 'comparison_group', word: 'Comparison group', explain: name + ': in the comparison group, so ' + ria + ' does not call.' };
   }
   const w = NO_CALL_STATUS[p.status];

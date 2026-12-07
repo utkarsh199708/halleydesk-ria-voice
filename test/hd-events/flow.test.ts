@@ -7,10 +7,12 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Actor } from '../../src/core/kernel.js';
 import type { RouteDef } from '../../src/server/contracts.js';
+import { heldOut, inComparisonGroup } from '../../src/core/calls/holdout.js';
 import { keyFor, uuidV5, EVENT_ID_NAMESPACE } from '../../src/server/hd-events/contract.js';
 import type { HttpIn, HttpOut } from '../../src/voice/contracts.js';
+import { engines } from '../server/helpers.js';
 import { ADMIN, DESK, FakePayments, hmacHex, importList, POSP, type World } from '../ops/helpers.js';
-import { deliver, hdWorld, SETTINGS, type HdWorld } from './helpers.js';
+import { chooseShare, deliver, hdWorld, SETTINGS, type HdWorld } from './helpers.js';
 
 const open: HdWorld[] = [];
 afterEach(async () => { while (open.length) await open.pop()!.close(); });
@@ -45,17 +47,14 @@ function paidEvent(linkId: string, amount: number, payId: string): string {
 }
 
 describe('a demo run', () => {
-  it('produces the expected events in order: assigned for the sample list, then contacted and case.finished per call, then completed on payment', async () => {
+  it('produces the expected events in order: assigned at the first call, then contacted and case.finished, then completed on payment', async () => {
     const h = await make({ config: { demo: true } });
     expect(h.w.ops.demo.seeded).toBe(true);
     const policies = await h.w.store.list('policy');
     expect(policies).toHaveLength(12);
-    // the sample list is placed in its group before anybody is called
-    expect((await h.rows()).map((r) => r.event_name)).toEqual(Array(12).fill('renewal.assigned'));
-    await deliver(h);
-    expect(h.collector.names()).toEqual(Array(12).fill('renewal.assigned'));
-    expect(new Set(h.collector.events.map((e) => e.data.policy_key))).toEqual(new Set(policies.map((p) => pk(p.no))));
-    for (const e of h.collector.events) expect(e.data).toMatchObject({ group: 'ria', assignment_rule_version: 'golden-v1:p0' });
+    // nobody has chosen the comparison group's share yet: the sample list waits to be placed in its group
+    expect(await h.rows()).toEqual([]);
+    expect(policies.map((p) => p.assignment)).toEqual(policies.map((p) => ({ endDate: p.expiry, group: null })));
 
     // the planner calls; every simulated customer here confirms who they are and agrees
     for (let i = 0; i < 6; i++) { await h.w.ops.scheduler.runOnce(); h.clock.advance(60_000); }
@@ -63,12 +62,16 @@ describe('a demo run', () => {
     expect(calls.length).toBeGreaterThan(0);
     expect(calls.every((c) => c.outcome === 'renewal_agreed')).toBe(true);
     await deliver(h);
-    expect(h.collector.names().slice(12)).toEqual(calls.flatMap(() => ['renewal.contacted', 'case.finished']));
-    const after = h.collector.events.slice(12);
-    calls.forEach((c, i) => {
-      expect(after[2 * i]!.data).toEqual({ policy_key: pk(c.policyNo), channel: 'voice' });
-      expect(after[2 * i + 1]!.data).toMatchObject({ case_key: keyFor(SETTINGS.hashSecret, c.id), case_type: 'renewal_call', outcome: 'done', person_involved: false, corrected: false });
-    });
+    // each policy called is placed in Ria's group when its first call starts, before it is contacted
+    const called = [...new Set(calls.map((c) => c.policyNo))];
+    expect(h.collector.named('renewal.assigned').map((e) => e.data.policy_key).sort()).toEqual(called.map(pk).sort());
+    for (const e of h.collector.named('renewal.assigned')) expect(e.data).toMatchObject({ group: 'ria', assignment_rule_version: 'golden-v1:p0' });
+    for (const no of called) {
+      expect(h.collector.events.filter((e) => e.data.policy_key === pk(no)).map((e) => e.event_name)).toEqual(['renewal.assigned', 'renewal.contacted']);
+      expect(h.collector.named('renewal.contacted').find((e) => e.data.policy_key === pk(no))!.data).toEqual({ policy_key: pk(no), channel: 'voice' });
+    }
+    expect(h.collector.named('case.finished').map((e) => e.data.case_key).sort()).toEqual(calls.map((c) => keyFor(SETTINGS.hashSecret, c.id)).sort());
+    for (const e of h.collector.named('case.finished')) expect(e.data).toMatchObject({ case_type: 'renewal_call', outcome: 'done', person_involved: false, corrected: false });
 
     // the insurer's record confirms the first customer's payment
     const first = (await h.w.store.get('policy', calls[0]!.policyNo))!;
@@ -81,6 +84,13 @@ describe('a demo run', () => {
     // the journey of that policy, in the order the collector received it
     expect(h.collector.events.filter((e) => e.data.policy_key === pk(first.no)).map((e) => e.event_name)).toEqual(['renewal.assigned', 'renewal.contacted', 'renewal.completed']);
     expect((await h.rows()).every((r) => r.status === 'delivered')).toBe(true);
+
+    // the administrator confirms the share at None: the sample policies not called yet are placed now, each once
+    await chooseShare(h.w, 0);
+    await deliver(h);
+    const assigned = h.collector.named('renewal.assigned');
+    expect(assigned.map((e) => e.data.policy_key).sort()).toEqual(policies.map((p) => pk(p.no)).sort());
+    for (const e of assigned) expect(e.data).toMatchObject({ group: 'ria', assignment_rule_version: 'golden-v1:p0' });
 
     // a second start of the same demo loads nothing and assigns nothing again
     const before = (await h.rows()).length;
@@ -163,6 +173,7 @@ describe('a journey that ends with no renewal', () => {
 
   it('a member of staff puts the customer on the do-not-call list: renewal.closed with opted_out, once', async () => {
     const h = await make();
+    await chooseShare(h.w, 0);
     await importList(h.w, [{ no: 'DM-T-0004', name: 'Sample Customer Four', phone: '9000000004', expiresInDays: 25 }]);
     await h.w.runner.run('dnc.add', { policyNo: 'DM-T-0004' }, DESK);
     await deliver(h);
@@ -256,46 +267,123 @@ describe('a journey that ends with no renewal', () => {
   });
 });
 
-describe('the list import', () => {
-  it('assigns each policy once: loading the same list again stores nothing new, a new end date is a new renewal', async () => {
-    const h = await make();
-    const row = { no: 'DM-T-0031', name: 'Sample Customer Thirty-one', phone: '9000000031', expiresInDays: 5 };
-    await importList(h.w, [row]);
-    await importList(h.w, [row]);
-    expect((await h.rows()).map((r) => r.event_name)).toEqual(['renewal.assigned']);
-    await importList(h.w, [{ ...row, expiresInDays: 20 }]);
+describe('renewal.assigned: once per renewal, and true', () => {
+  /** twenty sample policies, numbered in sequence, that end in five days: every one is due a call now */
+  const twenty = Array.from({ length: 20 }, (_, i) => ({ no: 'DM-G-' + String(i + 1).padStart(4, '0'), name: 'Sample Customer G' + (i + 1), phone: '90000001' + String(i + 1).padStart(2, '0'), expiresInDays: 5 }));
+  const nos = twenty.map((r) => r.no);
+  /** the scheduler makes every call that is due: it runs until three passes in a row start no new call */
+  async function callAll(h: HdWorld): Promise<void> {
+    let calls = -1;
+    for (let i = 0, still = 0; i < 60 && still < 3; i++) {
+      await h.w.ops.scheduler.runOnce();
+      h.clock.advance(60_000);
+      const n = (await h.w.store.list('call')).length;
+      still = n === calls ? still + 1 : 0;
+      calls = n;
+    }
+  }
+  /** Exactly one renewal.assigned per policy, in the group the product holds it in, under the rule version `version`
+      gives; Ria called every policy of her group and none of the comparison group. Returns the comparison group. */
+  async function oneTrueAssignment(h: HdWorld, version: (no: string) => string): Promise<string[]> {
     await deliver(h);
-    expect(h.collector.named('renewal.assigned').map((e) => e.data.end_date)).toEqual(['2026-11-25', '2026-12-10']);
-    expect(new Set(h.collector.events.map((e) => e.event_id)).size).toBe(2);
+    const assigned = h.collector.named('renewal.assigned');
+    expect(assigned.map((e) => e.data.policy_key).sort()).toEqual(nos.map(pk).sort());
+    const pct = (await h.w.store.rules()).holdoutPct;
+    const called = new Set((await h.w.store.list('call')).map((c) => c.policyNo));
+    const held: string[] = [];
+    for (const no of nos) {
+      const p = (await h.w.store.get('policy', no))!;
+      expect(assigned.find((e) => e.data.policy_key === pk(no))!.data, no).toMatchObject({ end_date: p.expiry, group: p.holdout ? 'holdout' : 'ria', assignment_rule_version: version(no) });
+      expect([heldOut(p, pct), called.has(no)], no).toEqual([p.holdout, !p.holdout]);
+      if (p.holdout) held.push(no);
+    }
+    expect(h.collector.named('renewal.contacted').map((e) => e.data.policy_key).sort()).toEqual(nos.filter((no) => !held.includes(no)).map(pk).sort());
+    return held;
+  }
+
+  it('import 20 at the default 0%, then choose 50%: one event per policy, in the group Ria calls by', async () => {
+    const h = await make();
+    await importList(h.w, twenty);
+    // the share may still change: nothing is reported yet
+    expect(await h.rows()).toEqual([]);
+    await chooseShare(h.w, 50);
+    await callAll(h);
+    const held = await oneTrueAssignment(h, () => 'golden-v1:p50');
+    expect(held).toEqual(nos.filter((no) => inComparisonGroup(no, 50)));
+    expect(held.length).toBeGreaterThanOrEqual(8);
+    expect(held.length).toBeLessThanOrEqual(12);
   });
 
-  it('with a comparison group, says which group each policy is in, and assigns again only policies nobody has reached', async () => {
+  it('a later share change, once the groups are reported, moves no policy and sends nothing', async () => {
     const h = await make();
-    const rows = Array.from({ length: 40 }, (_, i) => ({ no: 'DM-G-' + String(i + 1).padStart(4, '0'), name: 'Sample Customer G' + (i + 1), phone: '90000001' + String(i + 1).padStart(2, '0'), expiresInDays: 25 }));
-    await importList(h.w, rows.slice(0, 1));
-    await h.w.runner.run('calls.start', { policyNo: rows[0]!.no }, DESK);
-    await h.w.ops.scheduler.runOnce();
-    await h.w.runner.run('pilot.setComparisonGroup', { pct: 50 }, ADMIN);
-    await importList(h.w, rows.slice(1));
-    await deliver(h);
-    const policies = await h.w.store.list('policy');
-    const held = policies.filter((p) => p.holdout).map((p) => p.no);
-    expect(held.length).toBeGreaterThan(5);
-    expect(held.length).toBeLessThan(35);
-    const assigned = h.collector.named('renewal.assigned');
-    // the policy Ria already reached keeps the assignment it was contacted under
-    expect(assigned.filter((e) => e.data.policy_key === pk(rows[0]!.no)).map((e) => [e.data.group, e.data.assignment_rule_version])).toEqual([['ria', 'golden-v1:p0']]);
-    for (const p of policies.filter((x) => x.no !== rows[0]!.no)) {
-      expect(assigned.filter((e) => e.data.policy_key === pk(p.no)).map((e) => [e.data.group, e.data.assignment_rule_version])).toEqual([[p.holdout ? 'holdout' : 'ria', 'golden-v1:p50']]);
+    await importList(h.w, twenty);
+    await chooseShare(h.w, 50);
+    await callAll(h);
+    const held = await oneTrueAssignment(h, () => 'golden-v1:p50');
+    const rows = (await h.rows()).length;
+    for (const pct of [10, 0, 30]) {
+      await chooseShare(h.w, pct);
+      await callAll(h);
+      expect(await oneTrueAssignment(h, () => 'golden-v1:p50'), pct + '%').toEqual(held);
     }
-    // back to no comparison group: the policies that change sides are assigned again, the others are not
-    await h.w.runner.run('pilot.setComparisonGroup', { pct: 0 }, ADMIN);
+    expect((await h.rows()).filter((r) => r.event_name === 'renewal.assigned')).toHaveLength(20);
+    expect((await h.rows()).length).toBe(rows);
+  });
+
+  it('a share chosen before the import: each policy is reported as it is loaded; loading it again sends nothing; a new end date is a new renewal', async () => {
+    const h = await make();
+    await chooseShare(h.w, 10);
+    await importList(h.w, twenty);
+    expect((await h.rows()).map((r) => r.event_name)).toEqual(Array(20).fill('renewal.assigned'));
+    await importList(h.w, twenty);
+    expect(await h.rows()).toHaveLength(20);
+    await callAll(h);
+    expect(await oneTrueAssignment(h, () => 'golden-v1:p10')).toEqual(nos.filter((no) => inComparisonGroup(no, 10)));
+    await importList(h.w, [{ ...twenty[0]!, expiresInDays: 20 }]);
     await deliver(h);
-    const again = h.collector.named('renewal.assigned').filter((e) => e.data.assignment_rule_version === 'golden-v1:p0' && e.data.policy_key !== pk(rows[0]!.no));
-    expect(again.map((e) => e.data.policy_key).sort()).toEqual(held.filter((no) => no !== rows[0]!.no).map(pk).sort());
-    expect(again.every((e) => e.data.group === 'ria')).toBe(true);
+    expect(h.collector.named('renewal.assigned').filter((e) => e.data.policy_key === pk(nos[0]!)).map((e) => e.data.end_date)).toEqual(['2026-11-25', '2026-12-10']);
+  });
+
+  it('None is a choice too: chosen before the import, every policy is reported in Ria\'s group as it is loaded', async () => {
+    const h = await make();
+    await chooseShare(h.w, 0);
+    expect((await h.w.store.rules()).holdoutSetAt).toBe('2026-11-20T10:00:00+05:30');
+    await importList(h.w, twenty);
+    await callAll(h);
+    expect(await oneTrueAssignment(h, () => 'golden-v1:p0')).toEqual([]);
+  });
+
+  it('a call started before the share is chosen makes that policy Ria\'s for good; the others follow the share', async () => {
+    const h = await make();
+    await importList(h.w, twenty);
+    // a policy the 50% share would hold back
+    const first = nos.find((no) => inComparisonGroup(no, 50))!;
+    await h.w.runner.run('calls.start', { policyNo: first }, DESK);
+    await deliver(h);
+    expect(h.collector.named('renewal.assigned').map((e) => [e.data.policy_key, e.data.group, e.data.assignment_rule_version])).toEqual([[pk(first), 'ria', 'golden-v1:p0']]);
+    await chooseShare(h.w, 50);
+    await callAll(h);
+    const held = await oneTrueAssignment(h, (no) => (no === first ? 'golden-v1:p0' : 'golden-v1:p50'));
+    expect(held).toEqual(nos.filter((no) => no !== first && inComparisonGroup(no, 50)));
+  });
+
+  it('what waits is kept in the database: started again, the product still reports every policy once', async () => {
+    const db = await engines[0]!.open();
+    try {
+      const before = await hdWorld({ db });
+      await importList(before.w, twenty);
+      await before.close();
+      const after = await hdWorld({ db });
+      try {
+        await chooseShare(after.w, 50);
+        await callAll(after);
+        expect(await oneTrueAssignment(after, () => 'golden-v1:p50')).toEqual(nos.filter((no) => inComparisonGroup(no, 50)));
+      } finally { await after.close(); }
+    } finally { await db.close(); }
   });
 });
+
+
 
 describe('what never leaves', () => {
   it('no name, phone number, registration, policy number or call text is in any stored or sent event', async () => {

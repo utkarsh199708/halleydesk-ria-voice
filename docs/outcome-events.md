@@ -2,7 +2,7 @@
 
 Ria Voice can report what happened to each renewal to the Halley Desk collector, so the shared dashboard can work out renewals saved. This is ticket X-10 (Jira RR-155). It is **off by default**. With it off nothing is built, stored or sent, and the product behaves exactly as before.
 
-This document says what is sent, when, where every field comes from, and what was **not** checked. The most important thing not checked: **this has never been run against the real collector.** It was written from the version 1.0 contract as the ticket states it, and tested against a stand-in written from the same text (`test/hd-events/collector.ts`).
+This document says what is sent, when, where every field comes from, and what was **not** checked. It was written from the version 1.0 contract as the ticket states it, and tested against a stand-in written from the same text (`test/hd-events/collector.ts`). Two things were later checked against the real collector (`hd_collector`, run inside one process from the platform repository, not over a network): every event of "20 policies loaded at 0%, then a comparison group of 50%" is accepted, and its monthly totals then count both groups with the right numbers and no `assignment_conflicts_ignored`; and the shape of its 422 answer. **Nothing else has been run against the real collector.**
 
 ## Turning it on
 
@@ -77,9 +77,18 @@ An event never holds a name, phone number, email, vehicle registration, policy n
 
 ### `renewal.assigned`
 
-Sent when a policy is placed in a group, before any contact.
+Sent once per renewal, when the policy's group is final, before Ria contacts the customer.
 
-When: the renewal list import (`import.load` in `src/core/data/import-load.ts`) loads a policy that is new to the list, or one that comes back with a new end date. Loading the same list again sends nothing. In demo mode the twelve sample policies are assigned when they are seeded (`src/server/demo/index.ts`).
+Which renewals: each policy the renewal list import (`import.load` in `src/core/data/import-load.ts`) loads while the setting is on and that is new to the list, or comes back with a new end date; in demo mode, the twelve sample policies when they are seeded (`src/server/demo/index.ts`). Loading the same list again sends nothing.
+
+When: the collector keeps the first `renewal.assigned` of a policy and ignores later ones ("No policy leaves its group after assignment"), so the product sends it only when the group can no longer change (`src/core/calls/holdout.ts`):
+
+- When an administrator has chosen the comparison group's share since the setting was turned on (`pilot.setComparisonGroup`, any value, 0% too), or the share is above 0%, a policy is reported as it is loaded.
+- Otherwise the policy waits, and is reported at the first of: an administrator chooses the share (Rules screen, "Comparison group"; while policies wait, a "Confirm the share" button there keeps the share as it is and reports them), or Ria starts the first call to the customer (`startCall` in `src/core/calls/start.ts`). A policy Ria calls is in her group.
+
+Once reported, a policy keeps that group for this end date. A later share applies only to policies not reported yet: Ria never calls a policy reported in the comparison group, and never stops calling one reported in hers (`heldOut` decides both, and the dashboard's counts). The policy record keeps the reported group (`Policy.assignment`, with group `null` while it waits) and the rules keep when the share was first chosen (`Rules.holdoutSetAt`), so nothing waiting is lost when the server starts again. With `HD_EVENTS=off` neither is written, and every policy follows the share as before.
+
+**Choose the share at the start of a pilot, even None.** A policy that waits and is never called is reported only when the share is chosen; until then the dashboard does not count it.
 
 | Field | Where it comes from |
 |---|---|
@@ -90,7 +99,7 @@ When: the renewal list import (`import.load` in `src/core/data/import-load.ts`) 
 
 **The holdout group.** This product has one: the comparison group, which Ria does not call. Its share is 0% unless an administrator sets it (0, 10, 20, 30 or 50%). **At the default of 0% every policy is `ria`.**
 
-When an administrator changes the share (`pilot.setComparisonGroup`), each policy that changes sides and that no connected call has reached yet is assigned again under the new rule version. A policy Ria has already reached keeps the assignment it was contacted under. So a policy can have more than one `renewal.assigned`, each with its own rule version; the dashboard has to take the latest.
+A policy is assigned once. `assignment_rule_version` names the share that was in force when its group became final, so policies loaded at different times can carry different versions.
 
 ### `renewal.contacted`
 
@@ -180,12 +189,12 @@ The same fact therefore has the same id however often and whenever it is stated.
 
 ## What was not checked
 
-- **The real collector.** Nothing here has been run against it. The stand-in in the tests was written from the ticket's text, so a misreading of the contract would be shared by the code and the stand-in. Before turning this on for a real tenant, send a few events to the real collector and read its answers.
+- **The real collector**, beyond the two checks at the top. The stand-in in the tests was written from the ticket's text, so a misreading of the contract would be shared by the code and the stand-in. Before turning this on for a real tenant, send a few events to the real collector over the network and read its answers.
 - **A 422 answer of another shape** than the real collector's today. The event is still marked failed with the code; only the field names would be missing from the note.
 - **The namespace of the event id.** The contract asks for "a fixed namespace" and gives none, so this product uses its own constant. If the platform expects one shared namespace, change `EVENT_ID_NAMESPACE` in `src/server/hd-events/contract.ts` before the first real event is sent, not after.
 - **`days_after_end_date` before the end date.** Left out, as said above. If the collector accepts numbers below zero and wants them, that is a one-line change.
 - **`renewal.completed` after `renewal.closed`.** A customer handed to a person (closed with `handed_to_person`) can still pay later through the link from a call. The product then sends `renewal.completed` with `person_involved` true. Whether the collector accepts a completion after a close was not checked.
-- **More than one `renewal.assigned` for a policy**, after the comparison group's share changes. Whether the collector takes the latest was not checked.
+- **A policy that waits for its group** and is never called is not counted on the dashboard until an administrator chooses the share (see `renewal.assigned`).
 - **A lead reopened or a customer taken off the do-not-call list** sends nothing; the contract has no event for a journey that starts again. The earlier `renewal.closed` stands.
 - **Answers the contract does not list** (redirects, 404, 429, other 4xx) are tried again for 7 days and then given up. A wrong `HD_EVENTS_URL` therefore shows up as rows that stay `pending` with the code in `last_code`, and as warnings in the log.
 - **Events from before the setting was turned on** are not sent. Nothing back-fills renewals that were assigned, contacted or paid while it was off.

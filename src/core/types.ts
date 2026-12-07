@@ -128,6 +128,9 @@ export interface Rules {
   handoverWaitSecs: number;
   /** share of the list in the comparison group (0 to 100) */
   holdoutPct: number;
+  /** Outcome events only (HD_EVENTS=on): when an administrator first chose the share (India time). From then on the
+      share is final for every policy loaded, even at 0%. Never written with outcome events off. */
+  holdoutSetAt?: string | null;
   /** the broker's own figures; empty until someone enters them */
   money: MoneyRules;
   /** which languages Ria may speak. With `requireApproval`, a language is used on a call or in a message only while
@@ -294,6 +297,11 @@ export interface Policy {
   links: PaymentLink[];
   /** in the comparison group */
   holdout: boolean;
+  /** Outcome events only (HD_EVENTS=on): this renewal's group as reported to Halley Desk. `group` is null while the
+      assignment waits to become final: until an administrator first chooses the comparison group's share, or Ria
+      first starts a call to the customer (calls/holdout.ts). Once set it stays for this end date, whatever the share
+      becomes. Never written with outcome events off. */
+  assignment?: { endDate: string; group: 'ria' | 'holdout' | null };
   counted: { reached: boolean; positive: boolean; link: boolean };
 }
 
