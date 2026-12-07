@@ -13,6 +13,9 @@ const quoted = new RegExp(`\\b(${NAME})["']?\\s*[=:]\\s*(["'\`])(?![$<{])[^\\s"'
 const bare = new RegExp(`\\b(${NAME})(?:=|:[ \\t]+)(?![$<{"'\`])[^\\s"'\`]{8,}`);
 const code = /\.(?:[cm]?[jt]sx?)$/;
 const privateKey = /BEGIN [A-Z0-9 ]*PRIVATE KEY/;
+/* made-up values the tests under test/hd-events use. Exact strings only: no file or folder is exempt. */
+const fixtures = ['throwaway-collector-credential-for-tests-0001', 'throwaway-hash-secret-for-tests-only-0002',
+  'only-twenty-nine-characters-x', 'too-short-to-hide-anything'];
 
 const files = execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).split('\0').filter(Boolean);
 const found = [];
@@ -23,7 +26,8 @@ for (const file of files) {
   /* a file deleted in the working tree, or a submodule, has nothing to read */
   if (!statSync(file, { throwIfNoEntry: false })?.isFile()) continue;
   readFileSync(file, 'utf8').split('\n').forEach((line, i) => {
-    const hit = quoted.exec(line) ?? (code.test(file) ? null : bare.exec(line));
+    const rest = fixtures.reduce((text, f) => text.replaceAll(f, ''), line);
+    const hit = quoted.exec(rest) ?? (code.test(file) ? null : bare.exec(rest));
     if (hit) found.push(`${file}:${i + 1}: a value for ${hit[1]} looks committed`);
     if (privateKey.test(line)) found.push(`${file}:${i + 1}: a private key looks committed`);
   });
