@@ -10,6 +10,7 @@ import type { CreateOperations, Operations, ServerDeps } from './contracts.js';
 import { createDb } from './db/index.js';
 import { PgJobQueue } from './db/jobs.js';
 import { migrate } from './db/migrate.js';
+import { createHdEvents } from './hd-events/index.js';
 import { createApp } from './http/app.js';
 import type { StatusPart } from './http/context.js';
 import { createLogger } from './http/logger.js';
@@ -59,7 +60,9 @@ async function main(): Promise<void> {
      script is approved on the Script and consent screen */
   const first = await ensureRules(db, config.demo);
   if (first.state === 'created') log.info('First start: the rules were saved with script approval required. Ria dials nobody until an administrator approves a script on the Script and consent screen.');
-  const runner = createRunner({ db, commands: compose.commands, bus, now, defaultRules });
+  /* outcome events for the Halley Desk dashboard: built only with HD_EVENTS=on */
+  const hdEvents = config.hdEvents ? createHdEvents({ settings: config.hdEvents, db, log, now }) : undefined;
+  const runner = createRunner({ db, commands: compose.commands, bus, now, defaultRules, ...(hdEvents ? { outcomes: hdEvents.outbox } : {}) });
   const auth = createAuth({ db, now, record: runner.record });
 
   const admin = await auth.ensureAdmin(config.bootstrapAdmin);
@@ -98,6 +101,11 @@ async function main(): Promise<void> {
   });
   await app.listen({ port: config.port, host: loaded.host });
   ops?.start();
+  if (hdEvents) {
+    hdEvents.sender.start();
+    // a command that stored an event is followed by a look at the outbox, after its commit
+    bus.subscribe((e) => { if (e.type === 'changed') hdEvents.sender.wake(); });
+  }
   log.info({ port: config.port, publicUrl: config.publicUrl, demo: config.demo }, 'server started');
 
   const shutdown = async (signal: string) => {
@@ -106,6 +114,7 @@ async function main(): Promise<void> {
     log.info({ signal }, 'stopping: no new work is taken; calls in progress are allowed to finish');
     const limit = new Promise<void>((r) => setTimeout(() => { log.warn('calls did not finish within 2 minutes; stopping anyway'); r(); }, 120_000).unref());
     try { if (ops) await Promise.race([ops.stop(), limit]); } catch (err) { log.error({ err }, 'operations did not stop cleanly'); }
+    try { await hdEvents?.sender.stop(); } catch (err) { log.error({ err }, 'the outcome events sender did not stop cleanly'); }
     try { await app.close(); } catch (err) { log.error({ err }, 'the HTTP server did not close cleanly'); }
     try { await db.close(); } catch (err) { log.error({ err }, 'the database did not close cleanly'); }
     log.info('stopped');

@@ -12,6 +12,7 @@ import type { AppConfig, Bus, MessagingProvider, OutboundMessage, PaymentProvide
 import type { PlatformDb } from '../../src/server/db/index.js';
 import { PgJobQueue } from '../../src/server/db/jobs.js';
 import { PgStore } from '../../src/server/db/store.js';
+import type { OutcomeSink } from '../../src/server/hd-events/outbox.js';
 import { createRunner, type PlatformRunner } from '../../src/server/runner.js';
 import { createVault } from '../../src/server/vault.js';
 import { createOperationsWith, type OpsHandle, type OpsOverrides } from '../../src/server/wiring/index.js';
@@ -97,6 +98,10 @@ export interface WorldOptions {
   config?: Partial<AppConfig>;
   overrides?: OpsOverrides;
   db?: PlatformDb;
+  /** a clock made by the test, when something built before the world must share it */
+  clock?: FakeClock;
+  /** where the runner stores outcome facts (the outcome events tests); absent, as with HD_EVENTS=off */
+  outcomes?: OutcomeSink;
   runner?: PlatformRunner;
   /** wraps the runner given to the operations (to make it fail on purpose) */
   wrapRunner?: (r: PlatformRunner) => PlatformRunner;
@@ -104,11 +109,11 @@ export interface WorldOptions {
 
 export async function world(o: WorldOptions = {}): Promise<World> {
   const db = o.db ?? await engines[0]!.open();
-  const clock = new FakeClock((o.now ?? FIXED_NOW).getTime());
+  const clock = o.clock ?? new FakeClock((o.now ?? FIXED_NOW).getTime());
   const bus = createBus();
   const events: ServerEvent[] = [];
   bus.subscribe((e) => events.push(e));
-  const runner = o.runner ?? createRunner({ db, commands, bus, now: clock.now, defaultRules });
+  const runner = o.runner ?? createRunner({ db, commands, bus, now: clock.now, defaultRules, ...(o.outcomes ? { outcomes: o.outcomes } : {}) });
   const jobs = new PgJobQueue(db);
   const vault = createVault(db, TEST_KEY);
   const logs: World['logs'] = [];
