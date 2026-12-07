@@ -10,7 +10,7 @@ describe('configuration', () => {
   it('starts a development server with a data key and nothing else', () => {
     const c = loadConfig({ DATA_KEY: KEY });
     expect(c).toMatchObject({ env: 'development', port: 8080, publicUrl: 'http://localhost:8080', dataDir: './data', demo: false });
-    expect(c.voice).toMatchObject({ mode: 'simulated', ttsModel: 'bulbul:v3', ttsSpeaker: 'ishita', maxConcurrentCalls: 3 });
+    expect(c.voice).toMatchObject({ mode: 'simulated', ttsModel: 'bulbul:v3', ttsSpeaker: 'ishita', maxConcurrentCalls: 2 });
     expect(c.messaging).toEqual({ whatsapp: 'log', sms: 'log', meta: undefined, smsHttp: undefined });
   });
 

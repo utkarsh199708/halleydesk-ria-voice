@@ -18,12 +18,8 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - name: Secret scan (RR-219: no tracked secrets or keys)
-        run: |
-          if git ls-files | grep -qxE '(\.env|deploy/\.env)'; then echo 'A secrets file (.env) is tracked by git.'; exit 1; fi
-          if git grep -nE '(SARVAM_API_KEY|RAZORPAY_KEY_SECRET|RAZORPAY_WEBHOOK_SECRET|META_APP_SECRET|META_TOKEN|SMS_HTTP_API_KEY|CARRIER_ACCOUNT_AUTH_TOKEN|DATA_KEY|POSTGRES_PASSWORD|BOOTSTRAP_ADMIN_PASSWORD)[[:space:]]*=[[:space:]]*[^[:space:]$"'\''][^[:space:]]{7,}' -- . ':!package-lock.json'; then echo 'A secret value looks committed.'; exit 1; fi
-          if git grep -nE 'BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY' -- .; then echo 'A private key looks committed.'; exit 1; fi
-          echo 'Secret scan: no tracked secrets or keys.'
+      - name: 'Secret scan (RR-219: no tracked secrets or keys)'
+        run: node deploy/secret-scan.mjs
       - name: Install
         run: npm ci
       - name: Type check
