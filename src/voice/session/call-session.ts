@@ -320,11 +320,17 @@ export class CallSession {
       if (nlu.data?.lang && nlu.data.lang !== this.d.lang) this.switchLanguage(nlu.data.lang, 'asked');
     }
     const option = nlu?.intent ? turn.expect.find((x) => x.id === nlu!.intent) : undefined;
-    const confident = !!option && nlu!.confidence >= this.t.minConfidence;
+    const transcriptConfidence = heard.transcriptConfidence;
+    const transcriptClear = transcriptConfidence == null
+      || (Number.isFinite(transcriptConfidence) && transcriptConfidence >= this.t.transcriptConfidenceMin);
+    const confident = !!option && nlu!.confidence >= this.t.minConfidence && transcriptClear;
     this.emit('heard', {
       text: heard.text, english: heard.english, lang: heard.lang ?? null, at: this.lastHeardSec,
       intent: confident ? option!.id : null, label: confident ? option!.label : null,
       confidence: nlu?.confidence ?? 0, source: nlu?.source ?? null,
+      transcriptConfidence: transcriptConfidence ?? null,
+      languageConfidence: heard.languageConfidence ?? heard.confidence ?? null,
+      ...(heard.wordConfidence ? { wordConfidence: heard.wordConfidence } : {}),
     });
     if (confident) {
       this.unclearRun = 0;
@@ -423,8 +429,25 @@ export class CallSession {
   private followLanguage(heard: Heard): void {
     const lang = heard.lang;
     if (!lang || lang === this.d.lang) { this.otherLang = null; return; }
-    this.otherLang = this.otherLang?.lang === lang ? { lang, count: this.otherLang.count + 1 } : { lang, count: 1 };
-    if (this.otherLang.count >= this.t.langSwitchAfter) this.switchLanguage(lang, 'spoke');
+    const sample = (heard.text || heard.english).normalize('NFC').toLowerCase();
+    const words = sample.match(/[\p{L}\p{N}]+/gu) ?? [];
+    const borrowed = new Set(['hello', 'hi', 'hey', 'yes', 'no', 'ok', 'okay', 'thanks', 'thank', 'you', 'sorry', 'please', 'good', 'morning', 'afternoon', 'evening', 'night', 'right', 'the', 'and', 'is', 'are', 'my', 'for', 'to', 'with', 'call', 'insurance', 'renewal', 'policy', 'premium', 'how', 'what', 'where', 'when', 'why', 'this', 'that', 'have', 'would', 'will', 'can', 'haan', 'han', 'nahi', 'nahin', 'nai', 'theek', 'thik', 'accha', 'acha', 'ji', 'arre', 'yaar', 'chalo', 'bas', 'sahi', 'kya', 'matlab', 'hai', 'hain', 'ka', 'ke', 'ko', 'mein', 'me', 'aur', 'toh', 'abhi']);
+    const hasNativeScript = /[^\u0000-\u024f\u1e00-\u1eff\s\d]/u.test(sample);
+    const translatedWords = heard.english.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+    const candidateWords = hasNativeScript && translatedWords.length ? translatedWords : words;
+    const meaningful = candidateWords.filter((word) => !borrowed.has(word));
+    // A single borrowed word ("hello", "okay", "premium") does not indicate a language change.
+    if (meaningful.length < 2) { this.otherLang = null; return; }
+    const languageConfidence = heard.languageConfidence ?? heard.confidence;
+    if (languageConfidence !== undefined && (!Number.isFinite(languageConfidence) || languageConfidence < 0.6)) {
+      this.otherLang = null;
+      return;
+    }
+    const count = this.otherLang?.lang === lang ? this.otherLang.count + 1 : 1;
+    this.otherLang = { lang, count };
+    if (meaningful.length >= 3 && languageConfidence !== undefined && languageConfidence >= 0.75) {
+      this.switchLanguage(lang, 'spoke');
+    } else if (count >= this.t.langSwitchAfter) this.switchLanguage(lang, 'spoke');
   }
 
   private switchLanguage(lang: LangCode, why: 'spoke' | 'asked'): void {

@@ -81,7 +81,7 @@ class ScriptDialogue implements Dialogue {
   /** the steps of the lines said in the latest turn, to render them again in English */
   private lastSaid: Step[] = [];
   private readonly r = {
-    identityConfirmed: false, quote: null as Quote | null, slot: null as CallbackSlot | null, channel: null as Channel | null,
+    identityConfirmed: false, quote: null as Quote | null, quoteConfirmed: false, slot: null as CallbackSlot | null, slotConfirmed: false, channel: null as Channel | null,
     doNotCall: false, humanAsked: false, handover: null as CallResult['handover'], objection: false, detailsRequested: false,
     discountAsked: false, cardOffered: false, elseIns: null as string | null, elseExp: null as string | null,
     newVehicle: null as boolean | null, hungUp: false, voicemail: false, intents: [] as string[],
@@ -280,9 +280,11 @@ class ScriptDialogue implements Dialogue {
       langsUsed: [...this.langsUsed],
       identityConfirmed: this.r.identityConfirmed,
       quote: q,
+      quoteConfirmed: this.r.quoteConfirmed,
       agreedPremium: agreed ? (q ? q.premium : this.c.policy.renewal) : null,
       agreedInsurer: agreed ? (q ? q.ins : this.c.policy.ins) : null,
       slot: this.r.slot,
+      slotConfirmed: this.r.slotConfirmed,
       channel: this.r.channel,
       doNotCall: this.r.doNotCall,
       humanAsked: this.r.humanAsked,
@@ -389,8 +391,9 @@ class ScriptDialogue implements Dialogue {
   private pickQuote(i: number): Turn {
     const q = this.c.policy.quotes[i];
     this.r.quote = q;
+    this.r.quoteConfirmed = false;
     return this.enter({ name: 'quoteOk', prompt: [{ key: 'quoteChosen', args: { quote: q, quoteIndex: i } }], listenMs: LISTEN_MS, bargeIn: true, opts: [
-      { id: 'ok', reply: 'ok', run: () => this.link(this.c.policy.wa ? 'whatsapp' : 'sms') },
+      { id: 'ok', reply: 'ok', run: () => { this.r.quoteConfirmed = true; return this.link(this.c.policy.wa ? 'whatsapp' : 'sms'); } },
       { id: 'card', reply: 'card', run: () => this.cardStop() },
     ] });
   }
@@ -410,10 +413,19 @@ class ScriptDialogue implements Dialogue {
 
   /** asks for a callback time, repeats it back, confirms */
   private askCallback(line: LineKey): Turn {
-    return this.askSlot('callbackTime', line, s => this.enter({ name: 'callbackConfirm', prompt: [{ key: 'laterConfirm', args: { slot: s } }], listenMs: LISTEN_MS, bargeIn: true, opts: [
-      { id: 'right', reply: 'right', run: () => this.end([{ key: 'laterClose' }], 'callback_requested') },
-      { id: 'no', reply: 'notRight', hint: 'The time Ria repeated is not right; wants another time', run: () => { this.r.slot = null; return this.askCallback('later1'); } },
-    ] }));
+    return this.askSlot('callbackTime', line, s => this.confirmCallback(s));
+  }
+
+  private confirmCallback(slot: CallbackSlot): Turn {
+    return this.enter({ name: 'callbackConfirm', prompt: [{ key: 'laterConfirm', args: { slot } }], listenMs: LISTEN_MS, bargeIn: true, opts: [
+      { id: 'right', reply: 'right', run: () => { this.r.slotConfirmed = true; return this.end([{ key: 'laterClose' }], 'callback_requested'); } },
+      { id: 'no', reply: 'notRight', hint: 'The time Ria repeated is not right; wants another time', run: d => {
+        const corrected = d?.time ? slotFromTime(this.c.now, String(d.time), this.c.rules) : null;
+        if (corrected) { this.r.slot = corrected; this.r.slotConfirmed = false; return this.confirmCallback(corrected); }
+        this.r.slot = null; this.r.slotConfirmed = false;
+        return this.askCallback('later1');
+      } },
+    ] });
   }
 
   /** offers the callback slots and any other time inside calling hours */

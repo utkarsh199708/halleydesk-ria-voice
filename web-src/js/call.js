@@ -75,7 +75,8 @@ function liveCallEvent(e) {
       break;
     case 'heard':
       if (c.viewed && lcHas(c, 'cust', d.text || '')) break;
-      c.lines.push({ who: 'cust', text: d.text || '', heard: d.label || (d.intent ? '' : 'Not understood'), at: d.at });
+      c.lines.push({ who: 'cust', text: d.text || '', heard: d.label || (d.intent ? '' : 'Not understood'), at: d.at,
+        ...(Array.isArray(d.wordConfidence) ? { wordConfidence: d.wordConfidence } : {}) });
       if (d.intent === 'me') c.flags.id = true;
       if (d.intent === 'card') c.lines.push({ who: 'note', text: 'Payment details refused on the call. Link only.', kind: 'warn' });
       break;
@@ -292,8 +293,27 @@ function lcTranscript(c) {
     if (l.who === 'note') return '<div class="sys' + old + (l.kind ? ' ' + l.kind : '') + '"><span class="cl-note-m">' + esc(l.text) + '</span></div>';
     const agent = l.who === 'agent';
     return '<div class="line ' + (agent ? 'agent' : 'cust') + old + '"><div class="cl-spk"><span class="who">' + esc(agent ? CONFIG.agentVoiceName : first) + '</span><span class="cl-role sr-only">, ' + (agent ? 'AI agent' : 'customer') + '</span>' + (l.at != null ? '<span class="cl-ts num">' + mmss(Math.round(l.at)) + '</span>' : '') + '</div>' +
-      '<div class="cl-body"><span class="txt" lang="' + esc(l.lang || c.lang || 'en') + '">' + esc(l.text) + '</span>' + (!agent && l.heard ? '<span class="intent">Heard as <b>' + esc(l.heard) + '</b></span>' : '') + '</div></div>';
+      '<div class="cl-body"><span class="txt" lang="' + esc(l.lang || c.lang || 'en') + '">' + (agent ? esc(l.text) : lcHeardText(l)) + '</span>' + (!agent && l.heard ? '<span class="intent">Heard as <b>' + esc(l.heard) + '</b></span>' : '') + '</div></div>';
   }).join('') + (c.status === 'ended' ? '<div class="sys cl-out"><span class="cl-note-m">Call ended' + (c.outcome && OUTCOMES[c.outcome] ? ': ' + esc(OUTCOMES[c.outcome].label) : '') + '</span></div>' : '');
+}
+function lcHeardText(line) {
+  const words = line.text.match(/[\p{L}\p{N}]+/gu) || [];
+  const confidence = line.wordConfidence;
+  if (!Array.isArray(confidence) || confidence.length !== words.length || !words.length) return esc(line.text);
+  for (let i = 0; i < words.length; i++) {
+    if (typeof confidence[i]?.text !== 'string' || confidence[i].text.normalize('NFC').toLowerCase() !== words[i].normalize('NFC').toLowerCase()) return esc(line.text);
+  }
+  let html = '', from = 0, wordIndex = 0;
+  const re = /[\p{L}\p{N}]+/gu;
+  for (let m = re.exec(line.text); m; m = re.exec(line.text)) {
+    html += esc(line.text.slice(from, m.index));
+    const word = m[0], score = confidence[wordIndex++]?.confidence;
+    html += typeof score === 'number' && Number.isFinite(score) && score >= 0 && score < 0.5
+      ? '<span class="cl-low-recognition" title="Low recognition confidence">' + esc(word) + '</span>'
+      : esc(word);
+    from = m.index + word.length;
+  }
+  return html + esc(line.text.slice(from));
 }
 function lcTrayHtml(c, p) {
   const first = p.first || 'the customer';

@@ -130,6 +130,7 @@
 #view-call .line.agent .cl-body{border-left-color:var(--plum)}
 #view-call .line.cust .txt{color:var(--ink-2)}
 #view-call .line .txt[lang="ta"]{font-size:var(--t-md);line-height:1.7}
+#view-call .line .cl-low-recognition{color:var(--ink-3)}
 #view-call .line .intent{font-size:var(--t-xs);color:var(--ink-3)}
 #view-call .line .intent b{font-weight:600;color:var(--ink-2)}
 
