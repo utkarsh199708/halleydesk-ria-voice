@@ -61,7 +61,7 @@ export const SESSION_DEFAULTS: SessionTuning = {
   prepareSecondMaxChars: 80,
 };
 
-export type SessionEventType = 'line' | 'heard' | 'state';
+export type SessionEventType = 'line' | 'heard' | 'partial' | 'speech_start' | 'speech_end' | 'stt_final' | 'state';
 
 export interface CallSessionOptions {
   callId: string;
@@ -70,6 +70,8 @@ export interface CallSessionOptions {
   dialogue: Dialogue;
   voice: Voice;
   stt: SpeechToText;
+  /** scoped to this call; never added to the provider's shared configuration */
+  sttKeyterms?: string[];
   nlu: Nlu;
   clock: Clock;
   /** when dialling started and when the call was answered (clock ms) */

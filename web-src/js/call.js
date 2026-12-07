@@ -26,7 +26,7 @@ function lcCall(id, policyNo) {
   let c = LC.calls[id];
   if (!c) {
     const p = policyNo ? getPolicy(policyNo) : null;
-    c = LC.calls[id] = { id, policyNo, name: p ? p.name : policyNo, status: 'dialling', stage: 'Dialling', lines: [], started: Date.now(), answered: 0, endedAt: 0, outcome: null,
+    c = LC.calls[id] = { id, policyNo, name: p ? p.name : policyNo, status: 'dialling', stage: 'Dialling', lines: [], partial: null, started: Date.now(), answered: 0, endedAt: 0, outcome: null,
       flags: { dnc: true, window: true, ai: false, rec: false, id: false, nopay: true }, voicemail: false, interactive: false, lang: p ? p.lang : '' };
   }
   return c;
@@ -74,10 +74,14 @@ function liveCallEvent(e) {
       c.speakUntil = Date.now() + Math.min(5000, Math.max(900, String(d.text || '').length * 55));
       break;
     case 'heard':
+      c.partial = null;
       if (c.viewed && lcHas(c, 'cust', d.text || '')) break;
       c.lines.push({ who: 'cust', text: d.text || '', heard: d.label || (d.intent ? '' : 'Not understood'), at: d.at });
       if (d.intent === 'me') c.flags.id = true;
       if (d.intent === 'card') c.lines.push({ who: 'note', text: 'Payment details refused on the call. Link only.', kind: 'warn' });
+      break;
+    case 'partial':
+      c.partial = { text: d.text || '', lang: d.lang || c.lang, at: d.at };
       break;
     case 'state':
       if (d.state === 'voicemail') { c.voicemail = true; c.stage = 'Voicemail'; }
@@ -86,6 +90,7 @@ function liveCallEvent(e) {
       if (d.state === 'listening' && c.interactive) lcFetchView(c.id);
       break;
     case 'ended':
+      c.partial = null;
       c.status = 'ended'; c.endedAt = Date.now(); c.outcome = d.outcome || null; c.durationSec = d.durationSec; c.endStatus = d.status;
       c.stage = 'Call ended'; LC.views[c.id] = null;
       liveSyncSoon();
@@ -108,6 +113,7 @@ function lcFromView(id, v) {
   c.lines = head.concat(v.transcript.map(it => it.t === 'line'
     ? (it.who === 'agent' ? { who: 'agent', text: displayText(it.text || ''), key: it.key || '', lang: it.lang || c.lang, at: it.at } : { who: 'cust', text: it.text || '', heard: it.heard || '', at: it.at })
     : { who: 'note', text: it.text || '', kind: it.kind }));
+  c.partial = null;
   c.viewed = true;
   if (c.status !== 'ended') { c.status = 'connected'; if (!c.answered) c.answered = Date.now(); }
   RV.sync(c);
@@ -293,7 +299,7 @@ function lcTranscript(c) {
     const agent = l.who === 'agent';
     return '<div class="line ' + (agent ? 'agent' : 'cust') + old + '"><div class="cl-spk"><span class="who">' + esc(agent ? CONFIG.agentVoiceName : first) + '</span><span class="cl-role sr-only">, ' + (agent ? 'AI agent' : 'customer') + '</span>' + (l.at != null ? '<span class="cl-ts num">' + mmss(Math.round(l.at)) + '</span>' : '') + '</div>' +
       '<div class="cl-body"><span class="txt" lang="' + esc(l.lang || c.lang || 'en') + '">' + esc(l.text) + '</span>' + (!agent && l.heard ? '<span class="intent">Heard as <b>' + esc(l.heard) + '</b></span>' : '') + '</div></div>';
-  }).join('') + (c.status === 'ended' ? '<div class="sys cl-out"><span class="cl-note-m">Call ended' + (c.outcome && OUTCOMES[c.outcome] ? ': ' + esc(OUTCOMES[c.outcome].label) : '') + '</span></div>' : '');
+  }).join('') + (c.partial && c.partial.text ? '<div class="line cust cl-partial"><div class="cl-spk"><span class="who">' + esc(first) + '</span><span class="cl-role sr-only">, customer, live transcript</span></div><div class="cl-body"><span class="txt" lang="' + esc(c.partial.lang || c.lang || 'en') + '">' + esc(c.partial.text) + '</span></div></div>' : '') + (c.status === 'ended' ? '<div class="sys cl-out"><span class="cl-note-m">Call ended' + (c.outcome && OUTCOMES[c.outcome] ? ': ' + esc(OUTCOMES[c.outcome].label) : '') + '</span></div>' : '');
 }
 function lcTrayHtml(c, p) {
   const first = p.first || 'the customer';

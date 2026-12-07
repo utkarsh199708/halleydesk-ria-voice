@@ -15,7 +15,7 @@
 import type { CallReport, CallUsage, Dialogue, IntentData, LangCode, SpokenLine, Turn } from '../../core/kernel.js';
 import type { CallFlags, CallResult, TranscriptItem } from '../../core/types.js';
 import { istIso } from '../../core/time.js';
-import type { AudioFormat, Heard, LineAudio, NluResult } from '../contracts.js';
+import type { AudioFormat, Heard, LineAudio, NluResult, SpeechRecognitionStream } from '../contracts.js';
 import { convertAudio, durationMs, sameFormat } from '../audio/index.js';
 import type { Clock, TimerId } from '../runtime/clock.js';
 import { errorText, silentLog, type VoiceLog } from '../runtime/log.js';
@@ -51,6 +51,11 @@ export class CallSession {
   private listener: Listener;
   private recorder: Recorder | null;
   private d: Dialogue;
+  private realtime: SpeechRecognitionStream | null = null;
+  private countedStreamAudioSec = 0;
+  private streamGap = false;
+  private currentStreamMeta: { eligible: boolean; gap: boolean } | null = null;
+  private utteranceStreamMeta = new WeakMap<Utterance, { eligible: boolean; gap: boolean }>();
 
   private usage: Omit<CallUsage, 'telephonySec'> = { sttSec: 0, ttsChars: 0, ttsCachedChars: 0, llmCalls: 0 };
   private langs = new Set<LangCode>();
@@ -107,6 +112,41 @@ export class CallSession {
       onBlip: () => this.onBlip(),
     }, o.frameMs);
     this.langs.add(this.d.lang);
+    const streamStt = o.stt as typeof o.stt & { openStream?: (format: AudioFormat, opts: { langHint?: LangCode; keyterms?: string[] }) => SpeechRecognitionStream };
+    if (typeof streamStt.openStream === 'function') {
+      try {
+        this.realtime = streamStt.openStream(o.stream.format, { langHint: this.d.lang, keyterms: o.sttKeyterms });
+        this.realtime.onProgress((event) => {
+          if (this.muted || this.ender.reason) return;
+          const timing = { providerAtMs: event.atMs, speechStartedAtMs: event.speechStartedAtMs, at: this.sinceAnswer() };
+          if (event.type === 'speech_start' || event.type === 'speech_end') {
+            this.emit(event.type, timing);
+          } else if (event.type === 'partial' && this.stateNow === 'listening' && event.text.trim()) {
+            this.emit('partial', { ...timing, text: event.text, lang: event.lang ?? this.d.lang,
+              firstPartialMs: Math.max(0, Math.round(event.atMs - event.speechStartedAtMs)) });
+          } else if (event.type === 'final') {
+            this.emit('stt_final', { ...timing, text: event.heard.text, english: event.heard.english, lang: event.heard.lang ?? this.d.lang,
+              recognitionMs: event.heard.ms, audioSec: event.heard.audioSec });
+          }
+        });
+        this.realtime.onGap((gapMs) => {
+          if (gapMs === 0) {
+            this.streamGap = true;
+            if (this.currentStreamMeta?.eligible) this.currentStreamMeta.gap = true;
+            this.log.warn({ callId: this.o.callId, at: this.sinceAnswer() }, 'speech recognition stream disconnected');
+          } else {
+            this.streamGap = false;
+            this.log.warn({ callId: this.o.callId, gapMs }, 'speech recognition stream reconnected after a gap');
+          }
+        });
+        void this.realtime.ready.catch((e: unknown) => {
+          this.streamGap = true;
+          this.log.warn({ callId: this.o.callId, err: errorText(e) }, 'realtime speech recognition is unavailable; utterances will use REST');
+        });
+      } catch (e) {
+        this.log.warn({ callId: this.o.callId, err: errorText(e) }, 'realtime speech recognition could not start; utterances will use REST');
+      }
+    }
     if (o.machineAtAnswer) this.machinePending = true;
   }
 
@@ -125,7 +165,7 @@ export class CallSession {
     const { stream } = this.o;
     stream.onAudio((f) => this.onFrame(f));
     stream.onClose(() => this.ender.end({ kind: 'stream_closed' }));
-    this.ender.onEnd(() => { this.player.interrupt(); this.wake(null); });
+    this.ender.onEnd(() => { this.player.interrupt(); this.realtime?.close(); this.wake(null); });
     this.limitTimer = this.clock.setTimeout(() => this.ender.end({ kind: 'time_limit' }), this.t.maxCallMs);
     this.emit('state', { state: 'answered' });
     try {
@@ -304,8 +344,22 @@ export class CallSession {
     }
     this.setState('thinking');
     this.lastHeardSec = Math.max(0, (u.startedAt - this.o.answeredAt) / 1000);
-    const heard = await this.ender.race(this.within(
-      this.o.stt.transcribe(u.audio, u.format, { langHint: this.d.lang }), this.t.sttTimeoutMs, 'speech to text'));
+    const meta = this.utteranceStreamMeta.get(u);
+    let heard: Heard | null = null;
+    if (this.realtime && meta?.eligible && !meta.gap && !this.streamGap) {
+      try { heard = await this.ender.race(this.realtime.nextFinal(Math.min(this.t.sttTimeoutMs, 1_500))); }
+      catch (e) { this.log.warn({ callId: this.o.callId, err: errorText(e) }, 'realtime speech final failed; using REST'); }
+    }
+    if (!heard || (!heard.text.trim() && !heard.english.trim())) {
+      if (this.realtime && meta?.eligible) {
+        this.countRealtimeAudio();
+        this.realtime.restart();
+        void this.realtime.ready.catch((e: unknown) => this.log.warn({ callId: this.o.callId, err: errorText(e) }, 'realtime speech recognition reconnect failed'));
+      }
+      heard = await this.ender.race(this.within(
+        this.o.stt.transcribe(u.audio, u.format, { langHint: this.d.lang, keyterms: this.o.sttKeyterms }), this.t.sttTimeoutMs, 'speech to text'));
+    }
+    if (this.realtime && heard.audioSec > 0) this.countedStreamAudioSec = this.realtime.audioSecSent;
     this.usage.sttSec += heard.audioSec > 0 ? heard.audioSec : durationMs(u.audio.length, u.format) / 1000;
     this.followLanguage(heard);
 
@@ -373,11 +427,15 @@ export class CallSession {
   private onFrame(frame: Buffer): void {
     this.recorder?.add(frame, this.clock.now());
     if (this.muted || this.ender.reason) return;
+    const wasSpeaking = this.listener.speaking;
     this.listener.push(frame);
+    if (this.stateNow === 'listening') this.realtime?.sendAudio(frame);
+    if (wasSpeaking && !this.listener.speaking) this.realtime?.flushAudio();
     if (this.quietWaiter && !this.listener.speaking) this.quietWaiter();
   }
 
   private onSpeech(): void {
+    this.currentStreamMeta = { eligible: this.stateNow === 'listening', gap: this.streamGap };
     if (this.bargeInNow && !this.interrupted) {
       this.interrupted = true;
       this.player.interrupt();
@@ -385,11 +443,17 @@ export class CallSession {
   }
 
   private onUtterance(u: Utterance): void {
+    if (this.currentStreamMeta) this.utteranceStreamMeta.set(u, this.currentStreamMeta);
     if (this.waiter) this.wake(u);
     else this.queue.push(u);
   }
 
   private onBlip(): void {
+    // Local VAD discarded this too-short sound. Drop any corresponding server-side final so it
+    // cannot be paired with the next accepted utterance.
+    this.countRealtimeAudio();
+    this.realtime?.restart();
+    if (this.realtime) void this.realtime.ready.catch((e: unknown) => this.log.warn({ callId: this.o.callId, err: errorText(e) }, 'realtime speech recognition reconnect failed after a discarded blip'));
     if (this.waiter?.expired) this.wake(null);
   }
 
@@ -434,6 +498,7 @@ export class CallSession {
     try { ok = this.d.setLang(lang); } catch (e) { throw new SessionFailure('script engine', errorText(e)); }
     if (!ok) return;
     this.langs.add(lang);
+    this.realtime?.setLanguage?.(lang);
     this.emit('state', { state: 'language', lang, why });
     this.prefetchClosing();
   }
@@ -597,6 +662,7 @@ export class CallSession {
   private report(): CallReport {
     if (this.limitTimer !== null) this.clock.clearTimeout(this.limitTimer);
     this.listener.close();
+    this.realtime?.close();
     const endedAt = this.clock.now();
     let result: CallResult | undefined;
     let flags: CallFlags | undefined;
@@ -637,13 +703,23 @@ export class CallSession {
 
   private sinceAnswer(): number { return Math.max(0, (this.clock.now() - this.o.answeredAt) / 1000); }
 
+  private countRealtimeAudio(): void {
+    if (!this.realtime) return;
+    const sentSec = this.realtime.audioSecSent;
+    this.usage.sttSec += Math.max(0, sentSec - this.countedStreamAudioSec);
+    this.countedStreamAudioSec = sentSec;
+  }
+
   private setState(state: string): void {
     if (state === this.stateNow) return;
     this.stateNow = state;
     this.emit('state', { state });
+    if (state === 'listening' && this.realtime) {
+      void this.realtime.ready.catch((e: unknown) => this.log.warn({ callId: this.o.callId, err: errorText(e) }, 'realtime speech recognition connection is not ready'));
+    }
   }
 
-  private emit(type: 'line' | 'heard' | 'state', data: Record<string, unknown>): void {
+  private emit(type: 'line' | 'heard' | 'partial' | 'speech_start' | 'speech_end' | 'stt_final' | 'state', data: Record<string, unknown>): void {
     try { this.o.onEvent?.(type, data); } catch (e) { this.log.warn({ callId: this.o.callId, err: errorText(e) }, 'event listener failed'); }
   }
 
