@@ -93,7 +93,15 @@ export async function streamTurn(
   let index = 0;
   const speak = async (sentence: string): Promise<void> => {
     if (opts.signal?.aborted) return;
-    const audio = await tts.speak(sentence, { lang: opts.lang, signal: opts.signal });
+    let audio: Synthesized;
+    try {
+      audio = await tts.speak(sentence, { lang: opts.lang, signal: opts.signal });
+    } catch (err) {
+      if (opts.signal?.aborted) return;
+      throw err;
+    }
+    // the caller may have barged in while this sentence was being synthesized
+    if (opts.signal?.aborted) return;
     const s = { index: index++, sentence, audio };
     out.push(s);
     opts.onSentence?.(s);
@@ -132,6 +140,7 @@ function strArg(args: Record<string, unknown>, name: string): string {
 /** Fill qualification slots from what the customer said; the last value wins. */
 export function updateSlots(ctx: ToolContext, args: Record<string, unknown>): TurnSlots {
   const slot = strArg(args, 'slot');
+  if (slot in Object.prototype) throw new Error(`'${slot}' cannot be used as a slot name`);
   ctx.slots[slot] = { value: strArg(args, 'value'), confidence: typeof args.confidence === 'number' ? args.confidence : 1, turn: ctx.turn };
   return ctx.slots;
 }
@@ -166,7 +175,7 @@ export const BOT_TOOLS: Readonly<Record<'update_slots' | 'score_lead' | 'show_ca
 
 /** Run one tool call by name; throws for unknown tools so a made-up call is never silent. */
 export function runBotTool(ctx: ToolContext, name: string, args: Record<string, unknown>): unknown {
-  const tool = (BOT_TOOLS as Readonly<Record<string, BotTool>>)[name];
+  const tool = Object.hasOwn(BOT_TOOLS, name) ? (BOT_TOOLS as Readonly<Record<string, BotTool>>)[name] : undefined;
   if (!tool) throw new Error(`Unknown bot tool '${name}': the model may only call update_slots, score_lead or show_card`);
   return tool(ctx, args);
 }

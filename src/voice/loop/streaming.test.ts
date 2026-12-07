@@ -139,3 +139,54 @@ describe('bot tools', () => {
     expect(vi.isMockFunction(BOT_TOOLS.update_slots)).toBe(false);
   });
 });
+
+describe('review regressions', () => {
+  it('does not cut an utterance after an abbreviation', () => {
+    expect(splitSentences('Your premium is Rs. 16,600 for Mr. Sharma. Call after 5 p.m. today, Dr. Rao.'))
+      .toEqual(['Your premium is Rs. 16,600 for Mr. Sharma.', 'Call after 5 p.m. today, Dr. Rao.']);
+    const s = newChunkState();
+    expect(pushChunk(s, 'It is Rs.')).toEqual([]);
+    expect(pushChunk(s, ' 500. ')).toEqual(['It is Rs. 500.']);
+  });
+
+  it('releases a sentence that ends in a number or a digit mark without waiting for the next one', () => {
+    const s = newChunkState();
+    expect(pushChunk(s, 'Your premium is ₹16,600. ')).toEqual(['Your premium is ₹16,600.']);
+    expect(pushChunk(s, 'Is your policy [[d:2291]]? ')).toEqual(['Is your policy [[d:2291]]?']);
+    // a decimal split across tokens still stays whole
+    expect(pushChunk(s, 'It is 16.')).toEqual([]);
+    expect(pushChunk(s, '5 percent. ')).toEqual(['It is 16.5 percent.']);
+    expect(splitSentences('1. Renew today.')).toEqual(['1. Renew today.']);
+  });
+
+  it('delivers no audio that finishes synthesizing after an abort (barge-in)', async () => {
+    const ac = new AbortController();
+    const seen: string[] = [];
+    const tts: StreamingTts = {
+      name: 'slow',
+      speak: async (sentence) => {
+        ac.abort();
+        return { audio: Buffer.from(sentence), format: { encoding: 'pcm16', sampleRate: 16000 }, chars: sentence.length, ms: 1 };
+      },
+    };
+    const out = await streamTurn(tokensOf(['One. Two.']), tts, { lang: 'en', signal: ac.signal, onSentence: (s) => { seen.push(s.sentence); } });
+    expect(out).toEqual([]);
+    expect(seen).toEqual([]);
+  });
+
+  it('treats a synthesis that rejects because of the abort as the end of the turn, not an error', async () => {
+    const ac = new AbortController();
+    const tts: StreamingTts = { name: 'abortable', speak: async () => { ac.abort(); throw new Error('aborted'); } };
+    await expect(streamTurn(tokensOf(['One.']), tts, { lang: 'en', signal: ac.signal })).resolves.toEqual([]);
+    const broken: StreamingTts = { name: 'broken', speak: async () => { throw new Error('voice down'); } };
+    await expect(streamTurn(tokensOf(['One.']), broken, { lang: 'en' })).rejects.toThrow('voice down');
+  });
+
+  it('refuses inherited object names as tool or slot names', () => {
+    const ctx = toolCtx();
+    for (const name of ['constructor', 'toString', '__proto__']) {
+      expect(() => runBotTool(ctx, name, {})).toThrow(/Unknown bot tool/);
+    }
+    expect(() => runBotTool(ctx, 'update_slots', { slot: '__proto__', value: 'x' })).toThrow(/slot name/);
+  });
+});

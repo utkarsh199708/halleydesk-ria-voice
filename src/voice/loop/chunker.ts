@@ -3,9 +3,11 @@
    writes the next one, instead of waiting for the whole reply.
 
    A boundary is `.`, `!`, `?` or the Devanagari danda `।` followed by space or
-   the end of the text. Abbreviations and digit marks (`[[d:2291]]`) never split:
-   a boundary needs a letter on its left and whitespace or the end on its right. */
+   the end of the text. Common abbreviations (`Rs.`, `Mr.`, `p.m.`), decimals and
+   digit marks (`[[d:2291]]`) never split. After a number or a closing bracket the
+   boundary needs the following space, because the next token may continue it. */
 const BOUNDARY = new Set(['.', '!', '?', '।']);
+const ABBREVIATIONS = new Set(['rs', 'mr', 'mrs', 'ms', 'dr', 'smt', 'shri', 'no', 'st', 'vs', 'e.g', 'i.e', 'a.m', 'p.m']);
 
 export interface ChunkState {
   /** tokens held back: an incomplete sentence tail */
@@ -24,7 +26,9 @@ export function pushChunk(state: ChunkState, token: string): string[] {
     if (!BOUNDARY.has(c)) continue;
     const left = i > 0 ? state.pending[i - 1]! : '';
     const right = i + 1 < state.pending.length ? state.pending[i + 1]! : '';
-    if (!isLetter(left)) continue;
+    const afterNumber = /[\d\])]/.test(left);
+    if (!isLetter(left) && !(afterNumber && isSpace(right))) continue;
+    if (c === '.' && isAbbreviation(state.pending.slice(start, i))) continue;
     // a boundary ends the sentence only when the text continues after whitespace
     // (or ends here); "16.600" and "2291" stay whole
     if (right !== '' && !isSpace(right)) continue;
@@ -58,6 +62,14 @@ export function splitSentences(text: string): string[] {
 
 function isLetter(c: string): boolean {
   return c !== '' && !isSpace(c) && !BOUNDARY.has(c) && !/[\d[\]]/.test(c);
+}
+
+/** True when the text before a full stop ends in an abbreviation, an initial or a list number. */
+function isAbbreviation(before: string): boolean {
+  const text = before.trimStart();
+  if (/^\d{1,2}$/.test(text)) return true;
+  const word = (text.split(/\s/).pop() ?? '').replace(/^[("'[]+/, '').toLowerCase();
+  return ABBREVIATIONS.has(word) || /^[a-z]$/.test(word);
 }
 
 function isSpace(c: string): boolean {
