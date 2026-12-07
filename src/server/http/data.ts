@@ -4,6 +4,8 @@
    `secrets` go into the phone vault inside the same transaction and are never sent back.
    Every download, including the file of rejected rows, is written to the Activity log
    before the file is sent. */
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { AppDeps } from './context.js';
@@ -11,13 +13,16 @@ import { actorOf, sendJson } from './context.js';
 import { HttpRefusal } from './errors.js';
 import { downloadRefusal } from './security.js';
 import { maskPhoneNumbers } from '../vault.js';
-import { can } from '../../core/people/permissions.js';
+import { can, seesCall } from '../../core/people/permissions.js';
 import { spreadDoNotCall } from '../scheduler/guards.js';
 
 /* Downloads open to every person on the customers they see, like the core's consent.export.
    Every other download needs the export permission (administrator and renewal desk), as the
    core's export.download and the screens do. */
 const OPEN_EXPORTS: ReadonlySet<string> = new Set(['consent']);
+
+/* the only recording reference ever written (see erase.ts and the voice session): a file under recordings/, named for the call */
+const RECORDING_REF = /^recordings\/[\w.-]+\.wav$/;
 
 export const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
 
@@ -45,7 +50,7 @@ function countRejects(result: Record<string, unknown>, csv: string | undefined):
 }
 
 export function registerDataRoutes(app: FastifyInstance, deps: AppDeps, now: () => Date): void {
-  const { runner, vault } = deps;
+  const { config, runner, vault } = deps;
 
   app.post('/api/import', { config: { session: true, roles: ['admin'] }, bodyLimit: MAX_IMPORT_BYTES + 64 * 1024 }, async (req, reply) => {
     let csv: string;
@@ -132,5 +137,32 @@ export function registerDataRoutes(app: FastifyInstance, deps: AppDeps, now: () 
     // written before the file leaves: a download that cannot be recorded does not happen
     await runner.record(actor, 'export', `${actor.name} downloaded ${filename}.`);
     return reply.status(200).header('content-type', file.contentType || 'application/octet-stream').header('content-disposition', attachment(filename)).send(body);
+  });
+
+  /* Call recordings (RR-227): the mixed WAV the voice runtime kept for the call, replayed and
+     downloaded from the Live call screen. The reference on the record is always
+     recordings/<callId>.wav (see erase.ts); anything else is never read. */
+  app.get<{ Params: { id: string } }>('/api/calls/:id/recording', { config: { session: true } }, async (req, reply) => {
+    const refused = downloadRefusal(req);
+    if (refused) throw new HttpRefusal(403, 'cross_origin', refused);
+    const id = req.params.id;
+    if (!/^[\w.:-]{1,64}$/.test(id)) throw new HttpRefusal(404, 'not_found', 'There is no call with this reference.');
+    const actor = actorOf(req);
+    const call = await runner.read((store) => store.get('call', id));
+    if (!call) throw new HttpRefusal(404, 'not_found', 'There is no call with this reference.');
+    const policy = call.policyNo ? await runner.read((store) => store.get('policy', call.policyNo)) : null;
+    if (!seesCall(actor, call, policy ?? undefined)) throw new HttpRefusal(403, 'forbidden', 'This call is not one of yours, so you cannot listen to its recording.');
+    const ref = typeof call.recordingRef === 'string' && RECORDING_REF.test(call.recordingRef) ? call.recordingRef : null;
+    if (!ref) throw new HttpRefusal(404, 'not_found', 'This call has no recording. Calls are recorded only while the server is set to record them.');
+    if (!config.dataDir || config.dataDir === ':memory:') throw new HttpRefusal(404, 'not_found', 'This call has no recording. Recordings are not kept on this server.');
+    let audio: Buffer;
+    try {
+      audio = await readFile(join(config.dataDir, ref));
+    } catch {
+      throw new HttpRefusal(404, 'not_found', 'The recording is no longer kept. Recordings are deleted after ' + config.retention.recordingDays + ' days.');
+    }
+    // written before the file leaves: a download that cannot be recorded does not happen
+    await runner.record(actor, 'export', `${actor.name} downloaded the recording of the call ${id}.`, call.policyNo);
+    return reply.status(200).header('content-type', 'audio/wav').header('content-disposition', attachment('call-' + id + '.wav')).send(audio);
   });
 }

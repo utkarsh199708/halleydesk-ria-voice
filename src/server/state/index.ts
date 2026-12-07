@@ -119,7 +119,8 @@ function configOf(rules: Rules, adminName: string) {
   };
 }
 
-export interface StateExtra { demo: boolean; status: { part: string; ok: boolean; detail: string }[] }
+/** `recording`: this server keeps the audio of its calls, so the Live call screen shows the notice */
+export interface StateExtra { demo: boolean; status: { part: string; ok: boolean; detail: string }[]; recording?: boolean }
 
 /* ---------- estimates kept between requests ----------
    The estimate of a policy depends on the policy, its calls this cycle, the rules and the day. It is worked out
@@ -299,7 +300,7 @@ export async function clientState(store: Store, rules: Rules, actor: Actor, now:
     compliance: fig.compliance,
     imports: fig.imports,
     importContract: { columns: contractColumns(windowDaysOf(rules)).map(c => ({ k: c.k, head: c.head, need: c.need, accepts: c.accepts })) },
-    live: { simulator, calls: fig.live.calls },
+    live: { simulator, recording: !!extra.recording, calls: fig.live.calls },
     connections: {
       calls: calling,
       whatsapp: connection(parts, /whatsapp/i),

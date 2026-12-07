@@ -1,8 +1,8 @@
 /* RR-227 recording notice/replay and RR-229 text test mode on the Live call screen.
 
    web-src/js/call.js is a plain browser script, so this test runs it in a vm sandbox
-   with the globals it touches stubbed, then drives the same functions the live
-   events, the recording buttons and the typed-customer box use. */
+   with the globals it touches stubbed, then drives the functions the live events
+   and the recording buttons use. */
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
@@ -39,19 +39,21 @@ function screen() {
     btn.closest = () => btn;
     return { target: btn };
   };
-  return { run, click, button, apiCalls, input };
+  const keydown = (e: unknown) => { for (const fn of listeners.keydown ?? []) fn(e as never); };
+  return { run, click, button, keydown, apiCalls, input };
 }
 
 describe('RR-227 recording notice and replay', () => {
-  it('shows "may be recorded" on a live call and REC once Ria disclosed it', () => {
+  it('shows the notice from dialling to the end of the call, only when the server records', () => {
     const { run } = screen();
+    run('S.live = {recording: true}');
+    for (const status of ['dialling', 'ringing', 'connected']) {
+      expect(run(`lcRecBadge({status:"${status}",flags:{}})`)).toContain('This demo call is recorded');
+    }
     expect(run('lcRecBadge(null)')).toBe('');
     expect(run('lcRecBadge({status:"ended",flags:{}})')).toBe('');
-    const maybe = run('lcRecBadge({status:"connected",flags:{}})') as string;
-    expect(maybe).toContain('Calls may be recorded');
-    expect(maybe).not.toContain('REC</span>');
-    const rec = run('lcRecBadge({status:"connected",flags:{rec:true}})') as string;
-    expect(rec).toContain('REC');
+    run('S.live = {recording: false}');
+    expect(run('lcRecBadge({status:"connected",flags:{rec:true}})')).toBe('');
   });
 
   it('offers Listen and Download only when the record kept a recording', () => {
@@ -62,6 +64,30 @@ describe('RR-227 recording notice and replay', () => {
     expect(html).toContain('Call recording');
     expect(html).toContain('data-replay="C1"');
     expect(html).toContain('data-dlrec="C1"');
+  });
+
+  it('keeps the same player across a re-draw and releases it when another call is shown', () => {
+    const { run } = screen();
+    expect(run(`
+      const log = [];
+      var host = { dataset: { rec: 'C1' }, appendChild(el) { log.push(el.name); } };
+      $ = () => host;
+      URL = { revokeObjectURL(u) { log.push('revoked ' + u); } };
+      lcRecAudio = { id: 'C1', url: 'blob:1', el: { name: 'player', pause() { log.push('paused'); } } };
+      lcRecMount();
+      host.dataset.rec = 'C2';
+      lcRecMount();
+      lcRecMount();
+      log.join()
+    `)).toBe('player,paused,revoked blob:1');
+  });
+});
+
+describe('RR-227 recording header', () => {
+  it('is wired into the call screen', () => {
+    expect(source).toContain('+ lcRecBadge(c) +');
+    expect(source).toContain('lcRecSection(rec) +');
+    expect(source).toContain('lcRecMount();');
   });
 });
 
@@ -96,5 +122,17 @@ describe('RR-229 text test mode', () => {
     const posts = apiCalls.filter((c) => c.method === 'POST');
     expect(posts).toHaveLength(1);
     expect(posts[0]?.body).toEqual({ callId: 'C9', action: 'unclear' });
+  });
+
+  it('sends on Enter, but not on the Enter that finishes an input-method composition', () => {
+    const { run, keydown } = screen();
+    let clicks = 0;
+    const target = { id: 'clSayText', tagName: 'INPUT' };
+    const send = { disabled: false, click() { clicks++; } };
+    (run('document') as { querySelector: () => unknown }).querySelector = () => send;
+    keydown({ key: 'Enter', isComposing: true, target, preventDefault() {} });
+    expect(clicks).toBe(0);
+    keydown({ key: 'Enter', isComposing: false, target, preventDefault() {} });
+    expect(clicks).toBe(1);
   });
 });
