@@ -221,3 +221,57 @@ keys and a client secret made at run time.
 - Not load tested: many people whose 5-minute checks fall due at the same moment.
 - How the identity service behaves when it rotates refresh tokens, beyond storing the new
   one each time.
+
+## 10. The Halley Desk top bar
+
+A person signed in through Halley Desk sees the Halley Desk top bar above Ria Voice's own
+screens: the Halley Desk mark (a link to the home page), a product switcher (Home, then the
+products the person has, in the fixed order, with Ria Voice marked as the current one), their
+name and organisation, and "Sign out". The design and markup are the shared ones; the
+stylesheet `web-src/topbar/topbar.css` is a byte-for-byte copy of the shared `topbar.css` (a
+test checks its sha256). Do not change it here.
+
+With `HD_SSO=off`, or for a person who signed in with a password, there is no bar: the page
+makes no request for it, loads no stylesheet for it and its layout is unchanged.
+
+How it gets its data: the web app is a single-page app, so the server gives the bar as data
+on `GET /auth/hd/bar` (same origin, `no-store`), built from the person's own shared session:
+the `products` and `name` the identity service last gave are kept with the session and read
+again at every five-minute check. Only products the person has are in the reply. Without a
+shared session it answers `401`, with `HD_SSO=off` `404`, and no bar is drawn. The page
+(`web-src/js/live/topbar.js`) writes the shared markup from it with text as text, loads
+`topbar/topbar.css` and `topbar/fit.css` (Ria Voice's own layout adjustment: the rail is
+shorter by the bar's height on wide screens), and asks again every five minutes.
+
+"Sign out" in the bar is a form sent by POST to `/auth/hd/logout`. A plain form cannot carry
+the `X-Requested-With` header the product requires of changes, so this route has its own
+protection: a form token made from the session cookie with a key derived from the client
+secret, and, where the browser sends `Sec-Fetch-Site`, that it is `same-origin`. The `Origin`
+header is not used, so `Referrer-Policy: no-referrer` stays. The `GET /auth/hd/logout` route
+and the rail's own "Sign out" button are kept as they were.
+
+With `HD_SSO=on` the Content-Security-Policy's `form-action` also allows the issuer's origin
+(`HD_SSO_ISSUER`), because after "Sign out" the browser is sent on to the identity service. If
+the identity service's end-session address is on another origin than the issuer, the browser
+will block that redirect: add it to the policy.
+
+| Setting | Meaning |
+|---|---|
+| `HD_HOME_URL` | The Halley Desk home page, for example `http://localhost:4370`. Not set: the mark is plain text and the list has no Home. |
+| `HD_HOME_URL_RENEWALS`, `HD_HOME_URL_RIA_VOICE`, `HD_HOME_URL_SOLUTIONAI`, `HD_HOME_URL_RIA`, `HD_HOME_URL_RECONMATE_RUNS`, `HD_HOME_URL_RECONMATE_PAYOUTS` | Where each product is: an address that takes a signed-in person straight in (its front page, or its `/auth/hd/login`). The same six values in every product. Not set: shown as "not set up yet" to people who have it. |
+| `HD_SSO_TENANT_NAME` | Optional. The organisation's display name, for example `Demo Motors`. Not set: the tenant alias (`HD_SSO_TENANT`) is shown. |
+
+They are read when the server starts, only with `HD_SSO=on`, and checked like
+`HD_SSO_ISSUER`: `https://`, or `http://` on `localhost`, `127.0.0.1` or `::1` only, no user
+name or password, no `?` or `#` part (a path is allowed). A wrong one stops the start and is
+named; its value is not printed. Nothing about the bar is built into the web app.
+
+What was checked: the tests in `test/server/hd-bar.test.ts` (the items, their order, a product
+the person lacks being absent from the reply, `aria-current="true"` on Ria Voice only, "not set
+up yet", names written as text, the products read again at the five-minute check, the sign-out
+form and its token, the security headers, the settings, nothing with `HD_SSO=off`, the
+stylesheet's sha256). The markup test runs `topbar.js` against a small stand-in for the DOM, not
+a browser.
+
+What was not checked: the bar with the real identity service or a real deployment; screen
+readers; browsers other than the one named in the change's report.
