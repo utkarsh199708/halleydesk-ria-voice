@@ -35,6 +35,14 @@ export interface SessionTuning extends ListenerTuning {
   /** the second answer's personal lines are prepared only when they come to no more than this many
       characters (each is paid for even if never said); its fixed lines are always prepared */
   prepareSecondMaxChars: number;
+  /** line keys that finish before a queued customer answer is handled */
+  nonInterruptibleLineKeys: string[];
+  /** time without speech before the script gets its gentle silence prompt */
+  silenceRePromptMs: number;
+  /** patient wait after a caller asks for a moment */
+  holdWaitMs: number;
+  /** maximum time spent extending repeated hold requests */
+  holdMaxMs: number;
 }
 
 export const SESSION_DEFAULTS: SessionTuning = {
@@ -59,6 +67,10 @@ export const SESSION_DEFAULTS: SessionTuning = {
   prepareAhead: true,
   prepareAnswers: 2,
   prepareSecondMaxChars: 80,
+  nonInterruptibleLineKeys: ['open1', 'open2', 'quoteChosen'],
+  silenceRePromptMs: 5_000,
+  holdWaitMs: 45_000,
+  holdMaxMs: 60_000,
 };
 
 export type SessionEventType = 'line' | 'heard' | 'state';
@@ -90,6 +102,8 @@ export interface CallSessionOptions {
   record?: SaveRecording;
   /** the script's closing line in a language, said when the call must end early (from the language pack) */
   closingLine?: (lang: LangCode) => SpokenLine | undefined;
+  /** an approved short bridge line after a false interruption, when the script has one for this language */
+  falseInterruptionBridge?: (lang: LangCode) => SpokenLine | undefined;
   log?: VoiceLog;
 }
 
