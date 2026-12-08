@@ -60,6 +60,19 @@ a.si-go{text-decoration:none;margin-top:0}
 #view-call .lc-list-k{font-size:var(--t-xs);color:var(--ink-3);margin-right:var(--s-2)}
 #view-call .lc-item{display:inline-flex;align-items:center;gap:var(--s-2);border:1px solid var(--line-2);background:var(--surface);border-radius:var(--r);padding:6px 11px;font-size:var(--t-sm);cursor:pointer}
 #view-call .lc-item[aria-pressed="true"]{border-color:var(--plum);box-shadow:inset 0 0 0 1px var(--plum)}
+/* ---------- Live call: incoming calls waiting for accept or decline (RR-222) ---------- */
+#view-call .cl-invite{display:flex;flex-direction:column;gap:var(--s-3);margin:0 0 var(--s-4)}
+#view-call .cl-inv{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-2) var(--s-4);border:1px solid var(--plum-line);background:var(--plum-soft);border-radius:var(--r);padding:10px 14px}
+#view-call .cl-inv-t{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px var(--s-3);flex:1 1 220px;min-width:0}
+#view-call .cl-inv-t b{font-size:var(--t-sm)}
+#view-call .cl-inv-t span{font-size:var(--t-sm);color:var(--ink-2)}
+#view-call .cl-inv-s{font-size:var(--t-xs);color:var(--ink-3)}
+#view-call .cl-inv-a{display:flex;gap:var(--s-2)}
+#view-call .cl-inv-a .btn{min-height:34px}
+@media (max-width:760px){
+  #view-call .cl-inv-a{flex:1 1 100%}
+  #view-call .cl-inv-a .btn{flex:1 1 0;min-height:44px}
+}
 #view-call .cl-f-play{align-self:end}
 #view-call .cl-f-sound{align-self:end;display:flex;flex-direction:column;gap:2px}
 #view-call .cl-sound-note{font-size:var(--t-xs);color:var(--ink-3);max-width:34ch}

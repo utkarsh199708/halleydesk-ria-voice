@@ -23,6 +23,9 @@ export interface RuntimeOptions {
   stt: SpeechToText;
   nlu: Nlu;
   createDialogue: CreateDialogue;
+  /** the greeting lines without building the call's dialogue (RR-223): asked while the phone
+      rings, so the greeting audio is ready when the call is answered. Absent: no prewarm. */
+  previewGreeting?: (input: DialogueInput) => SpokenLine[];
   /** the broker's caller id: for insurance intermediaries in India, their 1600-series number */
   callerId: string;
   maxConcurrentCalls: number;
@@ -110,12 +113,35 @@ export class NativeVoiceRuntime implements VoiceRuntime {
       return;
     }
     if (call.done) return;
+    this.prewarmGreeting(call);
     // backstop when the carrier never reports an outcome
     call.timers.push(this.clock.setTimeout(() => {
       if (call.done || call.session || call.answeredAt !== null) return;
       void this.finish(call, this.unconnected(call, 'no_answer', 'The carrier gave no answer or ring-out report in time.'));
       void this.hangupQuietly(call);
     }, (ringSec + 30) * 1000));
+  }
+
+  /** ask for the greeting audio while the phone rings, so the first line is ready at
+      answer (RR-223). The call's own dialogue is still built only once the audio connects,
+      so a call that is never answered builds no conversation. A preview that fails (or a
+      voice that cannot prewarm) changes nothing: the greeting is fetched when answered. */
+  private prewarmGreeting(call: LiveCall): void {
+    const preview = this.o.previewGreeting;
+    if (!preview) return;
+    let say: SpokenLine[];
+    try {
+      say = preview({ ...call.input, callId: call.callId });
+    } catch {
+      return;
+    }
+    if (!say.length) return;
+    try {
+      this.o.voice.prewarm(say, 'policy:' + call.policyNo);
+    } catch {
+      return;
+    }
+    this.log.info({ callId: call.callId, lines: say.length, msSinceDial: Math.max(0, this.clock.now() - call.startedAt) }, 'greeting audio requested ahead of answer');
   }
 
   onFinished(cb: (r: CallReport) => Promise<void>): void { this.finishedCbs.push(cb); }

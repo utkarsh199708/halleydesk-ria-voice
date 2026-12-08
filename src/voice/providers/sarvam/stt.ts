@@ -23,7 +23,9 @@ export interface SarvamSttOptions extends SarvamCommon {
   output?: 'english' | 'both';
   /** 'detect' asks Saaras to identify the language each time (lets Ria follow a switch); 'hint' sends the call's language */
   language?: 'detect' | 'hint';
-  /** rate of the WAV sent; Saaras is tuned for 8 kHz telephone audio and also takes 16 kHz */
+  /** rate of the WAV sent; Saaras is tuned for 8 kHz telephone audio and also takes 16 kHz.
+      When unset the call's own audio decides: wideband (16/24 kHz) is sent at 16 kHz so
+      nothing is silently downsampled, telephone audio stays at 8 kHz. */
   uploadRate?: 8000 | 16000;
   /** up to 50 names to bias recognition (insurer names, the broker's name, WhatsApp) */
   keyterms?: string[];
@@ -42,8 +44,11 @@ type SttResponse = z.infer<typeof SttResponse>;
 export class SarvamSpeechToText implements StreamingSpeechToText {
   readonly name = 'sarvam-saaras';
   private readonly o: Required<Pick<SarvamSttOptions, 'model' | 'output' | 'language' | 'uploadRate'>> & SarvamSttOptions;
+  /** the rate asked for, when the caller named one; otherwise the call's own audio decides */
+  private readonly explicitRate: 8000 | 16000 | undefined;
 
   constructor(options: SarvamSttOptions) {
+    this.explicitRate = options.uploadRate;
     this.o = { model: 'saaras:v4', output: 'both', language: 'detect', uploadRate: 8000, ...options };
     if (this.o.keyterms && (this.o.keyterms.length > 50 || this.o.keyterms.some(k => !k || k.length > 64))) {
       throw new RangeError('Sarvam keyterms: at most 50 terms of at most 64 characters each');
@@ -59,7 +64,10 @@ export class SarvamSpeechToText implements StreamingSpeechToText {
     if (audio.length === 0) throw new RangeError('no audio to transcribe');
     const sec = durationMs(audio.length, format) / 1000;
     if (sec > MAX_SEC) throw new RangeError('utterance is ' + sec.toFixed(1) + ' s; the speech to text request takes at most ' + MAX_SEC + ' s');
-    const up: AudioFormat = { encoding: 'pcm16', sampleRate: this.o.uploadRate };
+    // an explicitly asked rate always wins (tests pin this); otherwise wideband audio is
+    // kept at 16 kHz and telephone audio at 8 kHz, so neither is silently resampled away
+    const rate = this.explicitRate ?? (format.sampleRate >= 16000 ? 16000 : 8000);
+    const up: AudioFormat = { encoding: 'pcm16', sampleRate: rate };
     const wav = writeWav(convertAudio(audio, format, up), up);
     const hint = opts.langHint && this.supports(opts.langHint) ? opts.langHint : undefined;
     const keyterms = mergeKeyterms(this.o.keyterms, opts.keyterms);

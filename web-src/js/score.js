@@ -9,7 +9,9 @@
    ===================================================================== */
 /* true once the installed model was trained on the broker's own renewals (tools/ml/install_model.py) */
 function scOwnModel() { return !!(SCORE_MODEL && SCORE_MODEL.synthetic === false); }
-function scFactor(key) { return SCORE_MODEL.factors.find(f => f.key === key) || { key, label: key, group: '' }; }
+/* RR-221: the new-lead bonus is a rule added after the model, so the model does not name it */
+const SC_NEW_LEAD = { key: 'speed_to_lead', label: 'New lead, rung within minutes', group: 'timing' };
+function scFactor(key) { return SCORE_MODEL.factors.find(f => f.key === key) || (key === SC_NEW_LEAD.key ? SC_NEW_LEAD : { key, label: key, group: '' }); }
 function scSigmoid(z) { return 1 / (1 + Math.exp(-z)); }
 const SC_SAMPLE_NOTE = 'Sample value';
 function scImported() { return true; }
@@ -83,7 +85,7 @@ function scDetail(r) {
   return '<div class="sc-break" id="sc-break-' + esc(p.idx) + '">' +
     '<div class="sc-bhead"><p>Estimate ' + Math.round(sc.prob * 100) + '%, ' + esc(sc.band.label.toLowerCase()) + '. A typical customer in the sample history, before any contact this cycle, scores ' + Math.round(typical * 100) + '%. Each input below moves ' + esc(p.first || 'this customer') + ' up or down from there.' +
       (what ? ' ' + what : '') + '</p>' +
-      '<p class="sc-bnote">' + sc.factors.length + ' of ' + SCORE_MODEL.factors.length + ' inputs supplied' + (nSample ? ', ' + nSample + ' of them sample values' : '') + '. ' +
+      '<p class="sc-bnote">' + sc.factors.filter(f => f.key !== SC_NEW_LEAD.key).length + ' of ' + SCORE_MODEL.factors.length + ' inputs supplied' + (nSample ? ', ' + nSample + ' of them sample values' : '') + '. ' +
       (sc.missing.length > SCORE_MODEL.factors.length / 3 ? 'With this many inputs missing, treat the estimate as rough.' : 'An input that is not supplied is scored as not supplied, never guessed.') + '</p></div>' +
     '<div class="sc-grps">' + lines + '</div></div>';
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CommandError } from '../../core/kernel.js';
 import { NotConfiguredError } from '../contracts.js';
+import { FakeDialogue } from '../sim/fakes.js';
 import { loopbackRig, sampleInput } from '../sim/harness.js';
 import type { VoiceLog } from './log.js';
 
@@ -110,5 +111,60 @@ describe('the native voice runtime', () => {
     expect(lines[0]).not.toContain('s3cr3t-webhook-token');
     expect(lines[0]).not.toContain('CALL-1/');
     expect(JSON.parse(lines[0]!.slice(0, lines[0]!.indexOf('}') + 1))).toMatchObject({ carrier: 'loopback', route: 'status' });
+  });
+});
+
+describe('greeting prewarm (RR-223)', () => {
+  it('requests the greeting audio while the phone rings, before the answer', async () => {
+    const rig = loopbackRig({
+      script: { answerAfterMs: 5_000, steps: [{ silence: true }, { silence: true }] },
+      runtime: { previewGreeting: (input) => new FakeDialogue({ lang: input.lang }).start().say },
+    });
+    await rig.runtime.start({ callId: 'A', policyNo: 'P1', to: NUMBER, input: sampleInput('P1') });
+    await rig.clock.advance(1_000);
+    expect(rig.reports).toHaveLength(0);
+    // asked during the ring, from the policy scope (fixed lines land in shared anyway)
+    expect(rig.voice.prewarmed).toEqual(['policy:P1|open1', 'policy:P1|open2']);
+    // the call's own dialogue is still built only once the audio connects
+    expect(rig.dialogues).toHaveLength(0);
+    await rig.clock.run(() => rig.reports.length === 1);
+    expect(rig.dialogues).toHaveLength(1);
+    expect(rig.linesSaid('A').slice(0, 2)).toEqual(['open1', 'open2']);
+    // the greeting is fetched once, when answered
+    expect(rig.voice.requests.filter((r) => r.key === 'open1')).toHaveLength(1);
+  });
+
+  it('logs how long after dialling the greeting was asked for', async () => {
+    const entries: object[] = [];
+    const rig = loopbackRig({
+      script: { steps: [{ silence: true }, { silence: true }] },
+      runtime: {
+        previewGreeting: (input) => new FakeDialogue({ lang: input.lang }).start().say,
+        log: { info: (o) => { entries.push(o); }, warn: () => undefined, error: () => undefined },
+      },
+    });
+    const place = rig.carrier.placeCall.bind(rig.carrier);
+    rig.carrier.placeCall = async (r) => { await rig.clock.advance(700); return place(r); };
+    await rig.call();
+    expect(entries.find((e) => 'msSinceDial' in e)).toMatchObject({ msSinceDial: 700 });
+  });
+
+  it('a preview that fails changes nothing: the greeting is fetched when answered', async () => {
+    const rig = loopbackRig({
+      script: { steps: [{ silence: true }, { silence: true }] },
+      runtime: { previewGreeting: () => { throw new Error('no language pack for xx'); } },
+    });
+    const r = await rig.call();
+    expect(r.transcript.length).toBeGreaterThan(0);
+    expect(rig.voice.prewarmed).toEqual([]);
+  });
+
+  it('without a preview nothing is asked before the answer', async () => {
+    const rig = loopbackRig({ script: { answerAfterMs: 5_000, steps: [{ silence: true }, { silence: true }] } });
+    await rig.runtime.start({ callId: 'A', policyNo: 'P1', to: NUMBER, input: sampleInput('P1') });
+    await rig.clock.advance(1_000);
+    expect(rig.voice.prewarmed).toEqual([]);
+    expect(rig.voice.requests).toEqual([]);
+    await rig.clock.run(() => rig.reports.length === 1);
   });
 });

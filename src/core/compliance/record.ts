@@ -11,6 +11,7 @@ import { OUTCOMES, type CallRecord, type Lead, type PaymentLink, type Policy, ty
 import type { Complaint, ConsentChange, Handover, InboundReply, LeadNote, LeadSnapshot } from '../types.people.js';
 import { dncRule, mustPolicy } from '../people/common.js';
 import { cancelQueuedCalls } from '../calls/queued.js';
+import type {} from '../calls/turns.js'; // declares the callProgress record
 import { istDate, istIso } from '../time.js';
 import { ROLE_WORD } from '../people/permissions.js';
 import { callChecks, checksLine, type CallChecks } from './checks.js';
@@ -164,11 +165,11 @@ export const ACTIVITY_WORDS = 'Activity entries are kept as they were written, i
 
 /** What erasing one customer's personal data means here. Nothing is changed: records.erase carries it out. */
 export async function forgetCustomer(store: Store, policyNo: string): Promise<ForgetPlan> {
-  const [calls, leads, consent, replies, handovers, complaints, states] = await Promise.all([
+  const [calls, leads, consent, replies, handovers, complaints, states, progress] = await Promise.all([
     store.list('call', { where: { policyNo } }), store.list('lead', { where: { policyNo } }),
     store.list('consentChange', { where: { policyNo } }), store.list('inboundReply', { where: { policyNo } }),
     store.list('handover', { where: { policyNo } }), store.list('complaint', { where: { policyNo } }),
-    store.list('taskState'),
+    store.list('taskState'), store.list('callProgress', { where: { policyNo } }),
   ]);
   const leadIds = new Set(leads.map(l => l.id));
   const taskIds = new Set<string>([
@@ -190,6 +191,7 @@ export async function forgetCustomer(store: Store, policyNo: string): Promise<Fo
   plan.outside.push({ kind: 'phone', id: policyNo, what: 'The full phone number in the encrypted store' });
   plan.outside.push({ kind: 'audio_cache', id: policyNo, what: 'Spoken lines with this customer\'s details kept in the audio cache' });
   for (const m of replies) plan.remove.push({ kind: 'inboundReply', id: m.id, what: 'Customer reply, with the customer\'s own words' });
+  for (const g of progress) plan.remove.push({ kind: 'callProgress', id: g.id, what: 'Transcript of a call in progress or cut off, with what the customer said' });
   for (const st of states) if (taskIds.has(st.id)) plan.remove.push({ kind: 'taskState', id: st.id, what: 'Task done mark' });
   for (const h of handovers) plan.redact.push({ kind: 'handover', id: h.id, what: 'Handover, kept with who it went to and when', fields: ['name'] });
   for (const k of complaints) {
@@ -246,6 +248,7 @@ export async function eraseCustomer(ctx: Ctx, policyNo: string): Promise<{ plan:
   for (const r of plan.remove) {
     if (r.kind === 'inboundReply') await ctx.store.remove('inboundReply', r.id);
     else if (r.kind === 'taskState') await ctx.store.remove('taskState', r.id);
+    else if (r.kind === 'callProgress') await ctx.store.remove('callProgress', r.id);
   }
   await cancelQueuedCalls(ctx, policyNo, 'the customer asked to be forgotten', 'policy ' + policyNo);
   ctx.effect({ type: 'cancel_scheduled', policyNo, reason: 'customer forgotten' });

@@ -40,6 +40,12 @@
 @keyframes cl-ring{0%{box-shadow:0 0 0 0 rgba(245,179,1,.55)}80%,100%{box-shadow:0 0 0 8px rgba(245,179,1,0)}}
 #view-call .cl-stagetxt{color:var(--on-dark-2);padding-left:var(--s-3);border-left:1px solid var(--dark-line)}
 #view-call .cl-call.is-ended .cl-stagetxt,#view-call .cl-call.is-idle .cl-stagetxt,#view-call .cl-call.is-ringing .cl-stagetxt{display:none}
+
+/* ---------- RR-227 recording notice, replay and download ---------- */
+#view-call .cl-rec{display:inline-flex;align-items:center;gap:6px;font-size:var(--t-xs);font-weight:600;color:#ffb4a8}
+#view-call .cl-rec-sec audio{width:100%;margin-top:var(--s-2)}
+#view-call .cl-rec-a{display:flex;gap:var(--s-2);margin-top:var(--s-2)}
+
 #view-call .cl-env{display:flex;flex-wrap:wrap;gap:2px 0;font-size:var(--t-xs);color:var(--on-dark-2)}
 #view-call .cl-env > span{padding:0 0 0 var(--s-3);margin-left:var(--s-3);border-left:1px solid var(--dark-line)}
 #view-call .cl-env > span:first-child{padding-left:0;margin-left:0;border-left:0}
@@ -233,6 +239,12 @@
 #view-call .opt .s{font-size:var(--t-xs);color:var(--ink-3)}
 #view-call .opt.pressed{border-color:var(--plum);background:var(--plum-soft);box-shadow:0 0 0 3px rgba(75,29,94,.22)}
 #view-call .cl-wait{grid-column:1/-1;font-size:var(--t-sm);color:var(--ink-3);padding:6px 0}
+
+/* ---------- RR-229 text test mode: type what the customer says ---------- */
+#view-call .cl-say{margin-top:var(--s-3)}
+#view-call .cl-say label{display:block;font-size:var(--t-xs);color:var(--ink-2);margin-bottom:4px}
+#view-call .cl-say-row{display:flex;gap:var(--s-2);align-items:center}
+#view-call .cl-say-row input{min-width:0;width:auto;flex:1 1 16ch;max-width:40ch;height:32px}
 
 /* ---------- Right column: one panel, ruled sections ---------- */
 #view-call .cl-side{padding:0 var(--s-5)}
