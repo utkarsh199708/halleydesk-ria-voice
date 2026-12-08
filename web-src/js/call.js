@@ -400,7 +400,9 @@ function lcIdle(p, lang) {
       '<li><span class="fig">1</span><span><b>Press Start AI call.</b> ' + esc(n) + ' opens in ' + esc(langName(lang)) + '. Pick the call language before you start.</span></li>' +
       '<li><span class="fig">2</span><span>' + (sim ? '<b>Follow the call here.</b> With Play the customer yourself, you answer as ' + esc(p.first || 'the customer') + ' with the reply buttons or the number keys.' : '<b>Follow the call here</b> as it happens: what ' + esc(n) + ' says and what the customer was heard to say.') + '</span></li>' +
       '<li><span class="fig">3</span><span><b>See the result here</b> when the call ends: the outcome, the next action and who owns it.</span></li>' +
-    '</ol></div>';
+    '</ol>' +
+    /* RR-232: output is level-normalised; a headset keeps it clear */
+    '<p class="sub2">Her voice plays at a fixed level. For the clearest call, use a wired headset and keep speakerphone off.</p></div>';
 }
 function lcTranscript(c) {
   if (!c.lines.length) {
