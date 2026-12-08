@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { NotConfiguredError, PHONE_AUDIO } from '../contracts.js';
-import { durationMs, mulawToPcm16, peak, readWav, rmsDb, silence } from '../audio/index.js';
+import { durationMs, mulawToPcm16, readWav, rmsDb, silence } from '../audio/index.js';
 import {
   chatOk, invalidKey, noCredits, noSleep, overloaded, rateLimited, scriptedFetch, seatBudget, sttEnglish,
   sttTranscribeTa, sttTranslateTa, toneWav, ttsOk, ttsWrongSpeaker,
@@ -20,22 +20,13 @@ describe('SarvamVoice', () => {
     const headers = calls[0].init.headers as Record<string, string>;
     expect(headers['api-subscription-key']).toBe(KEY);
     expect(JSON.parse(String(calls[0].init.body))).toEqual({
-      text: LINE, language_code: 'en-IN', model: 'bulbul:v3', speaker: 'ishita', pace: 1, loudness: 1,
+      text: LINE, language_code: 'en-IN', model: 'bulbul:v3', speaker: 'ishita', pace: 1,
       speech_sample_rate: 8000, output_audio_codec: 'wav', enable_preprocessing: true,
     });
     expect(out.format).toEqual(PHONE_AUDIO);
     expect(out.audio.length).toBe(4000); // 500 ms of 8 kHz mu-law
     expect(out.chars).toBe([...LINE].length);
     expect(rmsDb(out.audio, PHONE_AUDIO)).toBeGreaterThan(-20);
-  });
-
-  it('peak-normalises a quiet provider clip so every line plays at the same level (RR-232)', async () => {
-    // toneWav peaks at 8000/32768; the synthesised phone audio must come back near the target peak
-    const { fetch } = scriptedFetch([{ status: 200, body: ttsOk(toneWav(8000, 500)) }]);
-    const out = await new SarvamVoice({ apiKey: KEY, fetch, sleep: noSleep }).synthesize({ text: 'Hello', lang: 'en', format: PHONE_AUDIO });
-    expect(out.audio.length).toBe(4000);
-    expect(peak(out.audio, PHONE_AUDIO)).toBeGreaterThan(0.8);
-    expect(peak(out.audio, PHONE_AUDIO)).toBeLessThanOrEqual(1);
   });
 
   it('converts a different provider rate to the one asked for', async () => {
@@ -49,8 +40,8 @@ describe('SarvamVoice', () => {
 
   it('uses per-language settings, maps Odia and keeps voice ids stable', () => {
     const v = new SarvamVoice({ apiKey: KEY, perLanguage: { en: { model: 'bulbul:v4-flash', speaker: 'ishita_en_customer', pace: 1.1 } } });
-    expect(v.voiceId('ta')).toBe('sarvam|bulbul:v3|ishita|pace=1|pre=1|ta-IN|loud=1');
-    expect(v.voiceId('en')).toBe('sarvam|bulbul:v4-flash|ishita_en_customer|pace=1.1|pre=1|en-IN|loud=1');
+    expect(v.voiceId('ta')).toBe('sarvam|bulbul:v3|ishita|pace=1|pre=1|ta-IN');
+    expect(v.voiceId('en')).toBe('sarvam|bulbul:v4-flash|ishita_en_customer|pace=1.1|pre=1|en-IN');
     expect(v.voiceId('or')).toContain('od-IN');
     expect(v.voiceId('ta')).toBe(new SarvamVoice({ apiKey: 'other' }).voiceId('ta'));
     expect(v.supports('ta')).toBe(true);
