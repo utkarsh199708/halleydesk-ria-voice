@@ -18,6 +18,8 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - name: 'Secret scan (RR-219: no tracked secrets or keys)'
+        run: node deploy/secret-scan.mjs
       - name: Install
         run: npm ci
       - name: Type check

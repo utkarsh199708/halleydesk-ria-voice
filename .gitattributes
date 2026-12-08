@@ -1,0 +1,2 @@
+# The Halley Desk top bar stylesheet is a byte-for-byte copy of the shared one (its sha256 is checked by a test)
+web-src/topbar/topbar.css -text

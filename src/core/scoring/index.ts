@@ -5,6 +5,7 @@ export type { ScoreModel, Factor, Band, FactorGroup } from './model-types.js';
 export { scoreInputs, bandOf, basisWords, binIndex, contribution, sigmoid, type ScoreInputs, type InputValue, type RawScore } from './engine.js';
 export {
   renewalScore, scoreOrder, scoreSummary, suggestedHandling, callHelp, policyInputs, payable, tallyCalls, vehicleClass, parseListValue,
+  speedToLeadBonus, leadAgeMinutes, SPEED_TO_LEAD_WINDOW_MINUTES, SPEED_TO_LEAD_BONUS_PP,
   type RenewalScore, type EstimateContext, type BatchContext, type Handling, type CallHelp, type ScoreSummary, type SuppliedFactor, type MissingFactor,
 } from './estimate.js';
 export { factorWords, directionWords, pointsWords } from './words.js';

@@ -4,6 +4,8 @@
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import type { AppConfig } from './contracts.js';
+import { checkHdEvents } from './hd-events/settings.js';
+import { readHdSsoSettings, type HdSsoSettings } from './auth/hd-sso.js';
 
 export class ConfigError extends Error {
   constructor(public problems: string[]) {
@@ -20,6 +22,8 @@ export interface LoadedConfig {
   host: string;
   /** which reverse proxies may set X-Forwarded-For (TRUST_PROXY); not part of AppConfig */
   trustProxy: boolean | string[] | ((address: string, hop: number) => boolean);
+  /** the Halley Desk shared sign-in, when HD_SSO=on; not part of AppConfig. Holds the client secret: never log it. */
+  hdSso?: HdSsoSettings;
 }
 
 type Env = Record<string, string | undefined>;
@@ -89,6 +93,12 @@ const envSchema = z.object({
   RAZORPAY_KEY_ID: opt,
   RAZORPAY_KEY_SECRET: opt,
   RAZORPAY_WEBHOOK_SECRET: opt,
+
+  HD_EVENTS: oneOf('HD_EVENTS', ['off', 'on'] as const),
+  HD_EVENTS_URL: opt,
+  HD_EVENTS_KEY: opt,
+  HD_EVENTS_TENANT: opt,
+  HD_EVENTS_HASH_SECRET: opt,
 
   TRANSCRIPT_RETENTION_DAYS: intIn('TRANSCRIPT_RETENTION_DAYS', 1, 3650),
   RECORDING_RETENTION_DAYS: intIn('RECORDING_RETENTION_DAYS', 1, 3650),
@@ -199,6 +209,12 @@ export function loadConfigWithNotes(env: Env): LoadedConfig {
     need('SARVAM_API_KEY', 'when VOICE_MODE=native: the speech and voice provider key');
   }
   if (e.CALLER_ID && !/^\+[1-9]\d{7,14}$/.test(e.CALLER_ID)) problems.push('CALLER_ID must be a phone number in international form, for example +911600123456');
+  if (voiceMode === 'native') {
+    /* RR-219: the product cannot opt out through any vendor API, so starting in native mode always
+       reminds the operator to confirm it in each provider's own dashboard (docs/SECURITY.md, section 7). */
+    notes.push('Vendor training: audio and text sent to Sarvam' + (e.LLM_BASE_URL ? ' and the language model' : '') +
+      ' may be kept under their policies. Confirm the training and data-retention opt-out in each provider\'s dashboard.');
+  }
   const llmParts = [e.LLM_BASE_URL, e.LLM_API_KEY, e.LLM_MODEL].filter(Boolean).length;
   if (llmParts > 0 && llmParts < 3) problems.push('LLM_BASE_URL, LLM_API_KEY and LLM_MODEL must be set together, or none of them');
   if (e.LLM_BASE_URL && parseUrl(e.LLM_BASE_URL)?.protocol !== 'https:' && prod) problems.push('LLM_BASE_URL must start with https:// in production');
@@ -228,6 +244,18 @@ export function loadConfigWithNotes(env: Env): LoadedConfig {
     if (!u || u.protocol !== 'https:') problems.push('PAYMENT_LINK_BASE must be a web address starting with https://');
   }
 
+  /* ---- outcome events for the Halley Desk dashboard (off unless HD_EVENTS=on) ---- */
+  const hdEvents = checkHdEvents(e, problems);
+
+  /* ---- Halley Desk shared sign-in (off unless HD_SSO=on) ---- */
+  const hd = readHdSsoSettings(env);
+  problems.push(...hd.problems);
+  notes.push(...hd.notes);
+  if (hd.settings) {
+    notes.push('Halley Desk shared sign-in is on (HD_SSO=on)' + (hd.settings.only ? '; email and password sign-in is switched off (HD_SSO_ONLY=on).' : '.'));
+    if (publicUrl && hd.settings.publicUrl !== publicUrl) notes.push('HD_SSO_PUBLIC_URL is not the same address as PUBLIC_URL. People must use one address for the whole product, or changes they make after signing in are refused.');
+  }
+
   if (problems.length) throw new ConfigError(problems);
 
   let trustProxy: LoadedConfig['trustProxy'] = false;
@@ -253,7 +281,8 @@ export function loadConfigWithNotes(env: Env): LoadedConfig {
       carrier: e.CARRIER,
       callerId: e.CALLER_ID,
       carrierAccount: carrierAccount(env),
-      maxConcurrentCalls: e.MAX_CONCURRENT_CALLS ?? 2,
+      /* RR-218: the Mumbai demo VM is sized for three calls at once */
+      maxConcurrentCalls: e.MAX_CONCURRENT_CALLS ?? 3,
       sarvamApiKey: e.SARVAM_API_KEY,
       ttsModel: e.TTS_MODEL ?? 'bulbul:v3',
       ttsSpeaker: e.TTS_SPEAKER ?? 'ishita',
@@ -272,6 +301,7 @@ export function loadConfigWithNotes(env: Env): LoadedConfig {
       linkBase: e.PAYMENT_LINK_BASE,
       razorpay: payProvider === 'razorpay' ? { keyId: e.RAZORPAY_KEY_ID!, keySecret: e.RAZORPAY_KEY_SECRET!, webhookSecret: e.RAZORPAY_WEBHOOK_SECRET! } : undefined,
     },
+    ...(hdEvents ? { hdEvents } : {}),
     retention: {
       transcriptDays: e.TRANSCRIPT_RETENTION_DAYS ?? 365,
       recordingDays: e.RECORDING_RETENTION_DAYS ?? 180,
@@ -280,7 +310,8 @@ export function loadConfigWithNotes(env: Env): LoadedConfig {
   };
   if (!config.databaseUrl) notes.push(config.dataDir === ':memory:' ? 'Database: built-in, in memory (nothing is kept after the process stops).' : `Database: built-in, stored in ${config.dataDir}.`);
   if (voiceMode === 'simulated') notes.push('Calls are simulated: nobody is dialled (VOICE_MODE=simulated).');
-  return { config, notes, trustProxy, host: e.HOST ?? '0.0.0.0' };
+  if (hdEvents) notes.push('Outcome events are on (HD_EVENTS=on): renewal and call outcomes, without personal data, are sent to the Halley Desk collector.');
+  return { config, notes, trustProxy, host: e.HOST ?? '0.0.0.0', ...(hd.settings ? { hdSso: hd.settings } : {}) };
 }
 
 export function loadConfig(env: Env): AppConfig {

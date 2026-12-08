@@ -26,6 +26,7 @@
     "@fastify/static": "^10.1.12",
     "@fastify/websocket": "^11.0.2",
     "fastify": "^5.2.0",
+    "jose": "^6.3.0",
     "pg": "^8.13.1",
     "pino": "^9.6.0",
     "ws": "^8.18.0",

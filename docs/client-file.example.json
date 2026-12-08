@@ -1,0 +1,35 @@
+{
+  "client": "Acme Insurance Brokers",
+  "rules": {
+    "brokerName": "Acme Insurance Brokers",
+    "agentName": "Ria",
+    "maxAttempts": 3,
+    "callingWindow": { "start": "10:00", "end": "19:00" },
+    "languages": { "enabled": ["en", "hi"], "default": "en" }
+  },
+  "facts": {
+    "company": "Acme Insurance Brokers, IRDAI licence 123",
+    "plans": "Motor comprehensive and third-party renewals from five insurers",
+    "offer_terms": "No discount beyond the insurer's published premium. Payment by link only.",
+    "never_promise": "Never promise same-day policy issue or a claim outcome."
+  },
+  "stages": [
+    { "key": "OPENING_IDENTITY", "label": "Opening and identity check", "goal": "Confirm the customer and disclose the AI call" },
+    { "key": "RENEWAL_OFFER", "label": "Renewal offer", "goal": "Quote the renewal premium from the policy record" }
+  ],
+  "leads": [
+    { "name": "Demo Customer", "phone": "+911234567890", "vehicle": "Honda City", "city": "Chennai" }
+  ],
+  "pronunciations": {
+    "Acme": "ACK-me",
+    "Chennai": "chen-NY"
+  },
+  "scoreWeights": {
+    "years_with_us": 1.5
+  },
+  "voice": {
+    "ttsModel": "bulbul:v3",
+    "ttsSpeaker": "ishita",
+    "ttsPace": 1
+  }
+}
