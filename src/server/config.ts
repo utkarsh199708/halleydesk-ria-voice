@@ -209,6 +209,12 @@ export function loadConfigWithNotes(env: Env): LoadedConfig {
     need('SARVAM_API_KEY', 'when VOICE_MODE=native: the speech and voice provider key');
   }
   if (e.CALLER_ID && !/^\+[1-9]\d{7,14}$/.test(e.CALLER_ID)) problems.push('CALLER_ID must be a phone number in international form, for example +911600123456');
+  if (voiceMode === 'native') {
+    /* RR-219: the product cannot opt out through any vendor API, so starting in native mode always
+       reminds the operator to confirm it in each provider's own dashboard (docs/SECURITY.md, section 7). */
+    notes.push('Vendor training: audio and text sent to Sarvam' + (e.LLM_BASE_URL ? ' and the language model' : '') +
+      ' may be kept under their policies. Confirm the training and data-retention opt-out in each provider\'s dashboard.');
+  }
   const llmParts = [e.LLM_BASE_URL, e.LLM_API_KEY, e.LLM_MODEL].filter(Boolean).length;
   if (llmParts > 0 && llmParts < 3) problems.push('LLM_BASE_URL, LLM_API_KEY and LLM_MODEL must be set together, or none of them');
   if (e.LLM_BASE_URL && parseUrl(e.LLM_BASE_URL)?.protocol !== 'https:' && prod) problems.push('LLM_BASE_URL must start with https:// in production');

@@ -130,6 +130,8 @@ The container runs as a non-root user, with a read-only root filesystem, no adde
 
 Each of these is a processor of the broker's customers' data. The operator needs agreements with them (see section 9). Where a provider stores or processes data, and for how long, is that provider's own policy and is not controlled by this product.
 
+Vendor training (RR-219): the product cannot switch training off through any vendor API, so the opt-out is an operator step. Before making real calls, confirm the training and data-retention opt-out in the Sarvam dashboard (and the language-model provider's, when one is set). Starting the server in native mode prints this reminder (`src/server/config.ts`), and CI refuses tracked secrets files, secret values and private keys (`deploy/secret-scan.mjs`, run by `.github/workflows/ci.yml`).
+
 ## 8. Retention settings
 
 | Setting | Default | Covers |
