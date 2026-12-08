@@ -311,22 +311,16 @@ export class NativeVoiceRuntime implements VoiceRuntime {
   }
 }
 
-/** Bias only toward this lead's named entities and offered products. The list is per call, is
- * bounded to Sarvam's limits, and avoids numeric identifiers that could distort spoken numbers. */
-function sttKeyterms(input: DialogueInput): string[] {
-  const { policy: p, rules } = input;
+/** Bias toward the broker's fixed domain words only. The realtime recognizer takes these in its
+ * WebSocket query string, so nothing about the customer or their policy (name, vehicle, their own
+ * insurer or quotes, the team member who owns them) may be added here. */
+export function sttKeyterms({ rules }: DialogueInput): string[] {
   const terms = [
-    p.name,
-    p.nameTa,
-    ...Object.values(p.nameByLang ?? {}),
-    p.agent,
     rules.brokerName,
     rules.agentName,
     ...Object.values(rules.agentNameByLang ?? {}),
-    rules.insurers?.[p.ins],
-    ...(p.quotes ?? []).flatMap((q) => [rules.insurers?.[q.ins], q.cover, q.hl, ...Object.values(q.hlByLang ?? {})]),
-    ...(p.agreed ? [rules.insurers?.[p.agreed.ins]] : []),
-    p.vehicle,
+    // every insurer the broker works with, so the list does not tell which one this customer has
+    ...Object.values(rules.insurers ?? {}),
   ];
   const unique = new Map<string, string>();
   for (const raw of terms) {
