@@ -221,7 +221,7 @@ function lcPaint() {
     '<div class="cl-grid">' +
       '<section class="card cl-call is-' + st + '" id="clCall" aria-label="Call">' +
         '<div class="cl-stage">' +
-          '<div class="cl-top"><div class="cl-top-l"><span class="cl-status ' + (st === 'ringing' ? 'ringing' : st) + '" id="cstatus">' + (st === 'ended' ? 'Call ended' : st === 'connected' ? (c.voicemail ? 'Voicemail' : c.fromState && !c.lines.length ? 'In progress' : 'Connected') : st === 'ringing' ? (c.status === 'dialling' ? 'Dialling' : 'Ringing') : 'Ready to call') + '</span><span class="cl-stagetxt" id="cstage">' + esc(c ? c.stage : 'Not started') + '</span></div>' +
+          '<div class="cl-top"><div class="cl-top-l"><span class="cl-status ' + (st === 'ringing' ? 'ringing' : st) + '" id="cstatus">' + (st === 'ended' ? 'Call ended' : st === 'connected' ? (c.voicemail ? 'Voicemail' : c.fromState && !c.lines.length ? 'In progress' : 'Connected') : st === 'ringing' ? (c.status === 'dialling' ? 'Dialling' : 'Ringing') : 'Ready to call') + '</span><span class="cl-stagetxt" id="cstage">' + esc(c ? c.stage : 'Not started') + '</span>' + lcRecBadge(c) + '</div>' +
             '<div class="cl-env">' + (CONFIG.callingPaused && CONFIG.callingPaused.on && !active ? '<span class="cl-env-w">All calling is stopped</span>' : '') + (!hoursOk && !active ? '<span class="cl-env-w" title="' + esc((S.rulesInfo && S.rulesInfo.hoursReason) || '') + '">Outside calling hours, ' + esc(clHours()) + '</span>' : '') + (sim ? '<span>Simulated: nobody is dialled</span>' : '') + '</div></div>' +
           '<div class="cl-mid"><div class="cl-who"><div class="cl-name">' + esc(p.name) + '</div>' +
             '<div class="cl-meta"><span class="mono" title="Number hidden">' + esc(p.phone) + '</span><span>' + esc(p.vehicle) + '</span><span class="mono">' + esc(p.reg) + '</span></div></div>' +
@@ -238,6 +238,7 @@ function lcPaint() {
     '</div>';
   const tr = $('#transcript'); if (tr && nearEnd) tr.scrollTop = tr.scrollHeight;
   if (c) c.painted = c.lines.length;
+  lcRecMount();
   lcWave(c);
   clearInterval(LC.timer);
   if (active) LC.timer = setInterval(() => {
@@ -263,6 +264,66 @@ function lcWave(c) {
     bars[i].style.opacity = on ? '1' : '0';
   }
   const lbl = $('#clWaveLbl'); if (lbl) lbl.textContent = c && lcActive(c) && c.status === 'connected' && !on ? 'Listening' : '';
+}
+/* ---------- RR-227 recording: on-screen notice while the call runs, replay and download after ---------- */
+/* The notice on the call header, from dialling (before the greeting) until the call ends. Shown only
+   when this server records calls (S.live.recording): with recording off there is no notice. */
+function lcRecBadge(c) {
+  if (!c || !lcActive(c) || !(S.live && S.live.recording)) return '';
+  return '<span class="cl-rec">\u25CF This demo call is recorded</span>';
+}
+/* The recording kept for an ended call, with Listen (replay here) and Download. */
+function lcRecSection(rec) {
+  if (!rec || !rec.recordingRef) return '';
+  return '<section class="cl-sec cl-rec-sec" aria-label="Call recording"><h3>Call recording</h3>' +
+    '<p class="sub2">The mixed audio of this call, as kept on the server. Only people who may see this customer can open it.</p>' +
+    '<div class="cl-rec-a" data-errhost><button type="button" class="btn btn-sm" data-replay="' + esc(rec.id) + '">Listen</button>' +
+    '<button type="button" class="btn btn-sm" data-dlrec="' + esc(rec.id) + '">Download</button></div>' +
+    '<div id="clRecPlay" data-rec="' + esc(rec.id) + '"></div></section>';
+}
+/* The player is kept outside the markup: a re-draw of the screen puts the same element back, so
+   playback goes on; when another call is shown it is stopped and its blob address released. */
+let lcRecAudio = null;
+function lcRecRelease() {
+  if (!lcRecAudio) return;
+  lcRecAudio.el.pause(); URL.revokeObjectURL(lcRecAudio.url); lcRecAudio = null;
+}
+function lcRecMount() {
+  if (!lcRecAudio) return;
+  const host = $('#clRecPlay');
+  if (host && host.dataset.rec === lcRecAudio.id) host.appendChild(lcRecAudio.el); else lcRecRelease();
+}
+async function lcRecFetch(id) {
+  const r = await fetch('/api/calls/' + encodeURIComponent(id) + '/recording', { headers: { 'X-Requested-With': 'fetch' }, credentials: 'same-origin' });
+  if (!r.ok) {
+    let msg = 'The recording is not available.';
+    try { const j = await r.json(); if (j && j.error && j.error.message) msg = j.error.message; } catch (e) { /* keep the fallback */ }
+    throw new Error(msg);
+  }
+  return await r.blob();
+}
+async function lcRecPlay(id, btn) {
+  if (btn) btn.disabled = true;
+  try {
+    const blob = await lcRecFetch(id);
+    const host = $('#clRecPlay');
+    if (!host || host.dataset.rec !== id) return; // another call is on screen by now
+    lcRecRelease();
+    const el = document.createElement('audio'); el.controls = true;
+    lcRecAudio = { id, url: URL.createObjectURL(blob), el };
+    el.src = lcRecAudio.url;
+    host.appendChild(el);
+  } catch (e) { liveShowError(btn, e.message); if (btn && btn.isConnected) btn.disabled = false; }
+}
+async function lcRecDl(id, btn) {
+  if (btn) btn.disabled = true;
+  try {
+    const url = URL.createObjectURL(await lcRecFetch(id));
+    const a = document.createElement('a');
+    a.href = url; a.download = 'call-' + id + '.wav'; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+  } catch (e) { liveShowError(btn, e.message); }
+  if (btn && btn.isConnected) btn.disabled = false;
 }
 function lcListHtml() {
   const all = Object.values(LC.calls).filter(c => lcActive(c) || c.id === LC.sel).sort((a, b) => b.started - a.started);
@@ -444,6 +505,7 @@ function lcSide(p, c) {
       '</dl></section>' +
     '<section class="cl-sec cl-gsec"><details class="cl-gd" id="clGd" open><summary><h3>Guardrails</h3><span class="cl-gd-n" id="clGdN">' + (!c ? items.length + ' checks on every call' : c.status === 'ended' ? n('on') + ' passed' + (n('warn') ? ', ' + n('warn') + ' exceptions' : '') + (n('na') ? ', ' + n('na') + ' not needed' : '') : n('on') + ' of ' + items.length + ' done') + '</span></summary>' +
       '<ul class="cl-checks" id="guards">' + items.map(i => '<li class="is-' + i.state + '"><span class="cl-ck" aria-hidden="true"></span><span>' + esc(i.txt) + (i.note ? '<span class="cl-na">' + esc(i.note) + '</span>' : '') + '<span class="sr-only">' + SRW[i.state] + '</span></span></li>').join('') + '</ul></details></section>' +
+    lcRecSection(rec) +
     (rec && rec.messages && rec.messages.length ? '<section class="cl-sec" id="msgs"><h3>Messages sent</h3><div class="cl-msgs" id="msgList"><div class="cl-msghead"><span>From ' + esc(CONFIG.brokerName) + '</span><span class="mono">To ' + esc(p.phone) + '</span></div>' +
       rec.messages.map(m => '<div class="cl-msg"><div class="cl-msg-c"><span class="cl-chan">' + (m.channel === 'sms' ? 'SMS' : 'WhatsApp') + '</span><span>' + esc(TEMPLATES[m.kind] ? TEMPLATES[m.kind].name : '') + '</span></div>' +
         '<div class="bubble cl-bub" lang="' + esc(m.lang || rec.lang) + '">' + msgHtml(m.text) + '</div><div class="cl-msg-m"><span class="num">' + esc(m.time || '') + '</span></div></div>').join('') + liveMsgNote() + '</div></section>' : '');
@@ -480,6 +542,8 @@ document.addEventListener('click', e => {
   if (t.id === 'btnStart') { lcStart(lcPolicyPick(), t, 'call'); return; }
   if (t.dataset.callnext) { LC.sel = null; S.ui.pick = t.dataset.callnext; lcPaint(); return; }
   if (t.id === 'btnStop') { if (LC.sel) lcStop(LC.sel, t); return; }
+  if (t.dataset.replay) { lcRecPlay(t.dataset.replay, t); return; }
+  if (t.dataset.dlrec) { lcRecDl(t.dataset.dlrec, t); return; }
   if (t.dataset.inviteAccept) { lcAccept(t.dataset.inviteAccept); return; }
   if (t.dataset.inviteDecline) { lcDecline(t.dataset.inviteDecline, t); return; }
   if (t.dataset.reply) { if (LC.sel) lcReply(LC.sel, t.dataset.reply, t); return; }

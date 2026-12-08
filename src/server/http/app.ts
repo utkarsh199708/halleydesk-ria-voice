@@ -59,6 +59,8 @@ export async function createApp(given: AppDeps): Promise<FastifyInstance> {
   const origins = allowedOrigins(config.publicUrl, config.env, config.port);
   const cookieName = sessionCookieName(config.publicUrl);
   const status = (): StatusPart[] => deps.status?.() ?? [];
+  // only the native runtime keeps audio; demo and simulated calls write no file, so they show no notice
+  const recording = !config.demo && config.voice.mode === 'native' && config.voice.recordCalls;
 
   const app = Fastify({
     loggerInstance: (deps.logger ?? createLogger(config.logLevel)) as FastifyBaseLogger,
@@ -194,7 +196,7 @@ export async function createApp(given: AppDeps): Promise<FastifyInstance> {
     const t = now();
     const at = sync();
     const state = await runner.read((store, rules) =>
-      deps.composition.buildClientState(store, rules, actor, t, { demo: config.demo, status: status() }));
+      deps.composition.buildClientState(store, rules, actor, t, { demo: config.demo, status: status(), recording }));
     return sendJson(req, reply, 200, { ok: true, state, sync: at }, 'state');
   });
 
@@ -217,7 +219,7 @@ export async function createApp(given: AppDeps): Promise<FastifyInstance> {
     const since = changes.since(q.data.since, q.data.epoch);
     if (since.full) return sendJson(req, reply, 200, { ok: true, delta: { full: true, why: since.why }, sync: at }, 'delta');
     const delta = await runner.read((store, rules) =>
-      build(store, rules, actor, t, { demo: config.demo, status: status() }, { policies: since.policies, auditAfter: q.data.audit }));
+      build(store, rules, actor, t, { demo: config.demo, status: status(), recording }, { policies: since.policies, auditAfter: q.data.audit }));
     return sendJson(req, reply, 200, { ok: true, delta: delta ?? { full: true, why: 'too many Activity entries' }, sync: at }, 'delta');
   });
 
