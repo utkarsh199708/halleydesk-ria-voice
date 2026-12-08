@@ -62,9 +62,6 @@ export function createNativeVoice(config: NativeVoiceConfig, deps: NativeVoiceDe
   });
   const runtime = new NativeVoiceRuntime({
     carrier, voice: deps.voice, stt: deps.stt, nlu: deps.nlu, createDialogue: deps.createDialogue, clock,
-    // the greeting is rendered from a throwaway preview while the phone rings, so its audio is
-    // ready at answer (RR-223); the call's own dialogue is still built only once audio connects
-    previewGreeting: (input) => deps.createDialogue(input).start().say,
     callerId: config.callerId ?? '', maxConcurrentCalls: config.maxConcurrentCalls,
     session: { maxCallMs: maxCallMin * 60_000, ...config.session },
     ...(config.ringSec ? { ringSec: config.ringSec } : {}),
@@ -79,7 +76,7 @@ export function createNativeVoice(config: NativeVoiceConfig, deps: NativeVoiceDe
 export interface CheckItem { part: string; ok: boolean; detail: string }
 
 /** what the person placing the call is asked to use (RR-232): shown at start-up and on the Live call screen */
-export const HEADSET_NOTE = 'Ria\u2019s voice is level-normalised. For the clearest call, use a wired headset and keep speakerphone off.';
+export const HEADSET_NOTE = 'Ria’s voice is level-normalised. For the clearest call, use a wired headset and keep speakerphone off.';
 
 /** a 1600-series number as written in India: 1600 followed by six digits, with or without +91 or a leading 0 */
 export function looksLike1600(n: string): boolean {

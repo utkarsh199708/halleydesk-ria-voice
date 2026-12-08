@@ -162,6 +162,10 @@ describe('output normalisation (RR-232)', () => {
     const norm = normalizeSamples(hot);
     expect(Math.max(...Array.from(norm).map(Math.abs))).toBeLessThanOrEqual(Math.round(OUTPUT_TARGET_PEAK * 32768));
   });
+  it('does not blow a near-silent clip up to full level', () => {
+    const hiss = new Int16Array(800).fill(3);
+    expect(Math.max(...Array.from(normalizeSamples(hiss)))).toBe(30);
+  });
   it('normalises PCM16 bytes without touching the input', () => {
     const pcm = samplesToPcm16(tone(440, 100, 8000, 0.2));
     const before = Buffer.from(pcm);
