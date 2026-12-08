@@ -94,7 +94,7 @@ export class SarvamSpeechToText implements StreamingSpeechToText {
     const langHint = opts.langHint && this.supports(opts.langHint) ? opts.langHint : undefined;
     return new SarvamRealtimeSpeechStream({
       apiKey: key, baseUrl: baseUrl(this.o), format, langHint, keyterms: mergeKeyterms(this.o.keyterms, opts.keyterms), output: this.o.output,
-      logger: this.o.logger,
+      detectLanguage: this.o.language === 'detect', logger: this.o.logger,
     });
   }
 

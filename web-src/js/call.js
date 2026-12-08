@@ -303,14 +303,14 @@ function lcTranscript(c) {
   }).join('') + (c.partial && c.partial.text ? '<div class="line cust cl-partial"><div class="cl-spk"><span class="who">' + esc(first) + '</span><span class="cl-role sr-only">, customer, live transcript</span></div><div class="cl-body"><span class="txt" lang="' + esc(c.partial.lang || c.lang || 'en') + '">' + esc(c.partial.text) + '</span></div></div>' : '') + (c.status === 'ended' ? '<div class="sys cl-out"><span class="cl-note-m">Call ended' + (c.outcome && OUTCOMES[c.outcome] ? ': ' + esc(OUTCOMES[c.outcome].label) : '') + '</span></div>' : '');
 }
 function lcHeardText(line) {
-  const words = line.text.match(/[\p{L}\p{N}]+/gu) || [];
+  const words = line.text.match(/[\p{L}\p{M}\p{N}]+/gu) || [];
   const confidence = line.wordConfidence;
   if (!Array.isArray(confidence) || confidence.length !== words.length || !words.length) return esc(line.text);
   for (let i = 0; i < words.length; i++) {
     if (typeof confidence[i]?.text !== 'string' || confidence[i].text.normalize('NFC').toLowerCase() !== words[i].normalize('NFC').toLowerCase()) return esc(line.text);
   }
   let html = '', from = 0, wordIndex = 0;
-  const re = /[\p{L}\p{N}]+/gu;
+  const re = /[\p{L}\p{M}\p{N}]+/gu;
   for (let m = re.exec(line.text); m; m = re.exec(line.text)) {
     html += esc(line.text.slice(from, m.index));
     const word = m[0], score = confidence[wordIndex++]?.confidence;

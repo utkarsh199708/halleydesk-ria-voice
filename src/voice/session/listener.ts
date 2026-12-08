@@ -44,6 +44,8 @@ export interface ListenerTuning {
   vadStartThreshold?: number;
   /** Silero exit probability; defaults to 0.35 */
   vadEndThreshold?: number;
+  /** 'auto' (default) uses Silero, then WebRTC; 'energy' needs no model (synthetic test audio) */
+  vadBackend?: 'auto' | 'energy';
   /** WebRTC VAD aggressiveness used only when Silero cannot load */
   webRtcVadMode?: 0 | 1 | 2 | 3;
 }
@@ -73,12 +75,12 @@ export class Listener {
   private confirmTimer: TimerId | null = null;
   private machineArmed = true;
   private answeredAt: number;
-  private vadBaseAt: number;
+  /** audio given to the detector since it was last reset; detector event times count from there */
+  private analysedMs = 0;
   private activeEndPauseMs: number;
   private pendingProviderEnd = false;
 
   constructor(private format: AudioFormat, private clock: Clock, private t: ListenerTuning, private ev: ListenerEvents, frameMs: number) {
-    this.vadBaseAt = clock.now();
     this.activeEndPauseMs = t.endPauseMs;
     this.vad = createVad({
       format: Listener.analysisFormat,
@@ -92,6 +94,8 @@ export class Listener {
     this.beep = new BeepDetector({ format });
     this.answeredAt = clock.now();
     void frameMs;
+
+    if (t.vadBackend === 'energy') { this.vadReady = true; return; }
 
     void createLocalVad({
       format: Listener.analysisFormat,
@@ -134,12 +138,14 @@ export class Listener {
 
   /** update endpointing at the next turn boundary without dropping buffered audio */
   setEndPauseMs(ms: number): void {
+    if (this.closed) return;
     this.vad.setHangMs(ms);
     this.activeEndPauseMs = ms;
   }
 
   /** Honor the speech-end boundary reported by the streaming recognizer when available. */
   endSpeech(): void {
+    if (this.closed) return;
     // Prompt-specific 900 ms / 2 s boundaries are intentionally longer than the
     // provider's generic EOU and must remain authoritative.
     if (this.activeEndPauseMs > this.t.endPauseMs) { this.pendingProviderEnd = false; return; }
@@ -153,6 +159,7 @@ export class Listener {
   disarmMachineChecks(): void { this.machineArmed = false; }
 
   push(frame: Buffer): void {
+    if (this.closed) return;
     const now = this.clock.now();
     if (this.machineArmed && now - this.answeredAt <= this.t.beepWindowMs && this.beep.push(frame)) {
       this.machineArmed = false;
@@ -174,13 +181,14 @@ export class Listener {
   }
 
   private processAnalysisAudio(analysisFrame: Buffer, now: number): void {
+    this.analysedMs += analysisFrame.length / 32; // 16 kHz PCM16
     this.processVadEvents(this.vad.push(analysisFrame), now);
   }
 
   private processVadEvents(events: ReturnType<Vad['push']>, now: number): void {
     for (const e of events) {
       if (e.type === 'speech_start') {
-        this.speechStartedAt = this.vadBaseAt + e.atMs;
+        this.speechStartedAt = now - Math.max(0, this.analysedMs - e.atMs);
         if (this.confirmTimer !== null) this.clock.clearTimeout(this.confirmTimer);
         const remaining = Math.max(0, this.t.bargeInMs - (now - this.speechStartedAt));
         this.confirmTimer = this.clock.setTimeout(() => {
@@ -223,12 +231,13 @@ export class Listener {
     this.pendingAudio = [];
     this.pendingAudioBytes = 0;
     this.pendingProviderEnd = false;
-    this.vadBaseAt = this.clock.now();
+    this.analysedMs = 0;
     this.speechStartedAt = null;
     if (this.confirmTimer !== null) { this.clock.clearTimeout(this.confirmTimer); this.confirmTimer = null; }
   }
 
   close(): void {
+    if (this.closed) return;
     this.closed = true;
     this.pendingAudio = [];
     this.pendingAudioBytes = 0;

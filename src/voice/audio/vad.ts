@@ -53,7 +53,7 @@ export interface Vad {
 }
 
 export const VAD_DEFAULTS = {
-  frameMs: 32,
+  frameMs: 20,
   thresholdDb: -55,
   marginDb: 12,
   startMs: 200,

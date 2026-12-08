@@ -323,9 +323,9 @@ function sttKeyterms(input: DialogueInput): string[] {
     rules.brokerName,
     rules.agentName,
     ...Object.values(rules.agentNameByLang ?? {}),
-    rules.insurers[p.ins],
-    ...p.quotes.flatMap((q) => [rules.insurers[q.ins], q.cover, q.hl, ...Object.values(q.hlByLang ?? {})]),
-    ...(p.agreed ? [rules.insurers[p.agreed.ins]] : []),
+    rules.insurers?.[p.ins],
+    ...(p.quotes ?? []).flatMap((q) => [rules.insurers?.[q.ins], q.cover, q.hl, ...Object.values(q.hlByLang ?? {})]),
+    ...(p.agreed ? [rules.insurers?.[p.agreed.ins]] : []),
     p.vehicle,
   ];
   const unique = new Map<string, string>();

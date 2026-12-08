@@ -19,6 +19,8 @@ export interface SarvamRealtimeOptions {
   langHint?: LangCode;
   keyterms?: string[];
   output?: 'english' | 'both';
+  /** let the provider detect the spoken language instead of sending the call's language */
+  detectLanguage?: boolean;
   logger?: VoiceLogger;
 }
 
@@ -50,6 +52,8 @@ export class SarvamRealtimeSpeechStream implements SpeechRecognitionStream {
   private closed = false;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private phraseStartedAt = performance.now();
+  /** phrases the provider's VAD has opened and not yet finished */
+  private openPhrases = 0;
 
   constructor(private readonly o: SarvamRealtimeOptions) {
     const rate: 8000 | 16000 = o.format.sampleRate === 8000 ? 8000 : 16000;
@@ -73,7 +77,8 @@ export class SarvamRealtimeSpeechStream implements SpeechRecognitionStream {
   get audioSecSent(): number { return this.billedAudioSec; }
 
   sendAudio(frame: Buffer): void {
-    if (this.closed || !frame.length) return;
+    // With no sockets (after a gap) the phrase is recovered from local audio by the REST path.
+    if (this.closed || !frame.length || !this.sockets.size) return;
     this.flushRequested = false;
     let chunk = frame;
     if (this.wireFormat !== this.o.format) chunk = convertAudio(frame, this.o.format, this.wireFormat);
@@ -86,7 +91,7 @@ export class SarvamRealtimeSpeechStream implements SpeechRecognitionStream {
       return;
     }
     const chunkBytes = Math.floor(this.wireFormat.sampleRate * (this.wireFormat.encoding === 'pcm16' ? 2 : 1) * CHUNK_MS / 1000);
-    if ([...this.sockets.values()].every(s => s.readyState === WebSocket.OPEN)) {
+    if (this.allOpen()) {
       while (this.bufferedBytes >= chunkBytes) this.sendBuffered(chunkBytes);
     }
   }
@@ -94,17 +99,18 @@ export class SarvamRealtimeSpeechStream implements SpeechRecognitionStream {
   flushAudio(): void {
     if (this.closed || !this.bufferedBytes) return;
     this.flushRequested = true;
-    if ([...this.sockets.values()].every(s => s.readyState === WebSocket.OPEN)) this.sendBuffered(this.bufferedBytes);
+    if (this.allOpen()) this.sendBuffered(this.bufferedBytes);
   }
 
   nextFinal(timeoutMs: number): Promise<Heard | null> {
-    const queued = this.finals.shift();
-    if (queued) return Promise.resolve(queued);
+    if (this.finals.length && !this.openPhrases) return Promise.resolve(this.takeFinals());
     if (this.closed) return Promise.resolve(null);
     if (this.waiter) return Promise.reject(new Error('only one realtime STT final can be awaited at a time'));
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         this.waiter = null;
+        // a phrase still open would cut the answer short: the caller uses its own full audio instead
+        this.discard();
         resolve(null);
       }, timeoutMs);
       this.waiter = { resolve, timer };
@@ -124,12 +130,17 @@ export class SarvamRealtimeSpeechStream implements SpeechRecognitionStream {
     this.restart();
   }
 
+  discard(): void {
+    this.pending.clear();
+    this.finals = [];
+    this.openPhrases = 0;
+  }
+
   restart(): void {
     if (this.closed) return;
     this.intentionalClose = true;
     this.closeSockets();
-    this.pending.clear();
-    this.finals = [];
+    this.discard();
     this.audioBuffer = [];
     this.bufferedBytes = 0;
     this.audioBytesSinceFinal = 0;
@@ -167,7 +178,7 @@ export class SarvamRealtimeSpeechStream implements SpeechRecognitionStream {
     root.searchParams.set('endpointing', 'vad');
     root.searchParams.set('sample_rate', String(this.wireFormat.sampleRate));
     root.searchParams.set('encoding', this.wireFormat.encoding === 'mulaw' ? 'mulaw' : 'linear16');
-    root.searchParams.set('language_code', this.langHint ? toSarvamCode(this.langHint) : hint ? toSarvamCode(hint) : 'auto');
+    root.searchParams.set('language_code', !this.o.detectLanguage && hint ? toSarvamCode(hint) : 'auto');
     root.searchParams.set('silence_duration_ms', '700');
     root.searchParams.set('prefix_padding_ms', '300');
     root.searchParams.set('min_speech_duration_ms', '250');
@@ -202,7 +213,7 @@ export class SarvamRealtimeSpeechStream implements SpeechRecognitionStream {
       const timer = setTimeout(() => {
         if (settled) return;
         settled = true;
-        this.markGap();
+        if (generation === this.generation) this.markGap();
         try { socket.terminate(); } catch { /* already closed */ }
         reject(new Error('Sarvam realtime speech connection timed out'));
       }, CONNECT_TIMEOUT_MS);
@@ -217,9 +228,9 @@ export class SarvamRealtimeSpeechStream implements SpeechRecognitionStream {
         if (!settled) {
           settled = true;
           clearTimeout(timer);
-          this.markGap();
+          if (generation === this.generation) this.markGap();
           reject(new Error('Sarvam realtime speech connection failed'));
-        } else this.markGap();
+        } else if (generation === this.generation) this.markGap();
       });
       socket.on('close', () => {
         if (!this.intentionalClose && generation === this.generation && !this.closed) this.markGap();
@@ -239,6 +250,7 @@ export class SarvamRealtimeSpeechStream implements SpeechRecognitionStream {
     const primaryLane = this.lanes.includes('text') ? 'text' : 'english';
     if (lane === primaryLane && event.event === 'vad.speech_start') {
       this.phraseStartedAt = performance.now();
+      this.openPhrases++;
       this.progress({ type: 'speech_start', atMs: this.phraseStartedAt, speechStartedAtMs: this.phraseStartedAt });
     }
     if (lane === primaryLane && event.event === 'vad.speech_end') {
@@ -275,6 +287,7 @@ export class SarvamRealtimeSpeechStream implements SpeechRecognitionStream {
   private completeIfReady(idx: number, p: PendingFinal): void {
     if ((this.lanes.includes('text') && !p.text) || (this.lanes.includes('english') && !p.english)) return;
     this.pending.delete(idx);
+    this.openPhrases = Math.max(0, this.openPhrases - 1);
     const textResult = p.text;
     const englishResult = p.english;
     const lang = textResult?.lang ?? englishResult?.lang ?? this.langHint;
@@ -300,11 +313,24 @@ export class SarvamRealtimeSpeechStream implements SpeechRecognitionStream {
   }
 
   private resolveFinal(heard: Heard): void {
-    if (this.waiter) {
+    this.finals.push(heard);
+    if (this.waiter && !this.openPhrases) {
       clearTimeout(this.waiter.timer);
-      this.waiter.resolve(heard);
+      this.waiter.resolve(this.takeFinals());
       this.waiter = null;
-    } else this.finals.push(heard);
+    }
+  }
+
+  /** The provider splits at shorter pauses than the call does, so one answer may be several phrases. */
+  private takeFinals(): Heard {
+    const all = this.finals.splice(0);
+    if (all.length === 1) return all[0];
+    const join = (key: 'text' | 'english') => all.map((h) => h[key]).filter(Boolean).join(' ');
+    return { ...all[all.length - 1], text: join('text'), english: join('english'), audioSec: all.reduce((n, h) => n + h.audioSec, 0) };
+  }
+
+  private allOpen(): boolean {
+    return this.sockets.size > 0 && [...this.sockets.values()].every(s => s.readyState === WebSocket.OPEN);
   }
 
   private sendBuffered(minBytes: number): void {
@@ -331,7 +357,7 @@ export class SarvamRealtimeSpeechStream implements SpeechRecognitionStream {
 
   private sendBufferedIfReady(): void {
     const chunkBytes = Math.floor(this.wireFormat.sampleRate * (this.wireFormat.encoding === 'pcm16' ? 2 : 1) * CHUNK_MS / 1000);
-    if ([...this.sockets.values()].every(s => s.readyState === WebSocket.OPEN)) {
+    if (this.allOpen()) {
       while (this.bufferedBytes >= chunkBytes) this.sendBuffered(chunkBytes);
       if (this.flushRequested && this.bufferedBytes) this.sendBuffered(this.bufferedBytes);
     }
@@ -350,8 +376,7 @@ export class SarvamRealtimeSpeechStream implements SpeechRecognitionStream {
     this.audioBuffer = [];
     this.bufferedBytes = 0;
     this.audioBytesSinceFinal = 0;
-    this.pending.clear();
-    this.finals = [];
+    this.discard();
     if (this.waiter) {
       clearTimeout(this.waiter.timer);
       this.waiter.resolve(null);
@@ -361,7 +386,8 @@ export class SarvamRealtimeSpeechStream implements SpeechRecognitionStream {
 
   private recovered(): void {
     if (this.gapStartedAt === null) return;
-    const ms = Math.max(0, Math.round(performance.now() - this.gapStartedAt));
+    // onGap(0) means "disconnected", so a recovery is never reported as 0 ms
+    const ms = Math.max(1, Math.round(performance.now() - this.gapStartedAt));
     this.gapStartedAt = null;
     for (const cb of this.gapCallbacks) { try { cb(ms); } catch { /* consumer callback is isolated */ } }
     this.o.logger?.warn?.({ provider: 'Sarvam', stream: 'realtime', gapMs: ms }, 'speech recognition stream reconnected');

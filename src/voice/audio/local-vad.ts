@@ -28,24 +28,32 @@ function toFloat32(frame: Buffer): Float32Array {
   return samples;
 }
 
+/* Building a model parses and optimizes the network on the event loop (hundreds of ms), which
+   would stall the audio of every call in progress. Finished calls hand theirs on instead. Only the
+   per-frame probability is read, so a model does not depend on any call's thresholds. */
+type SileroModel = import('@fluidinference/fluidvad').FluidVad;
+const idleModels: SileroModel[] = [];
+const MAX_IDLE_MODELS = 8;
+
 async function createSileroVad(options: LocalVadOptions): Promise<Vad> {
   const { createVad: createSileroModel } = await import('@fluidinference/fluidvad');
-  const model = await createSileroModel({
-    threshold: options.startThreshold,
-    negativeThreshold: options.endThreshold,
-    minSpeechDuration: options.startMs / 1000,
-    minSilenceDuration: options.hangMs / 1000,
-    maxSpeechDuration: options.maxUtteranceMs ? options.maxUtteranceMs / 1000 : 20,
-    speechPadding: options.preRollMs / 1000,
-  });
+  const model = idleModels.pop() ?? await createSileroModel();
+  let released = false;
+  const release = (): void => {
+    if (released) return;
+    released = true;
+    if (idleModels.length < MAX_IDLE_MODELS) { model.reset(); idleModels.push(model); }
+    else model.free();
+  };
   return createClassifierVad({ ...options, frameMs: 32 }, (frame, continuing) => {
+    if (released) return false;
     // The supported model consumes one 512-sample, 32 ms frame at 16 kHz.
     model.push(toFloat32(frame));
     const threshold = continuing ? options.endThreshold : options.startThreshold;
     return model.lastProbability >= threshold;
   }, {
-    reset: () => model.reset(),
-    close: () => model.free(),
+    reset: () => { if (!released) model.reset(); },
+    close: release,
   });
 }
 
@@ -71,12 +79,16 @@ async function createWebRtcVad(options: LocalVadOptions): Promise<Vad> {
     wasm._fvad_set_mode(vadHandle, mode);
     wasm._fvad_set_sample_rate(vadHandle, 16000);
   };
+  let closed = false;
   const close = (): void => {
+    if (closed) return;
+    closed = true;
     wasm._fvad_free(vadHandle);
     wasm._free(frameHandle);
   };
 
   return createClassifierVad({ ...options, frameMs: 30 }, (frame) => {
+    if (closed) return false;
     const samples = new Int16Array(samplesPerFrame);
     for (let i = 0; i < samplesPerFrame; i++) samples[i] = frame.readInt16LE(i * 2);
     wasm.HEAP16.set(samples, frameHandle >>> 1);

@@ -66,6 +66,8 @@ export interface SpeechRecognitionStream {
   onProgress(cb: (event: SpeechStreamProgress) => void): void;
   onGap(cb: (gapMs: number) => void): void;
   setLanguage?(lang: LangCode): void;
+  /** Forget finals not yet read; they belong to a turn that is over. The connection stays. */
+  discard?(): void;
   /** Drop out-of-date results and establish a fresh connection for the next phrase. */
   restart(): void;
   close(): void;

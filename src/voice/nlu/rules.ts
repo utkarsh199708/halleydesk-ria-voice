@@ -4,7 +4,7 @@
 import type { IntentData, IntentOption, NluInput } from '../contracts.js';
 import { tokenize, weight, type Tokens } from './normalize.js';
 import { DEFAULT_OVERRIDE_IDS, detectOverride, optionForOverride, overrideOfOption, type OverrideKind } from './overrides.js';
-import { parseAmounts, parseLanguage, parseOrdinal, parsePriceChoice, parseTime, resolveTime, timeFit, type TimeRef } from './values.js';
+import { CORRECTION, parseAmounts, parseLanguage, parseOrdinal, parsePriceChoice, parseTime, resolveTime, timeFit, type TimeRef } from './values.js';
 
 export type Polarity = 'yes' | 'no' | null;
 
@@ -122,9 +122,8 @@ export function classifyByRules(input: NluInput, overrideIds: Record<OverrideKin
   const lang = parseLanguage(english, native);
   const lastLine = input.lastLineEnglish ?? '';
   const profiles = input.options.map(o => profile(o, overrideIds));
-  const correctionMarker = /(?:\b(?:no|nahi|nahin|nai)\b|नहीं|नही|ना)/iu;
-  const englishCorrection = correctionMarker.exec(english);
-  const nativeCorrection = englishCorrection ? null : correctionMarker.exec(native);
+  const englishCorrection = CORRECTION.exec(english);
+  const nativeCorrection = englishCorrection ? null : CORRECTION.exec(native);
   const correctionTail = englishCorrection
     ? english.slice(englishCorrection.index + englishCorrection[0].length)
     : nativeCorrection ? native.slice(nativeCorrection.index + nativeCorrection[0].length) : '';

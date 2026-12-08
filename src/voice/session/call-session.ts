@@ -134,8 +134,11 @@ export class CallSession {
       onUtterance: (u) => this.onUtterance(u),
       onMachine: (why) => this.onMachine(why),
       onBlip: () => this.onBlip(),
+      onVadBackend: (backend, fallbackReason) => {
+        if (fallbackReason) this.log.warn({ callId: o.callId, backend, reason: fallbackReason }, 'Silero VAD is unavailable; using a fallback detector');
+        else this.log.info({ callId: o.callId, backend }, 'voice-activity detector ready');
+      },
     }, o.frameMs);
-    this.log.warn({ callId: o.callId }, 'Silero VAD is unavailable in this runtime; using the configured energy detector');
     this.langs.add(this.d.lang);
     const streamStt = o.stt as typeof o.stt & { openStream?: (format: AudioFormat, opts: { langHint?: LangCode; keyterms?: string[] }) => SpeechRecognitionStream };
     if (typeof streamStt.openStream === 'function') {
@@ -165,8 +168,8 @@ export class CallSession {
             this.log.warn({ callId: this.o.callId, gapMs }, 'speech recognition stream reconnected after a gap');
           }
         });
+        // a real failure also arrives through onGap; a rejection from a replaced connection must not stick
         void this.realtime.ready.catch((e: unknown) => {
-          this.streamGap = true;
           this.log.warn({ callId: this.o.callId, err: errorText(e) }, 'realtime speech recognition is unavailable; utterances will use REST');
         });
       } catch (e) {
@@ -202,11 +205,11 @@ export class CallSession {
         await this.playTurn(turn);
         if (turn.end) { await this.finish(turn); break; }
         if (this.machinePending) continue;
-        const answeredTurn = turn;
-        turn = await this.listenAndUnderstand(turn);
+        const next = await this.listenAndUnderstand(turn);
         // A short acknowledgement or noise during playback resumes the same prompt. It is
         // not a new script turn and must not consume the session's turn limit.
-        if (turn === answeredTurn) continue;
+        if (!next) continue;
+        turn = next;
         if (++this.turns >= this.t.maxTurns) throw new LimitReached('The call went past ' + this.t.maxTurns + ' turns and was ended.');
         if (this.unclearRun >= this.t.maxUnclearTurns && !turn.end) {
           throw new LimitReached('The customer was not understood ' + this.unclearRun + ' times in a row and the call was ended.');
@@ -221,7 +224,14 @@ export class CallSession {
 
   /* ---------- playing ---------- */
 
+  /** an interrupted line can only be resumed while its own turn is still the current one */
+  private dropResume(): void {
+    this.pendingResume = null;
+    this.bridgePending = false;
+  }
+
   private async playTurn(turn: Turn): Promise<void> {
+    if (this.pendingResume && this.pendingResume.turn !== turn) this.dropResume();
     this.listener.setEndPauseMs(endpointPauseForPrompt(this.turnEnglish, this.t));
     if (this.skipPlayback.has(turn)) {
       this.skipPlayback.delete(turn);
@@ -248,7 +258,7 @@ export class CallSession {
       }
       if (turn.bargeIn && this.queue.length) {
         this.markUnplayed(slots, i + (resume && i === resume.lineIndex ? 1 : 0));
-        this.turnEnglish = playedEnglish.join(' ');
+        this.turnEnglish = playedEnglish.filter(Boolean).join(' ');
         this.pendingResume = null;
         break;
       }
@@ -257,7 +267,7 @@ export class CallSession {
         // A ready answer takes priority over a new, interruptible line.
         if (turn.bargeIn && this.queue.length) {
           this.markUnplayed(slots, i + (resume && i === resume.lineIndex ? 1 : 0));
-          this.turnEnglish = playedEnglish.join(' ');
+          this.turnEnglish = playedEnglish.filter(Boolean).join(' ');
           this.pendingResume = null;
           break;
         }
@@ -277,7 +287,7 @@ export class CallSession {
         await this.waitForCallerToFinish();
         if (turn.bargeIn && this.queue.length) {
           this.markUnplayed(slots, i + (resume && i === resume.lineIndex ? 1 : 0));
-          this.turnEnglish = playedEnglish.join(' ');
+          this.turnEnglish = playedEnglish.filter(Boolean).join(' ');
           this.pendingResume = null;
           break;
         }
@@ -300,7 +310,7 @@ export class CallSession {
           this.pendingResume = null;
           this.bridgePending = false;
           playedEnglish.push(english[i] ?? line.text);
-          this.turnEnglish = playedEnglish.join(' ');
+          this.turnEnglish = playedEnglish.filter(Boolean).join(' ');
           this.markUnplayed(slots, i + 1);
           break;
         }
@@ -309,7 +319,7 @@ export class CallSession {
           totalMs: durationMs(fullAudio.length, this.o.stream.format),
         });
         if (!this.machinePending) this.pendingResume = { turn, lineIndex: i, line, ...(slot !== undefined ? { slot } : {}), audio: fullAudio, byteOffset, totalMs: durationMs(fullAudio.length, this.o.stream.format) };
-        this.turnEnglish = playedEnglish.concat(heardWordPrefix(english[i] ?? line.text, byteOffset / Math.max(1, fullAudio.length))).join(' ');
+        this.turnEnglish = playedEnglish.concat(heardWordPrefix(english[i] ?? line.text, byteOffset / Math.max(1, fullAudio.length))).filter(Boolean).join(' ');
         this.markUnplayed(slots, i + 1);
         break;
       }
@@ -323,7 +333,7 @@ export class CallSession {
         break;
       }
     }
-    if (!this.pendingResume && playedEnglish.length === fetched.length) this.turnEnglish = playedEnglish.join(' ');
+    if (!this.pendingResume && playedEnglish.length === fetched.length) this.turnEnglish = playedEnglish.filter(Boolean).join(' ');
     this.currentNonInterruptible = false;
     this.bargeInNow = false;
   }
@@ -475,12 +485,14 @@ export class CallSession {
 
   /* ---------- listening ---------- */
 
-  private async listenAndUnderstand(turn: Turn): Promise<Turn> {
+  /** the script's next turn, or null to carry on with this one (nothing was answered) */
+  private async listenAndUnderstand(turn: Turn): Promise<Turn | null> {
     this.setState('listening');
     const listenMs = Math.max(1, Math.min(turn.listenMs || this.t.silenceRePromptMs, this.t.silenceRePromptMs));
     let u = await this.ender.race(this.nextUtterance(listenMs));
     if (this.machinePending) { await this.untilGreetingEnds(); return this.toVoicemail(); }
     if (!u) {
+      this.dropResume();
       this.lastHeardSec = this.sinceAnswer();
       return this.step(() => this.d.silence());
     }
@@ -502,6 +514,7 @@ export class CallSession {
       if (!returned) {
         // The hold window expired without another prompt. The script supplies its normal
         // gentle check-in and counts it as one silence.
+        this.dropResume();
         this.lastHeardSec = this.sinceAnswer();
         return this.step(() => this.d.silence());
       }
@@ -548,7 +561,7 @@ export class CallSession {
       this.bridgePending = true;
       if (interrupted?.slot !== undefined) this.cutShort.delete(interrupted.slot);
       this.turnEnglish = this.englishOf(turn);
-      return turn;
+      return null;
     }
     if (this.pendingResume) { this.pendingResume = null; this.bridgePending = false; }
     if (this.overlappedAgent.has(u) && backchannel) {
@@ -563,7 +576,7 @@ export class CallSession {
       // Re-enter this turn with the next utterance without making the acknowledgement an answer.
       this.queue.unshift(next);
       this.skipPlayback.add(turn);
-      return turn;
+      return null;
     }
     if (confident) {
       this.unclearRun = 0;
@@ -667,6 +680,7 @@ export class CallSession {
   private onUtterance(u: Utterance): void {
     if (this.player.playing || this.currentNonInterruptible || this.bargeInNow || this.interrupted) this.overlappedAgent.add(u);
     if (this.currentStreamMeta) this.utteranceStreamMeta.set(u, this.currentStreamMeta);
+    this.currentStreamMeta = null; // never carried to a later utterance too short to confirm
     if (this.waiter) this.wake(u);
     else this.queue.push(u);
   }
@@ -674,6 +688,8 @@ export class CallSession {
   private onBlip(): void {
     // Local VAD discarded this too-short sound. Drop any corresponding server-side final so it
     // cannot be paired with the next accepted utterance.
+    if (this.stateNow !== 'listening') { if (this.waiter?.expired) this.wake(null); return; } // nothing was streamed
+    this.currentStreamMeta = null;
     this.countRealtimeAudio();
     this.realtime?.restart();
     if (this.realtime) void this.realtime.ready.catch((e: unknown) => this.log.warn({ callId: this.o.callId, err: errorText(e) }, 'realtime speech recognition reconnect failed after a discarded blip'));
@@ -712,14 +728,11 @@ export class CallSession {
     const lang = heard.lang;
     if (!lang || lang === this.d.lang) { this.otherLang = null; return; }
     const sample = (heard.text || heard.english).normalize('NFC').toLowerCase();
-    const words = sample.match(/[\p{L}\p{N}]+/gu) ?? [];
+    const words = sample.match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
     const borrowed = new Set(['hello', 'hi', 'hey', 'yes', 'no', 'ok', 'okay', 'thanks', 'thank', 'you', 'sorry', 'please', 'good', 'morning', 'afternoon', 'evening', 'night', 'right', 'the', 'and', 'is', 'are', 'my', 'for', 'to', 'with', 'call', 'insurance', 'renewal', 'policy', 'premium', 'how', 'what', 'where', 'when', 'why', 'this', 'that', 'have', 'would', 'will', 'can', 'haan', 'han', 'nahi', 'nahin', 'nai', 'theek', 'thik', 'accha', 'acha', 'ji', 'arre', 'yaar', 'chalo', 'bas', 'sahi', 'kya', 'matlab', 'hai', 'hain', 'ka', 'ke', 'ko', 'mein', 'me', 'aur', 'toh', 'abhi']);
-    const hasNativeScript = /[^\u0000-\u024f\u1e00-\u1eff\s\d]/u.test(sample);
-    const translatedWords = heard.english.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-    const candidateWords = hasNativeScript && translatedWords.length ? translatedWords : words;
-    const meaningful = candidateWords.filter((word) => !borrowed.has(word));
+    const meaningful = words.filter((word) => !borrowed.has(word));
     // A single borrowed word ("hello", "okay", "premium") does not indicate a language change.
-    if (meaningful.length < 2) { this.otherLang = null; return; }
+    if (!meaningful.length) { this.otherLang = null; return; }
     const languageConfidence = heard.languageConfidence ?? heard.confidence;
     if (languageConfidence !== undefined && (!Number.isFinite(languageConfidence) || languageConfidence < 0.6)) {
       this.otherLang = null;
@@ -858,7 +871,7 @@ export class CallSession {
 
   /** the turn's lines in English: the engine renders them with its English pack when it can */
   private englishOf(turn: Turn): string {
-    return this.englishLinesOf(turn).join(' ');
+    return this.englishLinesOf(turn).filter(Boolean).join(' ');
   }
 
   private englishLinesOf(turn: Turn): string[] {
@@ -909,6 +922,7 @@ export class CallSession {
   private report(): CallReport {
     if (this.limitTimer !== null) this.clock.clearTimeout(this.limitTimer);
     this.listener.close();
+    this.countRealtimeAudio(); // audio streamed after the last final is billed too
     this.realtime?.close();
     const endedAt = this.clock.now();
     let result: CallResult | undefined;
@@ -960,6 +974,7 @@ export class CallSession {
   private setState(state: string): void {
     if (state === this.stateNow) return;
     this.stateNow = state;
+    if (state === 'speaking') this.realtime?.discard?.();
     this.emit('state', { state });
     if (state === 'listening' && this.realtime) {
       void this.realtime.ready.catch((e: unknown) => this.log.warn({ callId: this.o.callId, err: errorText(e) }, 'realtime speech recognition connection is not ready'));

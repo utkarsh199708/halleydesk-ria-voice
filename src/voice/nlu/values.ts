@@ -1,7 +1,7 @@
 /* Values an intent can carry: a callback time or slot, a quote choice, a clock time, a language. */
 import type { LangCode } from '../../core/kernel.js';
 import { cleanEnglish } from './normalize.js';
-import { LANGUAGE_NAMES, NUMBER_WORDS, ORDINALS, WEEKDAYS, WEEKDAY_SHORT } from './lexicon.js';
+import { LANGUAGE_NAMES, NUMBER_WORDS, SPOKEN_NUMBERS, ORDINALS, WEEKDAYS, WEEKDAY_SHORT } from './lexicon.js';
 
 export type Part = 'morning' | 'afternoon' | 'evening' | 'night';
 export interface TimeRef {
@@ -22,18 +22,19 @@ function wordNum(s: string | undefined): number | undefined {
   if (/^\d+$/.test(s)) return Number(s);
   const k = s.replace(/\s+/g, '');
   if (k === 'ohfive' || k === 'ofive') return 5;
-  return NUMBER_WORDS[s] ?? NUMBER_WORDS[k];
+  return SPOKEN_NUMBERS[s] ?? SPOKEN_NUMBERS[k];
 }
 
+export const CORRECTION = /(?:\b(?:nahi|nahin|nai|no)\b|(?<![\p{L}\p{M}])(?:नहीं|नही|ना)(?![\p{L}\p{M}]))/iu;
 const AMOUNT_SCALE: Record<string, number> = {
-  hundred: 100, sau: 100, so: 100, thousand: 1000, hazaar: 1000, hajar: 1000,
+  hundred: 100, sau: 100, thousand: 1000, hazaar: 1000, hajar: 1000,
   lakh: 100000, lac: 100000, crore: 10000000, karod: 10000000,
   सौ: 100, हजार: 1000, हज़ार: 1000, लाख: 100000, करोड़: 10000000,
 };
 const AMOUNT_CONNECTORS = new Set(['and', 'rupee', 'rupees', 'rs', 'inr', 'rupaye', 'rupya', 'rupiya', 'rupaiye', 'रुपये', 'रुपया', 'रुपए', 'रूपये', 'रूपया']);
 const AMOUNT_CUE = /\b(?:budget|price|premium|amount|cost|rupees?|rs\.?|inr|rupaye|rupya|rupiya|rupaiye)\b|₹|रुपये|रुपया|रुपए|रूपये|रूपया/i;
 const PHONE_CUE = /\b(?:phone|mobile|cell|contact|number)\b|फ़ोन|फोन|मोबाइल|नंबर|संख्या/i;
-const DIGIT_WORDS = new Map(Object.entries(NUMBER_WORDS).filter(([word, value]) => word !== 'no' && value >= 0 && value <= 9));
+const DIGIT_WORDS = new Map(Object.entries(SPOKEN_NUMBERS).filter(([, value]) => Number.isInteger(value) && value >= 0 && value <= 9));
 DIGIT_WORDS.set('oh', 0);
 
 function nearestCue(tokens: string[], start: number, end: number, cue: RegExp): number {
@@ -62,7 +63,7 @@ function parseCardinal(words: string[]): { value: number; scaled: boolean } | un
       else { total += (current || 1) * multiplier; current = 0; }
       continue;
     }
-    const value = NUMBER_WORDS[word];
+    const value = SPOKEN_NUMBERS[word];
     if (value === undefined || value > 99) return undefined;
     current += value;
     sawNumber = true;
@@ -73,8 +74,8 @@ function parseCardinal(words: string[]): { value: number; scaled: boolean } | un
 }
 
 function amountRuns(text: string): number[] {
-  const tokens = cleanEnglish(text).match(/₹|[\p{L}\p{N},]+/gu) ?? [];
-  const allowed = new Set([...Object.keys(NUMBER_WORDS), ...Object.keys(AMOUNT_SCALE), ...AMOUNT_CONNECTORS]);
+  const tokens = cleanEnglish(text).match(/₹|[\p{L}\p{M}\p{N},]+/gu) ?? [];
+  const allowed = new Set([...Object.keys(SPOKEN_NUMBERS), ...Object.keys(AMOUNT_SCALE), ...AMOUNT_CONNECTORS]);
   const out: number[] = [];
   for (let i = 0; i < tokens.length; i++) {
     if (!(/^\d[\d,]*$/.test(tokens[i]) || allowed.has(tokens[i]))) continue;
@@ -91,7 +92,8 @@ function amountRuns(text: string): number[] {
     // A nearby phone cue wins over a farther or equally close amount cue. Scaled groups still
     // work without a currency word unless they belong to an explicit phone phrase.
     if (phoneDistance <= 4 && phoneDistance <= amountDistance) continue;
-    if (parsed.scaled || amountDistance <= 4) out.push(parsed.value);
+    // Without a scale word a small number is a count or an option ("option one"), not a price.
+    if (parsed.scaled || (parsed.value >= 100 && amountDistance <= 4)) out.push(parsed.value);
   }
   return out;
 }
@@ -166,6 +168,14 @@ function parseTimeBase(english: string): TimeRef | undefined {
   }
   if (/\bdedh\s+baje\b|डेढ़\s+बजे/u.test(t)) { ref.hour = 1; ref.minute = 30; ref.relation = 'at'; finishHour(ref, undefined); return ref; }
   if (/\bdhai\s+baje\b|ढाई\s+बजे/u.test(t)) { ref.hour = 2; ref.minute = 30; ref.relation = 'at'; finishHour(ref, undefined); return ref; }
+  // "paanch baje": Hindi number words only count as an hour when followed by "baje".
+  const romanBaje = /(?<![\p{L}\p{M}])([a-z]+)\s+baje\b/u.exec(t);
+  if (romanBaje && !(romanBaje[1] in NUMBER_WORDS)) {
+    const hour = wordNum(romanBaje[1]);
+    if (hour !== undefined && hour >= 1 && hour <= 12) {
+      ref.hour = hour; ref.minute = 0; ref.relation = 'at'; finishHour(ref, undefined); return ref;
+    }
+  }
   const nativeBaje = /([\u0900-\u097f]+)\s+बजे/u.exec(t);
   if (nativeBaje) {
     const hour = wordNum(nativeBaje[1]);
@@ -330,7 +340,7 @@ export function parseAmounts(text: string): number[] {
 
 /** Spoken phone digits, returned only to the caller for immediate normalization. */
 export function parseSpokenPhoneDigits(text: string): string | undefined {
-  const tokens = cleanEnglish(text).match(/[\p{L}\p{N}]+/gu) ?? [];
+  const tokens = cleanEnglish(text).match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
   const cue = tokens.findIndex((word) => PHONE_CUE.test(word));
   if (cue < 0) return undefined;
   const ignored = new Set(['number', 'is', 'my', 'the', 'please', 'and', 'mera', 'meri', 'ka', 'hai', 'मेरा', 'मेरी', 'का', 'है', 'नंबर', 'संख्या']);
