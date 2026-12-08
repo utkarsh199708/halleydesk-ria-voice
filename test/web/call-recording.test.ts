@@ -1,4 +1,4 @@
-/* RR-227 recording notice and replay on the Live call screen.
+/* RR-227 recording notice/replay and RR-229 text test mode on the Live call screen.
 
    web-src/js/call.js is a plain browser script, so this test runs it in a vm sandbox
    with the globals it touches stubbed, then drives the functions the live events
@@ -39,7 +39,8 @@ function screen() {
     btn.closest = () => btn;
     return { target: btn };
   };
-  return { run, click, button, apiCalls, input };
+  const keydown = (e: unknown) => { for (const fn of listeners.keydown ?? []) fn(e as never); };
+  return { run, click, button, keydown, apiCalls, input };
 }
 
 describe('RR-227 recording notice and replay', () => {
@@ -87,5 +88,51 @@ describe('RR-227 recording header', () => {
     expect(source).toContain('+ lcRecBadge(c) +');
     expect(source).toContain('lcRecSection(rec) +');
     expect(source).toContain('lcRecMount();');
+  });
+});
+
+describe('RR-229 text test mode', () => {
+  it('offers a typed-customer box beside the other customer replies', () => {
+    const { run } = screen();
+    const html = run('lcOtherReplies({expect:[]},"Ravi")') as string;
+    expect(html).toContain('id="clSayText"');
+    expect(html).toContain('data-qunclear');
+    expect(html).toContain('type what Ravi says, instead of speaking');
+  });
+
+  it('sends the typed words as an unclear reply the server reads like speech', async () => {
+    const { run, click, button, apiCalls, input } = screen();
+    run('LC.sel = "C9"; LC.calls["C9"] = {id:"C9"};');
+    input.value = 'tomorrow after six';
+    click(button({ qunclear: '' }));
+    await new Promise((r) => setTimeout(r, 10));
+    const posts = apiCalls.filter((c) => c.method === 'POST');
+    expect(posts).toHaveLength(1);
+    expect(posts[0]).toMatchObject({
+      method: 'POST', url: '/api/live/reply',
+      body: { callId: 'C9', action: 'unclear', text: 'tomorrow after six' },
+    });
+  });
+
+  it('sends a bare unclear when the box is empty', async () => {
+    const { run, click, button, apiCalls } = screen();
+    run('LC.sel = "C9"; LC.calls["C9"] = {id:"C9"};');
+    click(button({ qunclear: '' }));
+    await new Promise((r) => setTimeout(r, 10));
+    const posts = apiCalls.filter((c) => c.method === 'POST');
+    expect(posts).toHaveLength(1);
+    expect(posts[0]?.body).toEqual({ callId: 'C9', action: 'unclear' });
+  });
+
+  it('sends on Enter, but not on the Enter that finishes an input-method composition', () => {
+    const { run, keydown } = screen();
+    let clicks = 0;
+    const target = { id: 'clSayText', tagName: 'INPUT' };
+    const send = { disabled: false, click() { clicks++; } };
+    (run('document') as { querySelector: () => unknown }).querySelector = () => send;
+    keydown({ key: 'Enter', isComposing: true, target, preventDefault() {} });
+    expect(clicks).toBe(0);
+    keydown({ key: 'Enter', isComposing: false, target, preventDefault() {} });
+    expect(clicks).toBe(1);
   });
 });

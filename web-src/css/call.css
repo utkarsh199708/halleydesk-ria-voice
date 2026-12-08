@@ -238,6 +238,12 @@
 #view-call .opt.pressed{border-color:var(--plum);background:var(--plum-soft);box-shadow:0 0 0 3px rgba(75,29,94,.22)}
 #view-call .cl-wait{grid-column:1/-1;font-size:var(--t-sm);color:var(--ink-3);padding:6px 0}
 
+/* ---------- RR-229 text test mode: type what the customer says ---------- */
+#view-call .cl-say{margin-top:var(--s-3)}
+#view-call .cl-say label{display:block;font-size:var(--t-xs);color:var(--ink-2);margin-bottom:4px}
+#view-call .cl-say-row{display:flex;gap:var(--s-2);align-items:center}
+#view-call .cl-say-row input{min-width:0;width:auto;flex:1 1 16ch;max-width:40ch;height:32px}
+
 /* ---------- Right column: one panel, ruled sections ---------- */
 #view-call .cl-side{padding:0 var(--s-5)}
 #view-call .cl-sec{padding:var(--s-5) 0;border-top:1px solid var(--line)}

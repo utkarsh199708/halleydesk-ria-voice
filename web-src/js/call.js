@@ -455,7 +455,10 @@ function lcOtherReplies(view, first) {
     '<div class="cl-qs" role="group" aria-label="Other things the customer does"><span class="sub2">Or ' + esc(first) + '</span>' +
       '<button type="button" class="ld-link cl-q" data-qaction="silence">says nothing</button>' +
       '<button type="button" class="ld-link cl-q" data-qaction="unclear">says something unclear</button>' +
-      '<button type="button" class="ld-link cl-q" data-qaction="hangup">hangs up</button></div></div>';
+      '<button type="button" class="ld-link cl-q" data-qaction="hangup">hangs up</button></div>' +
+    '<div class="cl-say"><label for="clSayText">Or type what ' + esc(first) + ' says, instead of speaking</label>' +
+      '<div class="cl-say-row"><input id="clSayText" class="search" type="text" maxlength="500" autocomplete="off" placeholder="in their own words">' +
+      '<button type="button" class="btn btn-sm cl-q" data-qunclear>Send as unclear</button></div></div></div>';
 }
 function lcPaintTray() {
   const t = $('#clTray'); const c = LC.calls[LC.sel]; if (!t || !c) return;
@@ -544,6 +547,12 @@ document.addEventListener('click', e => {
   if (t.id === 'btnStop') { if (LC.sel) lcStop(LC.sel, t); return; }
   if (t.dataset.replay) { lcRecPlay(t.dataset.replay, t); return; }
   if (t.dataset.dlrec) { lcRecDl(t.dataset.dlrec, t); return; }
+  if (t.dataset.qunclear !== undefined) {
+    /* RR-229 text test mode: what the customer would have said, typed instead of spoken */
+    const inp = $('#clSayText'); const v = inp ? inp.value.trim().slice(0, 500) : '';
+    if (LC.sel) lcReply(LC.sel, v ? { action: 'unclear', text: v } : { action: 'unclear' }, t);
+    return;
+  }
   if (t.dataset.inviteAccept) { lcAccept(t.dataset.inviteAccept); return; }
   if (t.dataset.inviteDecline) { lcDecline(t.dataset.inviteDecline, t); return; }
   if (t.dataset.reply) { if (LC.sel) lcReply(LC.sel, t.dataset.reply, t); return; }
@@ -572,6 +581,12 @@ document.addEventListener('change', e => {
   if (e.target.id === 'clSound') { RV.setOn(!!e.target.checked); lcPaint(); const s = $('#clSound'); if (s) s.focus(); }
 });
 document.addEventListener('keydown', e => {
+  /* RR-229: Enter in the typed-customer box sends it, like the Send button; the Enter that only
+     finishes an input-method composition (typing in an Indian language) sends nothing */
+  if (e.key === 'Enter' && !e.isComposing && e.target && e.target.id === 'clSayText') {
+    const b = document.querySelector('[data-qunclear]'); if (b && !b.disabled) { e.preventDefault(); b.click(); }
+    return;
+  }
   if (!S || S.ui.tab !== 'call' || !/^[1-9]$/.test(e.key) || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName || '')) return;
   const b = $$('#opts .opt')[Number(e.key) - 1]; if (b && !b.disabled) { e.preventDefault(); b.click(); }
 });
