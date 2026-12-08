@@ -275,7 +275,8 @@ export function loadConfigWithNotes(env: Env): LoadedConfig {
       carrier: e.CARRIER,
       callerId: e.CALLER_ID,
       carrierAccount: carrierAccount(env),
-      maxConcurrentCalls: e.MAX_CONCURRENT_CALLS ?? 2,
+      /* RR-218: the Mumbai demo VM is sized for three calls at once */
+      maxConcurrentCalls: e.MAX_CONCURRENT_CALLS ?? 3,
       sarvamApiKey: e.SARVAM_API_KEY,
       ttsModel: e.TTS_MODEL ?? 'bulbul:v3',
       ttsSpeaker: e.TTS_SPEAKER ?? 'ishita',
