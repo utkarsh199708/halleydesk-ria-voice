@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { defaultRules } from '../types.js';
-import { policyInputs, renewalScore, scoreOrder, scoreSummary } from './estimate.js';
+import { policyInputs, renewalScore, scoreOrder, scoreSummary, speedToLeadBonus, SPEED_TO_LEAD_BONUS_PP } from './estimate.js';
 import { scoreInputs } from './engine.js';
 import { basisWords } from './engine.js';
 import { estimatesCsv } from './export.js';
@@ -63,6 +63,49 @@ describe('renewal estimate for a policy', () => {
     const big = policy('P-BIG', { renewal: 40000, last: 39000 }), small = policy('P-SMALL', { renewal: 2000, last: 1900 });
     const dnc = policy('P-DNC', { dnc: true, expiry: '2026-11-22' });
     expect(scoreOrder([small, dnc, big], { now: NOW, rules, calls: [] }).map((p) => p.no)).toEqual(['P-BIG', 'P-SMALL', 'P-DNC']);
+  });
+  it('gives +15 speed-to-lead points to leads that arrived minutes ago (RR-221)', () => {
+    const at = (minsAgo: number): string => new Date(NOW.getTime() - minsAgo * 60000).toISOString();
+    expect(SPEED_TO_LEAD_BONUS_PP).toBe(15);
+    expect(speedToLeadBonus(policy('P-1', { addedAt: at(2) }), NOW)).toBe(15);
+    expect(speedToLeadBonus(policy('P-1', { addedAt: at(4.9) }), NOW)).toBe(15);
+    expect(speedToLeadBonus(policy('P-1', { addedAt: at(5) }), NOW)).toBe(0);
+    expect(speedToLeadBonus(policy('P-1', { addedAt: at(60) }), NOW)).toBe(0);
+    expect(speedToLeadBonus(policy('P-1'), NOW)).toBe(0);
+    expect(speedToLeadBonus(policy('P-1', { addedAt: 'not a time' }), NOW)).toBe(0);
+    /* a future arrival time never counts as new */
+    expect(speedToLeadBonus(policy('P-1', { addedAt: at(-2) }), NOW)).toBe(0);
+  });
+  it('adds the speed-to-lead bonus on top of the model and records it as a factor', () => {
+    const at = (minsAgo: number): string => new Date(NOW.getTime() - minsAgo * 60000).toISOString();
+    const stale = renewalScore(policy('P-1', { addedAt: at(60) }), ctx());
+    if (!stale.scored) throw new Error('not scored');
+    expect(stale.factors.some((f) => f.key === 'speed_to_lead')).toBe(false);
+    expect(stale.prob).toBe(scoreInputs(stale.inputs).prob);
+    const fresh = renewalScore(policy('P-1', { addedAt: at(2) }), ctx());
+    if (!fresh.scored) throw new Error('not scored');
+    const factor = fresh.factors.find((f) => f.key === 'speed_to_lead');
+    expect(factor).toMatchObject({ direction: 'up', source: 'policy' });
+    expect(factor!.pp).toBeCloseTo((fresh.prob - stale.prob) * 100, 10);
+    expect(fresh.prob - stale.prob).toBeLessThanOrEqual(0.1500000001);
+    expect(fresh.prob).toBeCloseTo(Math.min(0.99, stale.prob + 0.15), 12);
+    expect(fresh.pct).toBe(Math.round(fresh.prob * 100));
+  });
+  it('does not count the new-lead bonus against what a call adds (RR-221)', () => {
+    const at = (minsAgo: number): string => new Date(NOW.getTime() - minsAgo * 60000).toISOString();
+    const stale = renewalScore(policy('P-1', { addedAt: at(60) }), ctx());
+    const fresh = renewalScore(policy('P-1', { addedAt: at(2) }), ctx());
+    if (!stale.scored || !fresh.scored || !stale.callHelp || !fresh.callHelp) throw new Error('not scored or not callable');
+    expect(stale.callHelp.pp).toBeGreaterThan(0);
+    /* the same call, 15 points higher on both sides, short of the 99% ceiling */
+    expect(fresh.callHelp.prob).toBeCloseTo(Math.min(0.99, stale.callHelp.prob + 0.15), 10);
+    expect(fresh.callHelp.pp).toBeGreaterThan(0);
+  });
+  it('rings new leads first in the call queue', () => {
+    const at = (minsAgo: number): string => new Date(NOW.getTime() - minsAgo * 60000).toISOString();
+    const big = policy('P-BIG', { renewal: 40000, last: 39000, addedAt: at(60) });
+    const small = policy('P-SMALL', { renewal: 2000, last: 1900, addedAt: at(1) });
+    expect(scoreOrder([big, small], { now: NOW, rules, calls: [] }).map((p) => p.no)).toEqual(['P-SMALL', 'P-BIG']);
   });
   it('summarises expected renewals and says what the model was trained on', () => {
     const s = scoreSummary([policy('P-1'), policy('P-2', { status: 'Renewed' })], { now: NOW, rules, calls: [] });

@@ -4,8 +4,11 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 
 /* The web app is served as separate script and style files, so no inline script is needed.
    Inline style attributes are allowed (style-src-attr) because a few screens set widths
-   that way; <style> elements and inline scripts are not. */
-export function contentSecurityPolicy(https: boolean): string {
+   that way; <style> elements and inline scripts are not.
+   `formAction`: other origins a form may lead to. With the Halley Desk shared sign-in on, the top bar's "Sign out"
+   form is answered with a redirect to the identity service, and a browser blocks that redirect unless its origin is
+   allowed here. */
+export function contentSecurityPolicy(https: boolean, formAction: readonly string[] = []): string {
   return [
     "default-src 'self'",
     "script-src 'self'",
@@ -19,14 +22,14 @@ export function contentSecurityPolicy(https: boolean): string {
     "object-src 'none'",
     "base-uri 'none'",
     "frame-ancestors 'none'",
-    "form-action 'self'",
+    ["form-action 'self'", ...formAction].join(' '),
     ...(https ? ['upgrade-insecure-requests'] : []),
   ].join('; ');
 }
 
-export function securityHeaders(https: boolean): Record<string, string> {
+export function securityHeaders(https: boolean, o: { formAction?: readonly string[] } = {}): Record<string, string> {
   return {
-    'content-security-policy': contentSecurityPolicy(https),
+    'content-security-policy': contentSecurityPolicy(https, o.formAction),
     'x-content-type-options': 'nosniff',
     'x-frame-options': 'DENY',
     'referrer-policy': 'no-referrer',

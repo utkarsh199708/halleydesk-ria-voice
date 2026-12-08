@@ -68,6 +68,14 @@ Anyone. Ends the session and clears the cookie. Reply `{ ok: true }`.
 ### `GET /api/me`
 Signed in. Reply `{ ok, user }` as above.
 
+### Signing in with Halley Desk (off by default)
+`GET /auth/hd/login`, `GET /auth/hd/callback`, `POST /auth/hd/backchannel-logout` and
+`GET /auth/hd/logout` exist only with `HD_SSO=on`; otherwise they answer `404`. While it is
+on, replies under `/api/` carry the header `x-hd-sign-in: on` (or `only`), the `user` of a
+session that came through Halley Desk has `"sso": true`, and with `HD_SSO_ONLY=on`
+`POST /api/login` answers `403` with the code `shared_sign_in_only`. Everything else is in
+`docs/halley-desk-sign-in.md`.
+
 ### `POST /api/password`
 Signed in. Body `{ "current": string, "next": string }`. The new password needs at least 10
 characters, may not be one character repeated or the email address. Other sessions of the

@@ -76,9 +76,14 @@ const RV = (function () {
     pump();
   }
   function setOn(v) { st.on = !!v; try { localStorage.setItem('hd.sound', st.on ? 'on' : 'off'); } catch (e) { /* not kept between visits */ } if (!st.on) stop(); }
-  /* the switch on the Live call screen, with what the person should know about this language */
+  /* the switch on the Live call screen, with what the person should know about this language.
+     RR-226: when this browser cannot play the recordings at all, it says so plainly instead of
+     hiding the switch — the call still shows as text. */
   function toggleHtml(lang) {
-    if (!available()) return '';
+    if (!available()) {
+      if (!sim() || !st.langs || !Object.keys(st.langs).length) return '';
+      return '<div class="cl-field cl-f-sound"><span class="cl-sound-note">This browser cannot play ' + esc(CONFIG.agentVoiceName) + '\u2019s voice, so this call shows as text.</span></div>';
+    }
     const name = CONFIG.agentVoiceName;
     const note = st.blocked ? 'Your browser is holding the sound back. Click anywhere to let it play.'
       : lang && !has(lang) ? 'No recording in ' + langName(lang) + ': that call plays as text.' : '';
