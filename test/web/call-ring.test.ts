@@ -10,7 +10,7 @@ import vm from 'node:vm';
 
 const source = readFileSync(new URL('../../web-src/js/call.js', import.meta.url), 'utf8');
 
-function screen(opts: { tab?: string; stopFails?: boolean } = {}) {
+function screen(opts: { tab?: string; stopFails?: boolean; simulator?: boolean } = {}) {
   const apiCalls: { method: string; url: string; body?: unknown }[] = [];
   const toasts: string[] = [];
   const invite: { innerHTML: string; lcDrawn?: string } = { innerHTML: '' }; // stands in for #lcInvite
@@ -25,7 +25,7 @@ function screen(opts: { tab?: string; stopFails?: boolean } = {}) {
     $$: () => [],
     getPolicy: () => null,
     esc: (s: unknown) => String(s ?? ''),
-    S: { ui: { tab: opts.tab ?? 'log' } },
+    S: { ui: { tab: opts.tab ?? 'log' }, live: { simulator: opts.simulator ?? true, calls: [] } },
     RV: { stop() {}, sync() {}, setOn() {}, state: { on: true }, available: () => false },
     CONFIG: { agentVoiceName: 'Ria' },
     liveSyncSoon() {},
@@ -104,6 +104,25 @@ describe('RR-222 incoming calls', () => {
     await run('lcDecline("C1")');
     expect(run('lcInvited().map(c=>c.id)')).toEqual(['C1']);
     expect(toasts).toHaveLength(1);
+  });
+
+  it('a real carrier call gets no card, opens as before, and cannot be declined', async () => {
+    const { run, apiCalls } = screen({ simulator: false });
+    run('liveCallEvent({callId:"C1",policyNo:"P1",event:"ringing",data:{}})');
+    expect(run('lcInvited()')).toEqual([]);
+    expect(run('lcInviteHtml()')).toBe('');
+    expect(run('LC.sel')).toBe('C1');
+    await run('lcDecline("C1")');
+    expect(apiCalls).toEqual([]);
+  });
+
+  it('counts a server that does not say it simulates as real', async () => {
+    const { run, apiCalls } = screen();
+    run('delete S.live');
+    run('liveCallEvent({callId:"C1",policyNo:"P1",event:"ringing",data:{}})');
+    expect(run('lcInvited()')).toEqual([]);
+    await run('lcDecline("C1")');
+    expect(apiCalls).toEqual([]);
   });
 
   it('accepting an unknown or ended call does nothing', () => {

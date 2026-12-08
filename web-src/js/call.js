@@ -94,8 +94,8 @@ function liveCallEvent(e) {
       liveSyncSoon();
       break;
   }
-  /* RR-222: a call that arrived is never auto-opened; it waits on the incoming card until accepted */
-  if (c.mine || c.accepted) {
+  /* RR-222: a simulated call that arrived is never auto-opened; it waits on the incoming card until accepted */
+  if (!lcSimulated() || c.mine || c.accepted) {
     if (!LC.sel || !LC.calls[LC.sel] || (!lcActive(LC.calls[LC.sel]) && lcActive(c) && e.event === 'ringing')) LC.sel = c.id;
   }
   if (e.event === 'line') RV.sync(c); // her recorded voice, when this server has it (the simulator)
@@ -264,6 +264,9 @@ function lcListHtml() {
 function lcPaintList() { const l = $('#lcList'); if (l) l.outerHTML = lcListHtml(); }
 
 /* ---------- RR-222 incoming calls: accept or decline ---------- */
+/* Only where the server says calls are simulated and nobody is dialled. A call a carrier places to a customer
+   gets no card, so Decline can never cancel it. Unknown counts as real. */
+function lcSimulated() { return !!(S && S.live && S.live.simulator); }
 /* the server may report a call this screen asked for before it has answered the request */
 function lcAskedHere(c) {
   if (typeof LIVE === 'undefined') return false;
@@ -272,6 +275,7 @@ function lcAskedHere(c) {
 }
 /* a call that arrived (the schedule, another screen) and is still live, not yet accepted or declined */
 function lcInvited() {
+  if (!lcSimulated()) return [];
   return Object.values(LC.calls).filter(c => lcActive(c) && !c.mine && !c.accepted && !c.declined && !lcAskedHere(c)).sort((a, b) => b.started - a.started);
 }
 function lcInviteHtml() {
@@ -296,7 +300,7 @@ function lcAccept(id) {
   lcPaint();
 }
 async function lcDecline(id, btn) {
-  const c = LC.calls[id]; if (!c) return;
+  const c = LC.calls[id]; if (!c || !lcSimulated()) return;
   c.declined = true;
   const stop = lcActive(c) && (c.status === 'dialling' || c.status === 'ringing');
   const stopped = stop ? lcStop(id, btn) : null;
