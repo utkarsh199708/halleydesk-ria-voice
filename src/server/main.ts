@@ -4,12 +4,15 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { Rules } from '../core/types.js';
 import { createAuth } from './auth/index.js';
+import { createHdSessions } from './auth/hd-session.js';
+import { createHdSso } from './auth/hd-sso.js';
 import { createBus } from './bus.js';
 import { ConfigError, loadConfigWithNotes } from './config.js';
 import type { CreateOperations, Operations, ServerDeps } from './contracts.js';
 import { createDb } from './db/index.js';
 import { PgJobQueue } from './db/jobs.js';
 import { migrate } from './db/migrate.js';
+import { createHdEvents } from './hd-events/index.js';
 import { createApp } from './http/app.js';
 import type { StatusPart } from './http/context.js';
 import { createLogger } from './http/logger.js';
@@ -59,8 +62,16 @@ async function main(): Promise<void> {
      script is approved on the Script and consent screen */
   const first = await ensureRules(db, config.demo);
   if (first.state === 'created') log.info('First start: the rules were saved with script approval required. Ria dials nobody until an administrator approves a script on the Script and consent screen.');
-  const runner = createRunner({ db, commands: compose.commands, bus, now, defaultRules });
-  const auth = createAuth({ db, now, record: runner.record });
+  /* outcome events for the Halley Desk dashboard: built only with HD_EVENTS=on */
+  const hdEvents = config.hdEvents ? createHdEvents({ settings: config.hdEvents, db, log, now }) : undefined;
+  const runner = createRunner({ db, commands: compose.commands, bus, now, defaultRules, ...(hdEvents ? { outcomes: hdEvents.outbox } : {}) });
+  /* the Halley Desk shared sign-in, only when HD_SSO=on; nothing is asked of the identity service until someone signs in */
+  const hdSso = loaded.hdSso ? createHdSso(loaded.hdSso) : undefined;
+  const auth = createAuth({ db, now, record: runner.record, ...(loaded.hdSso ? { shared: { only: loaded.hdSso.only } } : {}) });
+  const hd = hdSso ? createHdSessions({
+    db, sso: hdSso, auth, now, record: runner.record, log,
+    nameOnTeam: async (name) => (await runner.read((store) => store.list('teamMember'))).some((m) => m.active && m.name.trim().toLowerCase() === name.trim().toLowerCase()),
+  }) : undefined;
 
   const admin = await auth.ensureAdmin(config.bootstrapAdmin);
   if (admin.created && admin.generatedPassword) {
@@ -89,7 +100,7 @@ async function main(): Promise<void> {
 
   let closing = false;
   const app = await createApp({
-    config, db, runner, vault, bus, auth,
+    config, db, runner, vault, bus, auth, ...(hd ? { hd } : {}),
     composition: { commands: compose.commands, exportsByName: compose.exportsByName, buildClientState: compose.buildClientState, buildClientDelta: compose.buildClientDelta, mayAct: compose.mayAct },
     routes: ops?.routes, voiceHttp: ops?.voiceHttp, status, now, logger: log,
     trustProxy: loaded.trustProxy,
@@ -98,6 +109,11 @@ async function main(): Promise<void> {
   });
   await app.listen({ port: config.port, host: loaded.host });
   ops?.start();
+  if (hdEvents) {
+    hdEvents.sender.start();
+    // a command that stored an event is followed by a look at the outbox, after its commit
+    bus.subscribe((e) => { if (e.type === 'changed') hdEvents.sender.wake(); });
+  }
   log.info({ port: config.port, publicUrl: config.publicUrl, demo: config.demo }, 'server started');
 
   const shutdown = async (signal: string) => {
@@ -106,6 +122,7 @@ async function main(): Promise<void> {
     log.info({ signal }, 'stopping: no new work is taken; calls in progress are allowed to finish');
     const limit = new Promise<void>((r) => setTimeout(() => { log.warn('calls did not finish within 2 minutes; stopping anyway'); r(); }, 120_000).unref());
     try { if (ops) await Promise.race([ops.stop(), limit]); } catch (err) { log.error({ err }, 'operations did not stop cleanly'); }
+    try { await hdEvents?.sender.stop(); } catch (err) { log.error({ err }, 'the outcome events sender did not stop cleanly'); }
     try { await app.close(); } catch (err) { log.error({ err }, 'the HTTP server did not close cleanly'); }
     try { await db.close(); } catch (err) { log.error({ err }, 'the database did not close cleanly'); }
     log.info('stopped');

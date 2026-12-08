@@ -34,7 +34,12 @@ export interface AuthUser {
   createdAt: string;
 }
 
-export interface Session { actor: Actor; user: AuthUser; tokenHash: string; expiresAt: string }
+/** on a session made by the Halley Desk shared sign-in (./hd-session.ts) */
+export interface SharedSession { sub: string; sid: string; checkAgainAt: Date; checkTriedAt?: Date }
+/** what the shared sign-in stores with a session it starts; the two tokens arrive already encrypted */
+export interface SharedSessionStart { sub: string; sid: string; refreshTokenSealed: string; idTokenSealed: string; identity: unknown; checkAgainAt: Date }
+
+export interface Session { actor: Actor; user: AuthUser; tokenHash: string; expiresAt: string; shared?: SharedSession }
 
 export class AuthError extends Error {
   constructor(public code: 'wrong' | 'locked' | 'disabled' | 'signed_out', message: string, public retryAfterSec?: number) {
@@ -55,12 +60,19 @@ export interface AuthOptions {
   hashGate?: HashGate;
   /** wrong current passwords in a row on one session before that session is ended */
   changeAttempts?: number;
+  /** Set when the Halley Desk shared sign-in is on (HD_SSO=on). Without it no shared session is started or
+      accepted. `only`: sessions made with a password are not accepted either (HD_SSO_ONLY=on). A shared session
+      ends after `idleMs` without a request (60 minutes) and `absoluteMs` in all (12 hours), or sooner when the
+      product's own limits are stricter. */
+  shared?: { only?: boolean; idleMs?: number; absoluteMs?: number };
 }
 
 export interface Auth {
   login(email: string, password: string, meta?: { ip?: string; userAgent?: string }): Promise<{ token: string; session: Session }>;
   resolve(token: string | undefined, opts?: { touch?: boolean }): Promise<Session | undefined>;
   logout(token: string | undefined): Promise<void>;
+  /** start a session without a password, for a person the identity service has just vouched for (./hd-session.ts only) */
+  startShared(userId: string, shared: SharedSessionStart, meta?: { ip?: string; userAgent?: string }): Promise<{ token: string; session: Session }>;
   changePassword(session: Session, current: string, next: string): Promise<void>;
   /** `recorded: false` when the caller writes the one Activity entry for what it does with the account (team.linkAccount) */
   createUser(by: Actor, input: { email: string; name: string; role: Role; password?: string }, o?: { recorded?: boolean }): Promise<{ user: AuthUser; password?: string }>;
@@ -128,6 +140,9 @@ export function createAuth(o: AuthOptions): Auth {
   const params = o.scrypt ?? DEFAULT_SCRYPT;
   const idleMs = o.idleMs ?? 4 * 3600_000;
   const absoluteMs = o.absoluteMs ?? 12 * 3600_000;
+  /* a shared session lasts 12 hours and 60 idle minutes at most, or less where the product's own limits are stricter */
+  const sharedIdleMs = Math.min(idleMs, o.shared?.idleMs ?? 60 * 60_000);
+  const sharedAbsoluteMs = Math.min(absoluteMs, o.shared?.absoluteMs ?? 12 * 3600_000);
   const lockAfter = o.lockAfter ?? 5;
   const changeAttempts = o.changeAttempts ?? 5;
   const db = o.db;
@@ -154,7 +169,7 @@ export function createAuth(o: AuthOptions): Auth {
     return Number(rows[0]?.n ?? 0);
   }
   async function revokeAll(userId: string, except?: string): Promise<void> {
-    await db.query('UPDATE sessions SET revoked_at = $2::timestamptz WHERE user_id = $1 AND revoked_at IS NULL AND token_hash <> $3',
+    await db.query('UPDATE sessions SET revoked_at = $2::timestamptz, hd_refresh_token = NULL, hd_id_token = NULL WHERE user_id = $1 AND revoked_at IS NULL AND token_hash <> $3',
       [userId, o.now().toISOString(), except ?? '']);
   }
   function requireAdmin(by: Actor): void {
@@ -178,17 +193,26 @@ export function createAuth(o: AuthOptions): Auth {
     throw err;
   }
 
-  async function newSession(user: UserRow, meta: { ip?: string; userAgent?: string }): Promise<{ token: string; session: Session }> {
+  async function newSession(user: UserRow, meta: { ip?: string; userAgent?: string }, shared?: SharedSessionStart): Promise<{ token: string; session: Session }> {
     const token = randomBytes(32).toString('base64url');
     const now = o.now();
-    const expires = new Date(now.getTime() + absoluteMs);
+    const expires = new Date(now.getTime() + (shared ? sharedAbsoluteMs : absoluteMs));
     const th = hashToken(token);
     await db.query(
-      `INSERT INTO sessions (token_hash, user_id, created_at, last_seen_at, expires_at, ip, user_agent)
-       VALUES ($1, $2, $3::timestamptz, $3::timestamptz, $4::timestamptz, $5, $6)`,
-      [th, user.id, now.toISOString(), expires.toISOString(), meta.ip?.slice(0, 64) ?? null, meta.userAgent?.slice(0, 300) ?? null]);
+      `INSERT INTO sessions (token_hash, user_id, created_at, last_seen_at, expires_at, ip, user_agent,
+         hd_sub, hd_sid, hd_refresh_token, hd_id_token, hd_identity, check_again_at)
+       VALUES ($1, $2, $3::timestamptz, $3::timestamptz, $4::timestamptz, $5, $6, $7, $8, $9, $10, $11::jsonb, $12::timestamptz)`,
+      [th, user.id, now.toISOString(), expires.toISOString(), meta.ip?.slice(0, 64) ?? null, meta.userAgent?.slice(0, 300) ?? null,
+        shared?.sub ?? null, shared?.sid ?? null, shared?.refreshTokenSealed ?? null, shared?.idTokenSealed ?? null,
+        shared ? JSON.stringify(shared.identity) : null, shared?.checkAgainAt.toISOString() ?? null]);
     const u = toUser(user);
-    return { token, session: { actor: { id: u.id, name: u.name, role: u.role }, user: u, tokenHash: th, expiresAt: istIso(expires) } };
+    return {
+      token,
+      session: {
+        actor: { id: u.id, name: u.name, role: u.role }, user: u, tokenHash: th, expiresAt: istIso(expires),
+        ...(shared ? { shared: { sub: shared.sub, sid: shared.sid, checkAgainAt: shared.checkAgainAt } } : {}),
+      },
+    };
   }
 
   const api: Auth = {
@@ -253,28 +277,55 @@ export function createAuth(o: AuthOptions): Auth {
     async resolve(token, opts = {}) {
       if (!token || token.length > 200) return undefined;
       const th = hashToken(token);
-      const { rows } = await db.query<UserRow & { last_seen_at: unknown; expires_at: unknown; revoked_at: unknown }>(
-        `SELECT ${USER_COLS.split(', ').map((c) => 'u.' + c).join(', ')}, s.last_seen_at, s.expires_at, s.revoked_at
+      const { rows } = await db.query<UserRow & { last_seen_at: unknown; expires_at: unknown; revoked_at: unknown; hd_sub: string | null; hd_sid: string | null; check_again_at: unknown; check_tried_at: unknown }>(
+        `SELECT ${USER_COLS.split(', ').map((c) => 'u.' + c).join(', ')}, s.last_seen_at, s.expires_at, s.revoked_at,
+                s.hd_sub, s.hd_sid, s.check_again_at, s.check_tried_at
          FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = $1`, [th]);
       const r = rows[0];
       if (!r || r.revoked_at || r.disabled) return undefined;
+      /* a session made by the shared sign-in counts only while that sign-in is on (nobody would check it again
+         otherwise); a session made with a password does not count once the product's own sign-in is switched off */
+      const isShared = r.hd_sub !== null && r.hd_sub !== undefined;
+      if (isShared ? !o.shared : o.shared?.only) return undefined;
       const now = o.now();
       const expires = asDate(r.expires_at)!;
       const seen = asDate(r.last_seen_at)!;
-      if (expires <= now || now.getTime() - seen.getTime() > idleMs) return undefined;
+      if (expires <= now || now.getTime() - seen.getTime() > (isShared ? sharedIdleMs : idleMs)) return undefined;
       // written at most once a minute, so a busy screen does not write on every request
       if (opts.touch !== false && now.getTime() - seen.getTime() > 60_000) {
         await db.query('UPDATE sessions SET last_seen_at = $2::timestamptz WHERE token_hash = $1', [th, now.toISOString()]);
       }
+      if (isShared) {
+        // the person did not use a password, so a password someone else set does not hold them up
+        const u = toUser({ ...r, must_change_password: false });
+        const tried = asDate(r.check_tried_at);
+        return {
+          actor: { id: u.id, name: u.name, role: u.role }, user: u, tokenHash: th, expiresAt: istIso(expires),
+          shared: { sub: r.hd_sub!, sid: r.hd_sid ?? '', checkAgainAt: asDate(r.check_again_at) ?? new Date(0), ...(tried ? { checkTriedAt: tried } : {}) },
+        };
+      }
       const u = toUser(r);
       return { actor: { id: u.id, name: u.name, role: u.role }, user: u, tokenHash: th, expiresAt: istIso(expires) };
+    },
+
+    async startShared(userId, shared, meta = {}) {
+      if (!o.shared) throw new Error('The shared sign-in is switched off (HD_SSO); no shared session can be started.');
+      const user = await findById(userId);
+      if (!user || user.disabled) throw new AuthError('disabled', 'This account is switched off. Ask your administrator.');
+      const now = o.now();
+      return db.tx(async () => {
+        await db.query('UPDATE users SET last_login_at = $2::timestamptz WHERE id = $1', [user.id, now.toISOString()]);
+        const s = await newSession({ ...user, last_login_at: now, must_change_password: false }, meta, shared);
+        await o.record({ name: user.name, role: user.role }, 'signin', `${user.name} signed in with Halley Desk.`);
+        return s;
+      });
     },
 
     async logout(token) {
       if (!token) return;
       const th = hashToken(token);
       const { rows } = await db.query<{ name: string; role: Role }>(
-        `UPDATE sessions s SET revoked_at = $2::timestamptz FROM users u
+        `UPDATE sessions s SET revoked_at = $2::timestamptz, hd_refresh_token = NULL, hd_id_token = NULL FROM users u
          WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND u.id = s.user_id RETURNING u.name, u.role`, [th, o.now().toISOString()]);
       if (rows[0]) await o.record(rows[0], 'signin', `${rows[0].name} signed out.`);
     },

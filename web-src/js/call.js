@@ -5,7 +5,7 @@
    customer was heard to say, the checks as they are met, and the outcome at the end. When the server runs the
    simulator, a person can play the customer: the replies Ria expects come from GET /api/live/<callId> and the
    choice goes to POST /api/live/reply. Nothing about the call is decided in the browser. */
-const LC = { calls: {}, sel: null, views: {}, timer: 0, fetching: {} };
+const LC = { calls: {}, sel: null, views: {}, timer: 0, fetching: {}, starting: {} };
 const CL_BARS = 48;
 const CL_STAGE_OF = {
   open1: 'Opening and identity check', open2: 'Opening and identity check', robot: 'Opening and identity check', confirmed: 'Opening and identity check', confirmedCallback: 'Opening and identity check',
@@ -138,10 +138,18 @@ function lcLangFor(p) {
   return on.indexOf(p.lang) >= 0 ? p.lang : (CONFIG.languages && CONFIG.languages.default) || on[0] || 'en';
 }
 async function lcStart(no, btn, from) {
-  const p = getPolicy(no); if (!p) return;
+  /* RR-220: one press dials once. A second press for the same customer while the server is being asked does
+     nothing; cmd holds the button down meanwhile, and the server still refuses a call already in progress. */
+  const p = getPolicy(no); if (!p || LC.starting[no]) return;
   const interactive = !!(S.live && S.live.simulator && S.ui.playCustomer);
   const lang = lcLangFor(p);
-  const r = await cmd('calls.start', { policyNo: no, lang, ...(interactive ? { interactive: true } : {}) }, { el: btn });
+  LC.starting[no] = true;
+  let r;
+  try {
+    r = await cmd('calls.start', { policyNo: no, lang, ...(interactive ? { interactive: true } : {}) }, { el: btn });
+  } finally {
+    delete LC.starting[no];
+  }
   if (!r.ok) return;
   const c = lcCall(r.result.callId, no); c.interactive = interactive; c.lang = r.result.lang || lang;
   c.lines.unshift({ who: 'note', text: 'Checks before dialling passed: not on the do-not-call list, inside calling hours, under the call limit' });

@@ -11,6 +11,7 @@ import { putOnDnc, takeOffDnc } from './dnc.js';
 import { cancelQueuedCalls } from '../calls/queued.js';
 import { adminFor, loadTeam } from './roster.js';
 import { maskTextFields } from '../data/phone.js';
+import { lostReasonFor } from '../calls/facts.js';
 
 export const LOST_REASONS = ['Renewed with another broker or insurer', 'Price too high', 'Vehicle sold', 'Could not reach the customer', 'Customer declined', 'Other'] as const;
 export const COMPLAINT_KINDS: ReadonlyArray<readonly [ComplaintKind, string]> = [
@@ -133,6 +134,9 @@ export const markLost = defineCommand({
       await ctx.store.put('policy', policy.no, policy);
       ctx.effect({ type: 'cancel_scheduled', policyNo: policy.no, reason: 'marked lost' });
       await cancelQueuedCalls(ctx, policy.no, 'the lead was marked lost', policy.name);
+      // outcome fact: the journey ends, when the reason is one a journey can end with
+      const why = lostReasonFor(a.reason);
+      if (why) ctx.outcome?.({ event: 'renewal.closed', policyNo: policy.no, endDate: policy.expiry, at: istIso(ctx.now), reason: why });
     }
     ctx.audit('lost', 'Marked ' + lead.name + ' as lost: ' + text + '.', policyRef(lead));
     return { lead };
