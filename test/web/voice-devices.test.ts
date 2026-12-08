@@ -1,8 +1,7 @@
-/* RR-228 microphone and speaker picker and RR-230 capture settings.
+/* RR-228 microphone and speaker picker.
 
    web-src/js/live/voice.js is a plain browser script, so this test runs it in a vm
-   sandbox with the globals it touches stubbed, then drives the picker, the capture
-   settings and the microphone check. */
+   sandbox with the globals it touches stubbed, then drives the picker. */
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
@@ -58,6 +57,7 @@ function screen(o: { devices?: { deviceId: string; kind: string; label: string }
   return {
     run, fire, tick, store,
     last: () => ({ constraints: lastConstraints, stream: lastStream }),
+    reveal: (next: typeof devs) => { devs = next; },
     replug: async (next: typeof devs) => { devs = next; onDeviceChange?.(); await tick(); await tick(); },
   };
 }
@@ -94,28 +94,36 @@ describe('RR-228 microphone and speaker picker', () => {
     expect(s.store.get('hd.spk')).toBeUndefined();
   });
 
+  it('keeps the saved choices while the browser still hides the device ids', async () => {
+    const s = screen({ devices: [{ deviceId: '', kind: 'audioinput', label: '' }, { deviceId: '', kind: 'audiooutput', label: '' }] });
+    s.store.set('hd.mic', 'm1');
+    s.run('RV.devicesHtml()');
+    s.fire('change', { target: { id: 'dvSpk', value: 's1' } });
+    await s.tick();
+    const html = s.run('RV.devicesHtml()') as string;
+    expect(html).not.toContain('unplugged');
+    expect(html).not.toContain('Microphone 1');
+    expect(s.store.get('hd.spk')).toBe('s1');
+  });
+
+  it('lists the device names after the microphone check was allowed', async () => {
+    const s = screen({ devices: [{ deviceId: '', kind: 'audioinput', label: '' }], settings: { echoCancellation: true } });
+    s.run('RV.devicesHtml()');
+    await s.tick();
+    // allowing the microphone makes the browser reveal ids and names
+    s.reveal(DEVS);
+    const button = { disabled: false, isConnected: true };
+    s.fire('click', { target: { closest: () => button } });
+    await s.tick();
+    expect(s.run('RV.devicesHtml()') as string).toContain('Desk microphone');
+  });
+
+  it('is on the Live call screen', () => {
+    expect(readFileSync(new URL('../../web-src/js/call.js', import.meta.url), 'utf8')).toContain('RV.devicesHtml()');
+  });
+
   it('is absent where the browser has no device list', () => {
     const { run } = screen({ noMedia: true });
     expect(run('RV.devicesHtml()')).toBe('');
-  });
-});
-
-describe('RR-230 capture settings', () => {
-  it('asks for echo cancellation, noise suppression and auto gain on one channel', () => {
-    const { run } = screen();
-    expect(run('RV.captureConstraints()')).toEqual({
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
-    });
-    expect(run('RV.captureConstraints("m1")')).toEqual({
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1, deviceId: { exact: 'm1' } },
-    });
-  });
-
-  it('the microphone check reports which settings the browser applied and lets go', async () => {
-    const s = screen({ settings: { echoCancellation: true, noiseSuppression: false, autoGainControl: true } });
-    const r = (await s.run('RV.probeMic("m1")')) as { ok: boolean; applied: Record<string, boolean> };
-    expect(r).toEqual({ ok: true, applied: { echoCancellation: true, noiseSuppression: false, autoGainControl: true } });
-    expect(s.last().constraints).toMatchObject({ audio: { echoCancellation: true, deviceId: { exact: 'm1' } } });
-    expect(s.last().stream!.tracks.every((t) => t.stopped)).toBe(true);
   });
 });

@@ -111,15 +111,17 @@ const RV = (function () {
     if (!dvSupported()) return Promise.resolve([]);
     if (DV.list) return Promise.resolve(DV.list);
     if (!DV.loading) DV.loading = navigator.mediaDevices.enumerateDevices().then(ds => {
-      DV.list = (ds || []).map((d, i) => ({
-        id: d.deviceId || '',
+      DV.list = (ds || []).filter(d => d.deviceId).map((d, i) => ({
+        id: d.deviceId,
         kind: d.kind,
         label: d.label || (d.kind === 'audioinput' ? 'Microphone ' + (i + 1) : d.kind === 'audiooutput' ? 'Speaker ' + (i + 1) : 'Device ' + (i + 1)),
       }));
       DV.loading = null;
-      // an unplugged choice falls back to the default instead of pointing at nothing
+      // an unplugged choice falls back to the default instead of pointing at nothing. With no ids at all
+      // the browser is only hiding the devices, so the saved choices are kept
+      if (!DV.list.length) return DV.list;
       if (DV.mic && !DV.list.some(d => d.kind === 'audioinput' && d.id === DV.mic)) { DV.mic = null; DV.note = 'The chosen microphone was unplugged, so the default is used.'; }
-      if (DV.spk && !DV.list.some(d => d.kind === 'audiooutput' && d.id === DV.spk)) { DV.spk = null; DV.note = 'The chosen speaker was unplugged, so the default is used.'; }
+      if (DV.spk && !DV.list.some(d => d.kind === 'audiooutput' && d.id === DV.spk)) { DV.spk = null; DV.note = 'The chosen speaker was unplugged, so the default is used.'; dvApplySpeaker(); }
       dvRemember();
       return DV.list;
     }).catch(() => { DV.loading = null; DV.list = []; return DV.list; });
@@ -173,8 +175,8 @@ const RV = (function () {
     const ins = list.filter(d => d.kind === 'audioinput'), outs = list.filter(d => d.kind === 'audiooutput');
     if (!DV.list && !DV.loading) { void dvList().then(() => repaint()); }
     return '<div class="cl-field cl-dev" id="clDev"><span class="cl-lbl" id="clDevLbl">Microphone and speaker</span>' +
-      '<div class="cl-dev"><div class="cl-field"><label for="dvMic">Microphone</label><select id="dvMic" aria-labelledby="clDevLbl">' + dvOptions(ins, DV.mic) + '</select></div>' +
-      '<div class="cl-field"><label for="dvSpk">Speaker</label><select id="dvSpk" aria-labelledby="clDevLbl">' + dvOptions(outs, DV.spk) + '</select></div>' +
+      '<div class="cl-dev"><div class="cl-field"><label for="dvMic">Microphone</label><select id="dvMic">' + dvOptions(ins, DV.mic) + '</select></div>' +
+      '<div class="cl-field"><label for="dvSpk">Speaker</label><select id="dvSpk">' + dvOptions(outs, DV.spk) + '</select></div>' +
       '<button type="button" class="btn btn-sm" data-dvtest>Check microphone</button></div>' +
       (DV.check ? '<span class="cl-dev-ok">' + esc(DV.check) + '</span>' : '') +
       (DV.note ? '<span class="cl-dev-note">' + esc(DV.note) + '</span>' :
@@ -203,10 +205,20 @@ const RV = (function () {
             : got.length ? 'Microphone works. On: ' + got.join(', ') + '. The rest fell back to this browser\u2019s default.'
             : 'Microphone works, but this browser applied none of the capture settings.';
         },
-        err => { DV.note = (err && err.name === 'NotAllowedError' ? 'The microphone is blocked for this page. Allow it in the browser\u2019s site settings, then check again.' : 'The microphone could not be opened' + (err && err.message ? ': ' + err.message : '') + '.'); }
-      ).then(() => { if (t.isConnected !== false) t.disabled = false; repaint(); });
-      // the device names appear once the page may use the microphone
-      void dvList().then(() => repaint());
+        err => {
+          if (DV.mic && err && err.name === 'OverconstrainedError') {
+            DV.mic = null; dvRemember();
+            DV.note = 'The chosen microphone is not connected, so the default is used. Check again.';
+            return;
+          }
+          DV.note = (err && err.name === 'NotAllowedError' ? 'The microphone is blocked for this page. Allow it in the browser\u2019s site settings, then check again.' : 'The microphone could not be opened' + (err && err.message ? ': ' + err.message : '') + '.');
+        }
+      ).then(() => {
+        if (t.isConnected !== false) t.disabled = false;
+        // the device names appear once the page may use the microphone: ask for the list again
+        DV.list = null; DV.loading = null;
+        return dvList();
+      }).then(() => repaint());
     });
   }
 
