@@ -59,7 +59,7 @@ async function liveSignOut(btn) {
   /* signed in with Halley Desk: the server ends this session and sends the browser to Halley Desk to sign out there */
   if (LIVE.user && LIVE.user.sso) { liveDisconnect(); LIVE.kept = null; location.assign('/auth/hd/logout'); return; }
   try { await api('POST', '/api/logout', {}); } catch (e) { /* signed out anyway */ }
-  liveDisconnect(); LIVE.user = null; LIVE.booted = false; LIVE.users = null; LIVE.kept = null; S = null;
+  liveDisconnect(); LIVE.lastEventId = ''; LIVE.user = null; LIVE.booted = false; LIVE.users = null; LIVE.kept = null; S = null;
   siSignInForm('You are signed out.');
 }
 document.addEventListener('submit', async e => {
