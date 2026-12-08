@@ -17,7 +17,9 @@
      voice           the client's voice choice (documents intent; secrets and
                      credentials still come from the environment only)
 
-   Switching clients is switching files: CLIENT_FILE names the file to load. */
+   Switching clients is meant to be switching files, with CLIENT_FILE naming the
+   file. Not wired yet: this module only reads and checks a file, and the running
+   server does not load it. Keys that name a secret are refused. */
 import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
 import { rulesPatchSchema, type RulesPatch } from '../core/data/rules.js';
@@ -50,7 +52,7 @@ export const clientFileSchema = z.object({
   leads: z.array(leadSchema).optional(),
   pronunciations: z.record(z.string().min(1), z.string().min(1)).optional(),
   /** per-factor multiplier on the renewal estimate, e.g. { days_to_expiry: 1.5 } */
-  scoreWeights: z.record(z.string().min(1), z.number().positive('score weights must be positive multipliers')).optional(),
+  scoreWeights: z.record(z.string().min(1), z.number().positive('score weights must be positive multipliers').finite('score weights must be finite numbers')).optional(),
   voice: z.object({
     ttsModel: z.string().min(1).optional(),
     ttsSpeaker: z.string().min(1).optional(),
@@ -60,6 +62,18 @@ export const clientFileSchema = z.object({
 
 export type ClientFile = z.infer<typeof clientFileSchema>;
 
+const SECRET_KEY = /(api[_-]?key|secret|token|password|passwd|credential)s?$/i;
+
+/** Paths of the keys, at any depth, that name a secret. The values are never read into a message. */
+function secretKeys(value: unknown, path: string[] = []): string[] {
+  if (!value || typeof value !== 'object') return [];
+  return Object.entries(value).flatMap(([k, v]) => [
+    ...(SECRET_KEY.test(k) ? [[...path, k].join(': ')] : []),
+    /* pronunciations are keyed by the words to be said, not by setting names */
+    ...(k === 'pronunciations' && !path.length ? [] : secretKeys(v, [...path, k])),
+  ]);
+}
+
 /** Parse and check a client file's text; throws ClientFileError listing every problem. */
 export function parseClientFile(text: string): ClientFile {
   let json: unknown;
@@ -68,8 +82,12 @@ export function parseClientFile(text: string): ClientFile {
   } catch {
     throw new ClientFileError(['the file is not valid JSON']);
   }
+  const secrets = secretKeys(json);
+  if (secrets.length) throw new ClientFileError(secrets.map((s) => s + ': secrets do not belong in a client file; set them in the server environment'));
   const parsed = clientFileSchema.safeParse(json);
   if (!parsed.success) throw new ClientFileError(parsed.error.issues.map((i) => [...i.path, i.message].filter((p) => p !== '').join(': ')));
+  /* a weight for a factor that does not exist is refused now, not at the first estimate */
+  clientScoreModel(parsed.data);
   return parsed.data;
 }
 
@@ -97,14 +115,15 @@ export function clientRulesPatch(file: ClientFile): RulesPatch | undefined {
 }
 
 /** The estimate with this client's weights: every named factor's contribution is
-    scaled (bins weights and linear coefficients; the missing-value weight stays,
-    so "not supplied" never becomes confident). Unknown factor names throw. */
+    scaled, and so is the reference its effect is measured from (the missing-value
+    weight stays, so "not supplied" never becomes confident). Unknown factor names throw. */
 export function withClientWeights(model: ScoreModel, weights: Record<string, number>): ScoreModel {
   const scaled = model.factors.map((f) => {
     const w = weights[f.key];
     if (w === undefined) return f;
-    if (f.score.type === 'bins') return { ...f, score: { ...f.score, weights: f.score.weights.map((x) => x * w) } };
-    return { ...f, score: { ...f.score, coef: f.score.coef * w } };
+    const ref = f.ref * w;
+    if (f.score.type === 'bins') return { ...f, ref, score: { ...f.score, weights: f.score.weights.map((x) => x * w) } };
+    return { ...f, ref, score: { ...f.score, coef: f.score.coef * w, present: f.score.present * w } };
   });
   const unknown = Object.keys(weights).filter((k) => !model.factors.some((f) => f.key === k));
   if (unknown.length) throw new ClientFileError([`score weights name no scoring factor: ${unknown.join(', ')}`]);

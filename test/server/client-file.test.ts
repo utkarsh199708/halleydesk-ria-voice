@@ -2,10 +2,12 @@
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { defaultRules } from '../../src/core/types.js';
 import { applyRulesPatch } from '../../src/core/data/rules.js';
 import { scoreInputs } from '../../src/core/scoring/engine.js';
+import { SCORE_MODEL } from '../../src/core/scoring/model.js';
 import {
   ClientFileError, clientFilePath, clientRulesPatch, clientScoreModel, loadClientFile, parseClientFile, withClientWeights,
 } from '../../src/server/client-file.js';
@@ -43,7 +45,35 @@ describe('client file', () => {
     expect(() => withClientWeights(clientScoreModel(parseClientFile(JSON.stringify({ client: 'x' }))), { no_such_factor: 2 } as never))
       .toThrow(/no scoring factor/);
     // no weights: the built-in model, unchanged
-    expect(clientScoreModel(parseClientFile(JSON.stringify({ client: 'x' })))).toBeDefined();
+    expect(clientScoreModel(parseClientFile(JSON.stringify({ client: 'x' })))).toBe(SCORE_MODEL);
+  });
+
+  it('scales each effect, measured from its reference, by exactly the weight', () => {
+    // one bins factor and one linear factor, both with a reference away from zero
+    for (const [key, value] of [['link_status', 'opened'], ['call_answered', 1]] as const) {
+      const i = SCORE_MODEL.factors.findIndex((f) => f.key === key);
+      const scaled = withClientWeights(SCORE_MODEL, { [key]: 2 });
+      const effect = (model: typeof SCORE_MODEL) => scoreInputs({ [key]: value }, model).parts[i] - model.factors[i].ref;
+      expect(effect(scaled)).toBeCloseTo(2 * effect(SCORE_MODEL), 10);
+    }
+  });
+
+  it('refuses a weight for a factor that does not exist when the file is read', () => {
+    expect(() => parseClientFile(JSON.stringify({ client: 'x', scoreWeights: { no_such_factor: 2 } }))).toThrow(/no scoring factor: no_such_factor/);
+  });
+
+  it('refuses keys that name a secret, without repeating the value', () => {
+    for (const extra of [{ facts: { sarvam_api_key: 'hush-value' } }, { leads: [{ name: 'A', phone: '1', authToken: 'hush-value' }] }, { password: 'hush-value' }]) {
+      let message = '';
+      try { parseClientFile(JSON.stringify({ client: 'x', ...extra })); } catch (e) { message = (e as Error).message; }
+      expect(message).toMatch(/secrets do not belong in a client file/);
+      expect(message).not.toContain('hush-value');
+    }
+  });
+
+  it('accepts the example file, rules included', async () => {
+    const file = await loadClientFile(fileURLToPath(new URL('../../docs/client-file.example.json', import.meta.url)));
+    expect(() => applyRulesPatch(defaultRules(), clientRulesPatch(file)!, { team: [], hasPack: () => true })).not.toThrow();
   });
 
   it('lists every problem instead of failing on the first', () => {
