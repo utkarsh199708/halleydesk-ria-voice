@@ -158,6 +158,33 @@ export function policyInputs(p: Policy, c: EstimateContext): PolicyInputs {
   return { values, source, why, calls };
 }
 
+/* ---------- speed to lead (RR-221) ----------
+   A customer who arrived minutes ago is rung first: leads added under five minutes ago get
+   +15 points on the estimate, on top of the model, and float to the top of the call queue.
+   The model itself is untouched; this is a business rule applied after it, recorded as its
+   own factor so the screens say why the estimate is higher. */
+export const SPEED_TO_LEAD_WINDOW_MINUTES = 5;
+export const SPEED_TO_LEAD_BONUS_PP = 15;
+
+/** minutes since the policy came onto the list; null when that was never recorded */
+export function leadAgeMinutes(p: Policy, now: Date): number | null {
+  if (!p.addedAt) return null;
+  const t = Date.parse(p.addedAt);
+  if (Number.isNaN(t)) return null;
+  return (now.getTime() - t) / 60000;
+}
+
+/** the speed-to-lead bonus in percentage points: +15 within five minutes of arrival, else 0 */
+export function speedToLeadBonus(p: Policy, now: Date): number {
+  const age = leadAgeMinutes(p, now);
+  return age !== null && age >= 0 && age < SPEED_TO_LEAD_WINDOW_MINUTES ? SPEED_TO_LEAD_BONUS_PP : 0;
+}
+
+/** an estimate with the bonus on it: never above 99%, and never lower than without it */
+function withBonus(prob: number, bonus: number): number {
+  return bonus ? Math.max(prob, Math.min(0.99, prob + bonus / 100)) : prob;
+}
+
 /** The suggested handling: one fixed rule, the same words as the demo. */
 export function suggestedHandling(p: Policy, c: EstimateContext, s: { scored: boolean; reason?: string; bandKey?: string }): Handling {
   const ria = c.rules.agentName || 'Ria';
@@ -191,11 +218,23 @@ export function renewalScore(p: Policy, c: EstimateContext): RenewalScore {
     if (v === null || v === undefined) missing.push({ ...base, why: inp.why[f.key] });
     else factors.push({ ...base, value: factorWords(f.key, v), raw: v, source: inp.source[f.key] ?? 'policy' });
   });
-  const band = bandOf(r.prob, model);
+  /* speed to lead (RR-221): +15 points within five minutes of arrival, capped below certainty */
+  const bonus = speedToLeadBonus(p, c.now);
+  const prob = withBonus(r.prob, bonus);
+  if (bonus) {
+    const age = leadAgeMinutes(p, c.now) ?? 0;
+    factors.push({
+      key: 'speed_to_lead', label: 'New lead, rung within minutes', group: 'timing',
+      effect: prob - r.prob, pp: (prob - r.prob) * 100, direction: 'up',
+      value: age < 1 ? 'Added under a minute ago' : 'Added about ' + Math.max(1, Math.round(age)) + ' minutes ago',
+      raw: Math.round(age * 10) / 10, source: 'policy',
+    });
+  }
+  const band = bandOf(prob, model);
   const top = factors.filter((f) => f.direction !== 'none').sort((a, b) => Math.abs(b.pp) - Math.abs(a.pp)).slice(0, 3);
   const handling = suggestedHandling(p, c, { scored: true, bandKey: band.key });
   const out: RenewalScore = {
-    scored: true, prob: r.prob, pct: Math.round(r.prob * 100), logit: r.logit, band: { key: band.key, label: band.label },
+    scored: true, prob, pct: Math.round(prob * 100), logit: r.logit, band: { key: band.key, label: band.label },
     factors, missing, top, inputs: inp.values, calls: inp.calls, handling, callHelp: null,
   };
   out.callHelp = callHelp(p, c, out);
@@ -209,7 +248,8 @@ export function callHelp(p: Policy, c: EstimateContext, sc: RenewalScore): CallH
   if (noCallReason(p, c.rules, c.now, c.calls.filter((x) => x.policyNo === p.no))) return null;
   if (sc.inputs.call_answered === 1) return { pp: 0, premium: 0, prob: sc.prob, reached: true };
   const alt: ScoreInputs = { ...sc.inputs, call_answered: 1, declined_on_call: 0, calls_attempted: (Number(sc.inputs.calls_attempted) || 0) + 1 };
-  const gain = Math.max(0, scoreInputs(alt, c.model ?? SCORE_MODEL).prob - sc.prob);
+  /* the bonus is on both sides, or it would be counted against what the call adds (RR-221) */
+  const gain = Math.max(0, withBonus(scoreInputs(alt, c.model ?? SCORE_MODEL).prob, speedToLeadBonus(p, c.now)) - sc.prob);
   return { pp: gain * 100, premium: gain * payable(p), prob: sc.prob + gain, reached: false };
 }
 
@@ -236,7 +276,9 @@ export function scoreOrder(policies: readonly Policy[], b: BatchContext): Policy
   const days = (p: Policy): number => daysUntil(b.now, p.expiry);
   const rows = policies.map((p) => { const c = ctxFor(b, p, byNo); const sc = scoreWith(b, p, c); return { p, help: sc.scored ? sc.callHelp : null }; });
   const callable = rows.filter((r) => r.help), rest = rows.filter((r) => !r.help);
-  callable.sort((x, y) => (y.help!.premium - x.help!.premium) || (days(x.p) - days(y.p)));
+  /* speed to lead (RR-221): leads that arrived minutes ago ring first, then the best gain */
+  const freshRank = (p: Policy): number => (speedToLeadBonus(p, b.now) > 0 ? 0 : 1);
+  callable.sort((x, y) => (freshRank(x.p) - freshRank(y.p)) || (y.help!.premium - x.help!.premium) || (days(x.p) - days(y.p)));
   rest.sort((x, y) => days(x.p) - days(y.p));
   return [...callable, ...rest].map((r) => r.p);
 }
