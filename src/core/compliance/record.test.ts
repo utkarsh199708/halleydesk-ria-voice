@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { exportRecord, forgetCustomer, forgetRecord } from './record.js';
+import { eraseRecord, exportRecord, forgetCustomer, forgetRecord } from './record.js';
+import { appendTurn, readProgress } from '../calls/turns.js';
 import { incidentsView } from './incidents.js';
 import { complianceSummary } from './summary.js';
 import { defaultStatus } from './status.js';
@@ -19,6 +20,15 @@ async function setup() {
 }
 
 describe('customer record', () => {
+  it('erasing a customer also removes the transcript of a call still in progress', async () => {
+    const { w, p } = await setup();
+    await appendTurn(w.store, { callId: 'live-1', policyNo: p.no, startedAt: '2026-11-20T10:00:00.000+05:30' },
+      { t: 'line', who: 'cust', text: 'my address is 4 Beach Road' }, '2026-11-20T10:00:05.000+05:30');
+    expect((await forgetCustomer(w.store, p.no)).remove).toContainEqual(expect.objectContaining({ kind: 'callProgress', id: 'live-1' }));
+    await exec(eraseRecord, w.ctx(ADMIN), { policyNo: p.no, confirm: true });
+    expect(await readProgress(w.store, 'live-1')).toBeUndefined();
+  });
+
   it('holds everything about one customer, with masked phone, and logs the export', async () => {
     const { w, p } = await setup();
     const tc = w.ctx(VASANTH);
