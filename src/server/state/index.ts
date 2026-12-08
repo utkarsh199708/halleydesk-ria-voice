@@ -106,6 +106,8 @@ function configOf(rules: Rules, adminName: string) {
     handoverWaitSecs: rules.handoverWaitSecs,
     holdoutPct: rules.holdoutPct,
     money: { brokeragePct: rules.money?.brokeragePct ?? null, costPerMinute: rules.money?.costPerMinute ?? null, pilotFee: rules.money?.pilotFee ?? null },
+    /* the fact sheet (RR-217); rules stored before it existed carry none */
+    facts: { ...(rules.facts ?? { company: '', plans: '', offerTerms: '', neverPromise: '' }) },
     /* a missing setting counts as required (the core's approvalRequired) */
     languages: { enabled: rules.languages.enabled.slice(), default: rules.languages.default, requireApproval: rules.languages.requireApproval !== false },
     /* Stop all calling: every screen shows a bar while it is on */
@@ -130,7 +132,8 @@ const scoreCache = new Map<string, { head: string; sig: string; score: RenewalSc
 function scoreKeeper(rules: Rules, now: Date) {
   const head = istDate(now) + '|' + JSON.stringify(rules);
   return (p: Policy, c: { now: Date; rules: Rules; calls: readonly CallRecord[] }): RenewalScore => {
-    const sig = JSON.stringify(p) + (c.calls.length ? '|' + JSON.stringify(c.calls) : '');
+    /* the minute matters too: the speed-to-lead bonus (RR-221) expires five minutes after arrival */
+    const sig = JSON.stringify(p) + '|' + Math.floor(now.getTime() / 60000) + (c.calls.length ? '|' + JSON.stringify(c.calls) : '');
     const hit = scoreCache.get(p.no);
     if (hit && hit.head === head && hit.sig === sig) return hit.score;
     const score = renewalScore(p, { ...c, now, rules });
