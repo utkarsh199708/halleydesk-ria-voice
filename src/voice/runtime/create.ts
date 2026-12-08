@@ -62,6 +62,9 @@ export function createNativeVoice(config: NativeVoiceConfig, deps: NativeVoiceDe
   });
   const runtime = new NativeVoiceRuntime({
     carrier, voice: deps.voice, stt: deps.stt, nlu: deps.nlu, createDialogue: deps.createDialogue, clock,
+    // the greeting is rendered from a throwaway preview while the phone rings, so its audio is
+    // ready at answer (RR-223); the call's own dialogue is still built only once audio connects
+    previewGreeting: (input) => deps.createDialogue(input).start().say,
     callerId: config.callerId ?? '', maxConcurrentCalls: config.maxConcurrentCalls,
     session: { maxCallMs: maxCallMin * 60_000, ...config.session },
     ...(config.ringSec ? { ringSec: config.ringSec } : {}),
