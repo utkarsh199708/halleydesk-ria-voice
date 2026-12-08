@@ -196,6 +196,24 @@ describe('SarvamSpeechToText', () => {
     expect(wav.sampleRate).toBe(16000);
   });
 
+  it('keeps wideband audio at 16 kHz and telephone audio at 8 kHz unless a rate is asked (RR-231)', async () => {
+    const wideband: { encoding: 'pcm16'; sampleRate: 16000 } = { encoding: 'pcm16', sampleRate: 16000 };
+    const wide = silence(1500, wideband);
+    const one = scriptedFetch([{ status: 200, body: sttEnglish }]);
+    await new SarvamSpeechToText({ apiKey: KEY, fetch: one.fetch }).transcribe(wide, wideband, { langHint: 'en' });
+    const wavWide = readWav(Buffer.from(await (fields(one.calls[0].init).file as Blob).arrayBuffer()));
+    expect(wavWide.sampleRate).toBe(16000);
+    const two = scriptedFetch([{ status: 200, body: sttEnglish }]);
+    await new SarvamSpeechToText({ apiKey: KEY, fetch: two.fetch }).transcribe(utterance, PHONE_AUDIO, { langHint: 'en' });
+    const wavTel = readWav(Buffer.from(await (fields(two.calls[0].init).file as Blob).arrayBuffer()));
+    expect(wavTel.sampleRate).toBe(8000);
+    // an explicitly asked rate still wins both ways
+    const three = scriptedFetch([{ status: 200, body: sttEnglish }]);
+    await new SarvamSpeechToText({ apiKey: KEY, fetch: three.fetch, uploadRate: 8000 }).transcribe(wide, wideband, { langHint: 'en' });
+    const wavPinned = readWav(Buffer.from(await (fields(three.calls[0].init).file as Blob).arrayBuffer()));
+    expect(wavPinned.sampleRate).toBe(8000);
+  });
+
   it('passes keyterms as one JSON field and refuses too many', async () => {
     const { fetch, calls } = scriptedFetch([{ status: 200, body: sttEnglish }]);
     await new SarvamSpeechToText({ apiKey: KEY, fetch, keyterms: ['Insurer A', 'WhatsApp'] }).transcribe(utterance, PHONE_AUDIO, { langHint: 'en' });
