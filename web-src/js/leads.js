@@ -23,7 +23,7 @@ function renderLeads() {
   const total = leads.length;
   const inPlay = leads.filter(l => l.temp === 'hot' || l.temp === 'warm').reduce((s, l) => s + (l.premium || 0), 0);
   const data = LD_LANES.map(([k, name, desc, none]) => {
-    const ls = leads.filter(l => l.temp === k);
+    const ls = ldByScore(leads.filter(l => l.temp === k));
     return { k, name, desc, none, ls, sum: ls.reduce((s, l) => s + (l.premium || 0), 0) };
   });
   const who = S.ui.ldOwner || 'all';
@@ -33,7 +33,7 @@ function renderLeads() {
     : '';
   const mine = !can('seeAll');
   const focusId = document.activeElement && document.activeElement.id;
-  v.innerHTML = '<div class="view-head"><div><h1>Leads</h1><div class="muted">' + (mine ? 'Your customers: ' : '') + total + (total === 1 ? ' lead' : ' leads') + ' this cycle, ' + inr(inPlay) + ' in play. Every call ends here with its outcome, the next step and who owns it. ' + (can('reassign') ? 'Open a card to add a note, change the owner or record a payment.' : 'Open a card to add a note, pause ' + esc(CONFIG.agentVoiceName) + ' or record a complaint.') + '</div></div>' + ownerSel + '</div>' +
+  v.innerHTML = '<div class="view-head"><div><h1>Leads</h1><div class="muted">' + (mine ? 'Your customers: ' : '') + total + (total === 1 ? ' lead' : ' leads') + ' this cycle, ' + inr(inPlay) + ' in play. Every call ends here with its outcome, the next step and who owns it. ' + (can('reassign') ? 'Open a card to add a note, change the owner or record a payment.' : 'Open a card to add a note, pause ' + esc(CONFIG.agentVoiceName) + ' or record a complaint.') + '</div>' + ldReviewLine(leads) + '</div>' + ownerSel + '</div>' +
     '<div class="ld-seg" role="group" aria-label="Choose a lane">' + data.map(d =>
       '<button type="button" class="ld-segb ' + toneClass(laneTone[d.k]) + '" data-lane="' + d.k + '" aria-pressed="' + (d.k === lane) + '" aria-controls="ld-lane-' + d.k + '">' +
       '<span class="ld-segn"><span class="ld-dot" aria-hidden="true"></span>' + d.name + '</span><span class="ld-segc">' + d.ls.length + ', ' + inr(d.sum) + '</span></button>').join('') + '</div>' +
@@ -44,6 +44,63 @@ function renderLeads() {
         (d.ls.length ? d.ls.map(l => leadCard(l, l.id === flash)).join('') : '<div class="empty-note"><b>Nothing here yet.</b> ' + (who !== 'all' ? 'No lead owned by ' + esc(who) + ' is in this lane.' : d.none) + '</div>') +
       '</section>').join('') + '</div>';
   if (focusId === 'ldOwner') { const s = $('#ldOwner'); if (s) s.focus(); }
+}
+/* ---------- Qualification (RR-294 to RR-305): score, outcome, slots with evidence, review, brief, offer, follow-up ---------- */
+function ldScoreOf(l) { const q = l.qualification; return q && q.score ? q.score.score : -1; }
+/* highest lead score first; equal scores keep the newest-first order */
+function ldByScore(ls) { return ls.map((l, i) => ({ l, i })).sort((a, b) => (ldScoreOf(b.l) - ldScoreOf(a.l)) || (a.i - b.i)).map(x => x.l); }
+const LD_SCORE_TONE = { Hot: 'hot', Warm: 'warm', Cold: 'cold' };
+const LD_QOUT_TONE = { QUALIFIED_ADVISOR: 'hot', QUALIFIED_CALLBACK: 'hot', QUALIFIED_LINK_SENT: 'hot', CALLBACK_REQUESTED: 'warm', NOT_QUALIFIED: 'cold', NOT_INTERESTED: 'lost' };
+function ldQualChips(l) {
+  const q = l.qualification; if (!q || !q.score) return '';
+  const o = q.outcome || {};
+  return '<p class="ld-qchips"><span class="pill ld-score ' + toneClass(LD_SCORE_TONE[q.score.label] || 'none') + '" title="Lead score out of 100">Score ' + q.score.score + ', ' + esc(q.score.label) + '</span>' +
+    (o.label ? '<span class="pill ' + toneClass(LD_QOUT_TONE[o.code] || 'none') + '">' + esc(o.label) + '</span>' : '') +
+    (o.reasonLabel ? '<span class="pill p-neutral ld-reason">' + esc(o.reasonLabel) + '</span>' : '') +
+    (l.review && l.review.waiting ? '<span class="pill p-warm">To review</span>' : '') + '</p>';
+}
+function ldPct(c) { return Math.round((Number(c) || 0) * 100) + '%'; }
+function ldSlotValue(v) { return v === true ? 'Yes' : v === false ? 'No' : typeof v === 'number' ? inr(v) : String(v); }
+function ldQualSection(l) {
+  const q = l.qualification; if (!q) return '';
+  const id = esc(l.id);
+  const slots = (l.brief && l.brief.slots) || [];
+  const rows = slots.map(s => {
+    const v = q.slots[s.key];
+    const ev = v && v.evidence && v.evidence.quote ? '<span class="ld-ev">“' + esc(v.evidence.quote) + '”' + (v.evidence.turn ? ' <span class="mono">' + esc(v.evidence.turn) + '</span>' : '') + '</span>' : '';
+    return '<tr><th scope="row">' + esc(s.label) + '</th><td>' + (v ? esc(ldSlotValue(v.value)) : '<span class="ld-unknown">Unknown</span>') + '</td>' +
+      '<td class="fig">' + (v ? ldPct(v.confidence) + (v.low ? ' <span class="pill p-warm">Low</span>' : '') : '') + '</td><td>' + ev + '</td></tr>';
+  }).join('');
+  const reasons = (q.score.reasons || []).map(r => '<li><span class="fig">+' + r.points + '</span> ' + esc(r.text) + '</li>').join('') +
+    (q.score.notInterested ? '<li>Said no to the renewal: held at ' + q.score.score + '</li>' : '') + (q.score.capped ? '<li>Capped at 100</li>' : '');
+  const dis = (q.disagreements || []).map(d => '<li>' + esc(d.key.replace(/_/g, ' ')) + ': call ' + esc(ldSlotValue(d.live)) + ', post-call check ' + esc(ldSlotValue(d.post)) + ' (kept ' + (d.taken === 'post' ? 'the check' : 'the call') + ')</li>').join('');
+  const parts = [];
+  parts.push('<h3 class="ld-h">Qualification</h3>' +
+    '<p class="sub2">' + esc((q.evaluation.reasons || []).join(' ')) + (q.timeToQualifySec != null ? ' Qualified ' + q.timeToQualifySec + ' s into the call.' : '') + '</p>' +
+    '<table class="ld-slots"><thead><tr><th scope="col">Answer</th><th scope="col">Value</th><th scope="col">Sure</th><th scope="col">Said</th></tr></thead><tbody>' + rows + '</tbody></table>' +
+    (reasons ? '<ul class="ld-reasons" aria-label="Why the score">' + reasons + '</ul>' : ''));
+  if (q.reextract) parts.push('<p class="sub2">Post-call check: ' + esc(q.reextract.note) + '</p>');
+  if (dis) parts.push('<ul class="ld-dis" aria-label="Disagreements">' + dis + '</ul>');
+  if (q.review) parts.push('<p class="ld-reviewed">Reviewed by ' + esc(q.review.by) + ' ' + esc(tmWhenLower(q.review.at)) + ': ' + (q.review.decision === 'qualified' ? 'qualified' : 'not qualified') + (q.review.note ? '. ' + esc(q.review.note) : '') + '</p>');
+  else if (l.review && l.review.waiting) parts.push('<div class="ld-review" data-errhost><p class="sub2">' + esc(l.review.why.join('. ')) + '.</p>' +
+    (can('reassign') ? '<button type="button" class="btn btn-sm" data-ldreview="' + id + '" data-decision="qualified">Qualified</button><button type="button" class="btn btn-sm" data-ldreview="' + id + '" data-decision="not_qualified">Not qualified</button>' : '<p class="sub2 ld-quiet">The renewal desk reviews it.</p>') + '</div>');
+  const o = l.offer;
+  if (o && o.action === 'offer_advisor') parts.push('<div class="ld-offer" data-errhost><p class="sub2">Offer ' + esc(o.advisor) + ' as the advisor. Simulated: no phone is dialled.</p>' +
+    '<button type="button" class="btn btn-sm" data-ldoffer="' + id + '" data-accept="1">Customer said yes</button><button type="button" class="btn btn-sm" data-ldoffer="' + id + '" data-accept="0">Customer said no</button></div>');
+  else if (o && o.action === 'offer_callback') parts.push('<p class="sub2">Offer a callback ' + esc(String(o.slot.en).replace(/^T/, 't')) + ': ' + esc(o.why) + '.</p>');
+  const card = S.ui.ldCard && S.ui.ldCard.id === l.id ? S.ui.ldCard.card : null;
+  if (card) parts.push('<div class="ld-connecting" role="status"><b>' + esc(card.title) + '</b> ' + esc(card.text) + '</div>');
+  const b = l.brief;
+  if (b) parts.push('<details class="ld-brief"><summary>Brief for the advisor</summary><div class="ld-brief-b">' + b.lines.map(x => '<p>' + esc(x) + '</p>').join('') +
+    '<p><b>Plan:</b> ' + esc(b.plan) + '</p><p><b>On the call:</b> ' + esc(b.onCall) + '</p></div></details>');
+  const f = l.followUp;
+  if (f) parts.push('<details class="ld-follow"><summary>Follow-up message (preview, not sent)</summary>' +
+    (f.kind ? '<p class="sub2">' + esc(f.channelWord) + ' message:</p><p class="ld-msg">' + esc(f.text) + '</p>' + (f.check && !f.check.ok ? '<p class="ld-err">Not sendable: ' + esc(f.check.problems.join(', ')) + '.</p>' : '') : '<p class="sub2">' + esc(f.why) + '</p>') + '</details>');
+  return '<section class="ld-sec ld-qual" aria-label="Qualification">' + parts.join('') + '</section>';
+}
+function ldReviewLine(leads) {
+  const n = leads.filter(l => l.review && l.review.waiting).length;
+  return n ? '<p class="ld-reviewline pill p-warm">' + n + (n === 1 ? ' qualification waits' : ' qualifications wait') + ' for a person to review</p>' : '';
 }
 /* Owner line: name, then the role; POSP is explained on hover. */
 function ldRole(agent) {
@@ -84,7 +141,7 @@ function leadCard(l, isNew) {
   return '<article class="lead' + (isNew ? ' new' : '') + (open ? ' ld-open' : '') + '" aria-label="' + esc(l.name) + '" data-lead="' + esc(l.id) + '">' +
     '<div class="ld-who"><div class="ld-name">' + esc(l.name) + '</div>' +
     '<div class="ld-veh" title="' + esc(l.vehicle + ', ' + l.reg) + '"><span class="ld-reg mono">' + esc(l.reg) + '</span><span class="ld-vname">' + esc(l.vehicle) + '</span></div></div>' +
-    '<div class="pill badge ' + tone + ' ld-when"><span>' + esc(when) + '</span></div>' + ldFlag(l, p) +
+    '<div class="pill badge ' + tone + ' ld-when"><span>' + esc(when) + '</span></div>' + ldFlag(l, p) + ldQualChips(l) +
     '<div class="ld-body" id="ld-body-' + id + '"><p class="ld-sum-t">' + esc(l.summary) + '</p>' +
     '<p class="ld-next"><span class="ld-next-k">Next</span> <span class="ld-next-t">' + esc(l.next) + '</span>' +
     '<button type="button" class="ld-more" data-ldmore="' + esc(l.id) + '" aria-expanded="' + open + '" aria-controls="ld-body-' + id + '">' + (open ? 'Less' : 'More') + '</button></p>' +
@@ -105,6 +162,8 @@ function ldWork(l, p) {
   const inb = (S.inbound || []).filter(m => m.policyNo && m.policyNo === l.policyNo);
   const hist = (l.history || []).filter(x => x && x.outcome && OUTCOMES[x.outcome]);
   const parts = [];
+  const qs = ldQualSection(l);
+  if (qs) parts.push(qs);
   parts.push('<section class="ld-sec" aria-label="Notes"><h3 class="ld-h">Notes' + (notes.length ? '<span class="ld-hn">' + notes.length + '</span>' : '') + '</h3>' +
     (notes.length || inb.length ? '<ol class="ld-notes">' +
       notes.map(n => '<li><span class="ld-nby">' + esc(n.by) + ', ' + esc(tmWhenLower(n.at)) + '</span><span class="ld-ntx">' + esc(n.text) + '</span></li>').join('') +
@@ -220,6 +279,12 @@ document.addEventListener('click', e => {
   if (d.lddncadd) { S.ui.ldForm = { id: d.lddncadd, kind: 'dncadd' }; ldRerender(d.lddncadd, '[name="note"]'); return; }
   if (d.lddnc) { S.ui.ldForm = { id: d.lddnc, kind: 'dncundo' }; ldRerender(d.lddnc, '[name="reason"]'); return; }
   if (d.ldcancel) { S.ui.ldForm = null; ldRerender(d.ldcancel, '[data-ldmore]'); return; }
+  if (d.ldreview) { cmd('leads.review', { leadId: d.ldreview, decision: d.decision }, { el: t, then: () => ldKeepOpen(d.ldreview), ok: 'Review saved.' }); return; }
+  if (d.ldoffer) {
+    const lid = d.ldoffer;
+    cmd('leads.advisorAnswer', { leadId: lid, accepted: d.accept === '1' }, { el: t, then: r => { S.ui.ldCard = r && r.card ? { id: lid, card: r.card } : null; ldKeepOpen(lid); } });
+    return;
+  }
   if (d.ldnote) { ldNote(d.ldnote, t); return; }
   if (d.ldreassign) { ldReassign(d.ldreassign, t); return; }
   if (d.ldpause) { ldPause(d.ldpause, true, t); return; }

@@ -154,3 +154,26 @@
   #view-leads .ld-tools select{flex:1}
   #view-leads .ld-btns .btn{font-size:var(--t-sm);padding:8px 12px}
 }
+
+/* Qualification on a lead card (RR-294 to RR-305): score and outcome chips, the slots with their evidence,
+   review, the advisor brief and the follow-up preview. Sizes stay readable on a projector. */
+#view-leads .ld-qchips{display:flex;flex-wrap:wrap;gap:4px;margin:2px 0 0}
+#view-leads .ld-qchips .pill{font-size:var(--t-xs)}
+#view-leads .ld-score{font-weight:600;font-variant-numeric:tabular-nums}
+#view-leads .ld-slots{width:100%;border-collapse:collapse;font-size:var(--t-sm);margin:var(--s-1) 0}
+#view-leads .ld-slots th,#view-leads .ld-slots td{text-align:left;padding:3px 6px 3px 0;border-bottom:1px solid var(--line);vertical-align:top}
+#view-leads .ld-slots thead th{font-size:var(--t-xs);color:var(--ink-3);font-weight:500}
+#view-leads .ld-slots tbody th{font-weight:500;color:var(--ink-2)}
+#view-leads .ld-unknown{color:var(--ink-3);font-style:italic}
+#view-leads .ld-ev{color:var(--ink-3);font-size:var(--t-xs)}
+#view-leads .ld-reasons,#view-leads .ld-dis{margin:var(--s-1) 0;padding-left:1.1em;font-size:var(--t-sm);color:var(--ink-2)}
+#view-leads .ld-reasons .fig{display:inline-block;min-width:2.4em;color:var(--ink)}
+#view-leads .ld-review,#view-leads .ld-offer{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-2);margin:var(--s-1) 0}
+#view-leads .ld-review .sub2,#view-leads .ld-offer .sub2{flex-basis:100%;margin:0}
+#view-leads .ld-reviewed{margin:var(--s-1) 0;font-size:var(--t-sm);color:var(--ink)}
+#view-leads .ld-connecting{border:1px solid var(--plum-line);background:var(--surface);border-radius:var(--r);padding:var(--s-2) var(--s-3);font-size:var(--t-md);margin:var(--s-1) 0}
+#view-leads .ld-brief,#view-leads .ld-follow{margin:var(--s-1) 0;font-size:var(--t-sm)}
+#view-leads .ld-brief summary,#view-leads .ld-follow summary{cursor:pointer;font-weight:600;color:var(--ink)}
+#view-leads .ld-brief-b p{margin:4px 0;font-size:var(--t-md);line-height:1.4}
+#view-leads .ld-msg{margin:4px 0;padding:var(--s-2);border-left:3px solid var(--line);white-space:pre-wrap;color:var(--ink-2)}
+#view-leads .ld-reviewline{display:inline-block;margin-top:var(--s-2)}
