@@ -22,6 +22,8 @@ import { createNlu } from '../../voice/nlu/index.js';
 import { audioCacheFor } from './audio.js';
 import { recordedLineSeconds } from './recorded.js';
 import { createVoice } from '../../voice/voice.js';
+import { parseVendorLimits, VendorUsageTracker } from '../../voice/runtime/vendor-usage.js';
+import { failoverChat, failoverTts, guardChat, guardStt, type ResilienceEvent } from '../../voice/runtime/resilience.js';
 import { OpenAiCompatibleChat, SarvamChat, SarvamSpeechToText, SarvamVoice, type BulbulModel } from '../../voice/providers/index.js';
 import type { AppConfig, ServerDeps } from '../contracts.js';
 import type { CallTracker } from '../scheduler/context.js';
@@ -64,12 +66,20 @@ export function buildSimulator(config: AppConfig, log: ServerDeps['log'], calls:
 export function buildNative(config: AppConfig, log: ServerDeps['log']): BuiltVoice {
   const v = config.voice;
   const logger = { debug: (o: object, m: string) => log.debug(o, m), info: (o: object, m: string) => log.info(o, m), warn: (o: object, m: string) => log.warn(o, m), error: (o: object, m: string) => log.error(o, m) };
-  const stt = new SarvamSpeechToText({ apiKey: v.sarvamApiKey, logger });
-  const tts = new SarvamVoice({ apiKey: v.sarvamApiKey, logger, voice: { model: v.ttsModel as BulbulModel, speaker: v.ttsSpeaker, pace: v.ttsPace } });
+  /* RR-325 and RR-326: every service has a time limit with one retry, and a backup behind the same interface;
+     each timeout and switch is logged (names only, no customer data) */
+  const resilience = { onEvent: (e: ResilienceEvent) => log.warn({ service: e.service, event: e.type, ...('from' in e ? { from: e.from, to: e.to, reason: e.reason } : {}) }, 'voice service ' + e.type) };
+  const stt = guardStt(new SarvamSpeechToText({ apiKey: v.sarvamApiKey, logger }), resilience);
+  const mainTts = new SarvamVoice({ apiKey: v.sarvamApiKey, logger, voice: { model: v.ttsModel as BulbulModel, speaker: v.ttsSpeaker, pace: v.ttsPace } });
+  const stockTts = v.ttsBackupSpeaker && v.ttsBackupSpeaker !== v.ttsSpeaker
+    ? new SarvamVoice({ apiKey: v.sarvamApiKey, logger, voice: { model: v.ttsModel as BulbulModel, speaker: v.ttsBackupSpeaker, pace: v.ttsPace } }) : undefined;
+  const tts = stockTts ? failoverTts(mainTts, stockTts, resilience) : mainTts;
   const voice = createVoice({ tts, cache: audioCacheFor(config.dataDir), logger });
-  const model: ChatModel | undefined = v.llm
+  const mainModel: ChatModel | undefined = v.llm
     ? new OpenAiCompatibleChat({ baseUrl: v.llm.baseUrl, apiKey: v.llm.apiKey, model: v.llm.model, auth: 'bearer', logger })
     : v.sarvamApiKey ? new SarvamChat({ apiKey: v.sarvamApiKey, logger }) : undefined;
+  const backupModel = v.llmBackup ? new OpenAiCompatibleChat({ baseUrl: v.llmBackup.baseUrl, apiKey: v.llmBackup.apiKey, model: v.llmBackup.model, auth: 'bearer', logger }) : undefined;
+  const model: ChatModel | undefined = mainModel && guardChat(backupModel ? failoverChat(mainModel, backupModel, resilience) : mainModel, resilience);
   const nlu = createNlu({ ...(model ? { model } : {}), logger });
   const transferTo = v.carrierAccount?.transferTo;
   const native = createNativeVoice({
@@ -88,6 +98,15 @@ export function buildNative(config: AppConfig, log: ServerDeps['log']): BuiltVoi
     // only with a key, so a keyless dev server makes no outside request
     ...(v.sarvamApiKey ? { warm: [{ name: 'sarvam-stt', warm: () => stt.warm() }, { name: 'sarvam-tts', warm: () => tts.warm() }, ...(model && 'warm' in model ? [{ name: 'language-model', warm: () => (model as OpenAiCompatibleChat).warm() }] : [])] } : {}),
     ...(v.recordCalls ? { saveRecording: fileRecordings(config.dataDir) } : {}),
+  });
+  /* RR-331: what each vendor was sent, per month, with our own warning limits (the vendors' dashboards hold the real ones) */
+  const tracker = new VendorUsageTracker({
+    ...(config.dataDir !== ':memory:' ? { file: join(config.dataDir, 'vendor-usage.json') } : {}),
+    limits: parseVendorLimits(v.vendorLimits).limits,
+    onLimit: (s, month) => log.warn({ vendor: s.vendor, unit: s.unit, used: Math.round(s.used), limit: s.max, month }, 'vendor usage is ' + (s.state === 'over' ? 'over' : 'near') + ' the monthly limit set in VENDOR_LIMITS'),
+  });
+  native.runtime.onFinished(async (r) => {
+    await tracker.record(r.usage, { carrier: v.carrier ?? 'unknown', stt: 'sarvam', voice: 'sarvam', ...(model ? { llm: v.llm ? 'llm' : 'sarvam-chat' } : {}) }, new Date(r.endedAt));
   });
   const checks = voiceSelfCheck({
     carrier: v.carrier as CarrierName, carrierAccount: v.carrierAccount, publicUrl: config.publicUrl, callerId: v.callerId,

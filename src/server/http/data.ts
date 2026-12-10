@@ -8,6 +8,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { demoDataRefusal, nonDemoNumbers } from '../demo-data.js';
 import type { AppDeps } from './context.js';
 import { actorOf, sendJson } from './context.js';
 import { HttpRefusal } from './errors.js';
@@ -68,6 +69,14 @@ export function registerDataRoutes(app: FastifyInstance, deps: AppDeps, now: () 
     if (csv.trim() === '') throw new HttpRefusal(400, 'bad_request', 'The file is empty.');
     const name = cleanFileName(fileName, 'customer-list.csv');
     const actor = actorOf(req);
+    // RR-329: a demo or rehearsal server takes made-up or masked numbers only
+    if (config.demoDataOnly) {
+      const found = nonDemoNumbers(csv, config.demoDataOnly.phonePrefixes);
+      if (found.length) {
+        await runner.record(actor, 'import', 'Renewal list ' + name + ' refused: ' + found.length + ' phone numbers outside the demo ranges (DEMO_DATA_ONLY).');
+        throw new HttpRefusal(422, 'demo_data_only', demoDataRefusal(found));
+      }
+    }
 
     const stored: string[] = [];
     const { after } = await runner.runWith('import.load', { csvText: csv, fileName: name }, actor, async (tx, raw) => {
