@@ -21,10 +21,12 @@
     "admin": "tsx tools/admin.ts"
   },
   "dependencies": {
+    "@echogarden/fvad-wasm": "0.2.0",
     "@electric-sql/pglite": "^0.2.17",
     "@fastify/cookie": "^11.0.2",
     "@fastify/static": "^10.1.12",
     "@fastify/websocket": "^11.0.2",
+    "@fluidinference/fluidvad": "0.2.0",
     "fastify": "^5.2.0",
     "jose": "^6.3.0",
     "pg": "^8.13.1",

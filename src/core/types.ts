@@ -484,12 +484,16 @@ export interface CallResult {
   identityConfirmed: boolean;
   /** the alternative quote the customer chose */
   quote: Quote | null;
+  /** true after the customer confirms the read-back of a selected alternative quote */
+  quoteConfirmed?: boolean;
   /** premium agreed on the call (renewal or chosen quote) */
   agreedPremium: number | null;
   /** insurer key of the agreed premium */
   agreedInsurer: string | null;
   /** callback or retry time agreed */
   slot: CallbackSlot | null;
+  /** true only after the customer confirms the callback time Ria read back */
+  slotConfirmed?: boolean;
   /** channel for the payment link */
   channel: Channel | null;
   doNotCall: boolean;
