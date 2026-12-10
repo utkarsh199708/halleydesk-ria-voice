@@ -31,7 +31,7 @@ Speak each of the 30 in `test/readiness/lib/scenarios.ts` into the Live call scr
 
 ## RR-321 Barge-in, room and stability (people and a room)
 
-1. Interrupt Ria 20 times at different points. Use the call timing view: Ria must stop within 300 ms every time. Not measured by any program here.
+1. Interrupt Ria 20 times at different points. Watch and time it (a screen recording of the call, frame by frame, is enough): Ria must stop within 300 ms every time. Not measured by any program here.
 2. Laptop speakers, no headset: a 5 minute call; Ria must not interrupt herself. If she does, use the wired headset (`HEADSET_NOTE`).
 3. The meeting room, with projector audio and people talking: a full call. If it fails, the headset is the fallback; have it in the bag.
 4. 20 back-to-back calls: the program part passes on the loopback carrier (`stability.test.ts`). Repeat 20 on the real carrier or the simulator on the meeting laptop, and check no call is stuck and every transcript is saved.
