@@ -40,6 +40,7 @@ const RV = (function () {
     if (st.cur || !st.q.length) return;
     const it = st.q.shift();
     const a = st.audio || (st.audio = new Audio());
+    dvApplySpeaker();
     a.preload = 'auto';
     let done = false, timer = 0;
     const finish = next => {
@@ -90,5 +91,136 @@ const RV = (function () {
     return '<div class="cl-field cl-f-sound"><label class="lv-toggle"><input type="checkbox" id="clSound"' + (st.on ? ' checked' : '') + '> Play ' + esc(name) + '\'s voice</label>' +
       (note && st.on ? '<span class="cl-sound-note">' + esc(note) + '</span>' : '') + '</div>';
   }
-  return { load, sync, stop, setOn, toggleHtml, available, has, clip, state: st };
+  /* ---------- RR-228 microphone and speaker picker; RR-230 capture settings ----------
+     The browser's own audio I/O. The speaker choice applies to the voice element at once
+     through setSinkId; the microphone choice is kept for capture and verified by the
+     microphone check below. Choices live in this browser only. */
+  const DV = { mic: null, spk: null, list: null, loading: null, note: '', check: '', watching: false };
+  try {
+    DV.mic = localStorage.getItem('hd.mic') || null;
+    DV.spk = localStorage.getItem('hd.spk') || null;
+  } catch (e) { /* choices are not kept on this browser */ }
+  function dvSupported() { try { return !!(navigator.mediaDevices && navigator.mediaDevices.enumerateDevices); } catch (e) { return false; } }
+  function dvRemember() {
+    try {
+      if (DV.mic) localStorage.setItem('hd.mic', DV.mic); else localStorage.removeItem('hd.mic');
+      if (DV.spk) localStorage.setItem('hd.spk', DV.spk); else localStorage.removeItem('hd.spk');
+    } catch (e) { /* choices are not kept on this browser */ }
+  }
+  function dvList() {
+    if (!dvSupported()) return Promise.resolve([]);
+    if (DV.list) return Promise.resolve(DV.list);
+    if (!DV.loading) DV.loading = navigator.mediaDevices.enumerateDevices().then(ds => {
+      DV.list = (ds || []).filter(d => d.deviceId).map((d, i) => ({
+        id: d.deviceId,
+        kind: d.kind,
+        label: d.label || (d.kind === 'audioinput' ? 'Microphone ' + (i + 1) : d.kind === 'audiooutput' ? 'Speaker ' + (i + 1) : 'Device ' + (i + 1)),
+      }));
+      DV.loading = null;
+      // an unplugged choice falls back to the default instead of pointing at nothing. With no ids at all
+      // the browser is only hiding the devices, so the saved choices are kept
+      if (!DV.list.length) return DV.list;
+      if (DV.mic && !DV.list.some(d => d.kind === 'audioinput' && d.id === DV.mic)) { DV.mic = null; DV.note = 'The chosen microphone was unplugged, so the default is used.'; }
+      if (DV.spk && !DV.list.some(d => d.kind === 'audiooutput' && d.id === DV.spk)) { DV.spk = null; DV.note = 'The chosen speaker was unplugged, so the default is used.'; dvApplySpeaker(); }
+      dvRemember();
+      return DV.list;
+    }).catch(() => { DV.loading = null; DV.list = []; return DV.list; });
+    return DV.loading;
+  }
+  function dvWatch() {
+    if (DV.watching || !dvSupported()) return;
+    DV.watching = true;
+    try {
+      navigator.mediaDevices.addEventListener('devicechange', () => { DV.list = null; DV.loading = null; DV.note = ''; void dvList().then(() => repaint()); });
+    } catch (e) { /* this browser never tells: the list stays as it is */ }
+  }
+  /* the chosen speaker on the voice element; a browser without setSinkId keeps its default */
+  function dvApplySpeaker() {
+    const a = st.audio;
+    if (!a || typeof a.setSinkId !== 'function') return;
+    try {
+      const p = a.setSinkId(DV.spk || '');
+      if (p && p.catch) p.catch(() => { DV.note = 'This browser would not switch the speaker, so the default is used.'; repaint(); });
+    } catch (e) { DV.note = 'This browser would not switch the speaker, so the default is used.'; }
+  }
+  /* RR-230: the capture this page asks for — echo cancelled, noise suppressed, gain
+     controlled, one channel. The check below reports which of these the browser applied. */
+  function captureConstraints(deviceId) {
+    const audio = { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 };
+    if (deviceId) audio.deviceId = { exact: deviceId };
+    return { audio };
+  }
+  /* Microphone check: captures a moment with those settings, reports which the browser
+     applied, then lets the microphone go at once. */
+  async function probeMic(deviceId) {
+    const stream = await navigator.mediaDevices.getUserMedia(captureConstraints(deviceId || DV.mic || undefined));
+    try {
+      const track = stream.getAudioTracks()[0];
+      const s = track ? track.getSettings() : {};
+      return { ok: true, applied: { echoCancellation: !!s.echoCancellation, noiseSuppression: !!s.noiseSuppression, autoGainControl: !!s.autoGainControl } };
+    } finally {
+      for (const t of stream.getTracks()) { try { t.stop(); } catch (e) { /* already stopped */ } }
+    }
+  }
+  function dvOptions(devs, current) {
+    return '<option value="">Default</option>' + devs.map(d =>
+      '<option value="' + esc(d.id) + '"' + (d.id && d.id === current ? ' selected' : '') + '>' + esc(d.label) + '</option>').join('');
+  }
+  /* the picker in the Live call set-up row; the names appear once this page may use the
+     microphone (press Check microphone), until then only Default is listed */
+  function devicesHtml() {
+    if (!dvSupported()) return '';
+    dvWatch();
+    const list = DV.list || [];
+    const ins = list.filter(d => d.kind === 'audioinput'), outs = list.filter(d => d.kind === 'audiooutput');
+    if (!DV.list && !DV.loading) { void dvList().then(() => repaint()); }
+    return '<div class="cl-field cl-dev" id="clDev"><span class="cl-lbl" id="clDevLbl">Microphone and speaker</span>' +
+      '<div class="cl-dev"><div class="cl-field"><label for="dvMic">Microphone</label><select id="dvMic">' + dvOptions(ins, DV.mic) + '</select></div>' +
+      '<div class="cl-field"><label for="dvSpk">Speaker</label><select id="dvSpk">' + dvOptions(outs, DV.spk) + '</select></div>' +
+      '<button type="button" class="btn btn-sm" data-dvtest>Check microphone</button></div>' +
+      (DV.check ? '<span class="cl-dev-ok">' + esc(DV.check) + '</span>' : '') +
+      (DV.note ? '<span class="cl-dev-note">' + esc(DV.note) + '</span>' :
+        !list.length ? '<span class="cl-dev-note">Microphone and speaker names appear after this page may use the microphone (press Check microphone).</span>' : '') +
+      '</div>';
+  }
+  if (typeof document !== 'undefined' && document.addEventListener) {
+    document.addEventListener('change', e => {
+      const t = e.target || {};
+      if (t.id === 'dvMic' || t.id === 'dvSpk') {
+        if (t.id === 'dvMic') DV.mic = t.value || null; else DV.spk = t.value || null;
+        DV.note = '';
+        dvRemember();
+        if (t.id === 'dvSpk') dvApplySpeaker();
+        repaint();
+      }
+    });
+    document.addEventListener('click', e => {
+      const t = e.target && e.target.closest ? e.target.closest('[data-dvtest]') : null;
+      if (!t) return;
+      t.disabled = true; DV.check = ''; DV.note = '';
+      probeMic().then(
+        r => {
+          const got = Object.keys(r.applied).filter(k => r.applied[k]);
+          DV.check = got.length === 3 ? 'Microphone works: echo cancellation, noise suppression and auto gain are on.'
+            : got.length ? 'Microphone works. On: ' + got.join(', ') + '. The rest fell back to this browser\u2019s default.'
+            : 'Microphone works, but this browser applied none of the capture settings.';
+        },
+        err => {
+          if (DV.mic && err && err.name === 'OverconstrainedError') {
+            DV.mic = null; dvRemember();
+            DV.note = 'The chosen microphone is not connected, so the default is used. Check again.';
+            return;
+          }
+          DV.note = (err && err.name === 'NotAllowedError' ? 'The microphone is blocked for this page. Allow it in the browser\u2019s site settings, then check again.' : 'The microphone could not be opened' + (err && err.message ? ': ' + err.message : '') + '.');
+        }
+      ).then(() => {
+        if (t.isConnected !== false) t.disabled = false;
+        // the device names appear once the page may use the microphone: ask for the list again
+        DV.list = null; DV.loading = null;
+        return dvList();
+      }).then(() => repaint());
+    });
+  }
+
+  return { load, sync, stop, setOn, toggleHtml, available, has, clip, devicesHtml, captureConstraints, probeMic, state: st };
 })();
