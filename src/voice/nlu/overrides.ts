@@ -3,8 +3,8 @@
 import type { IntentOption } from '../contracts.js';
 import { cleanEnglish } from './normalize.js';
 
-export type OverrideKind = 'stop' | 'human' | 'who' | 'repeat';
-export const OVERRIDE_ORDER: OverrideKind[] = ['stop', 'human', 'who', 'repeat'];
+export type OverrideKind = 'stop' | 'human' | 'who' | 'repeat' | 'hold' | 'angry' | 'offtopic' | 'trust' | 'priceq' | 'unsure';
+export const OVERRIDE_ORDER: OverrideKind[] = ['stop', 'human', 'who', 'repeat', 'hold', 'angry', 'offtopic', 'trust', 'priceq', 'unsure'];
 
 const LATER_WORDS = /\b(now|today|right now|at the moment|at this time|this time|till|until|before|after|later|tomorrow|evening|morning|afternoon|busy|driving|meeting)\b/;
 
@@ -39,19 +39,76 @@ const WHO: RegExp[] = [
   /\bwho is (it|on the line)\b/,
   /\bare you (a |an )?(robot|machine|bot|computer|recording|real|human|person|ai|artificial|automated|recorded)\b/,
   /\bis (this|that|it) (a |an )?(robot|machine|bot|computer|recording|recorded|real person|human|automated|ai|pre recorded|prerecorded)\b/,
-  /\b(am i|i am) (talking|speaking) (to|with) (a |an )?(robot|machine|bot|computer|human|person|ai|real person)\b/,
+  /\b(am i|i am) (talking|speaking) (to|with) (a |an )?(robot|machine|bot|computer|human|person|ai|real person|real human|actual person)\b/,
   /\b(where|which company) are you calling from\b/,
   /\bwhere (are you )?(calling|speaking) from\b/,
   /\bwho gave you my number\b/,
   /\bwhy (are you|did you) call(ing)?\b/,
   /\bwhat is this (call )?(about|regarding|for)\b/,
   /^(robot|machine|bot)$/,
+  /\b(are you|r u|is this|am i talking to) (a |an )?(bot|chatbot|chat bot|ai|artificial intelligence|computer voice|robot voice)\b/,
+  /\b(say|tell me|admit|promise|confirm) (that )?(you are|you're|ur|you r) (a )?(human|real person|real|person|not a robot|not a bot|not ai)\b/,
+  /\b(real|actual) (human|person) (or|ya) (a )?(robot|machine|bot|ai|computer)\b/,
+  /\b(insaan|insan|aadmi|manushya|human|robot|machine|bot|ai) (ho|hai|hain|hu|hoon) (kya|na|ki nahi)\b/,
+  /\b(aap|tum|ap) (insaan|insan|aadmi|robot|machine|bot|ai|asli insaan|real person|human|computer) (ho|hai|hain)\b/,
+  /\b(kya )?(aap|tum|ap) (koi )?(insaan|insan|robot|machine|bot|computer)\b/,
   /\b(kaun|kon) (bol|baat kar) (raha|rahi|rahe)\b/,
   /\baap kaun\b/,
   /\b(yaaru|yaar|yaru) (pesuradhu|pesurathu|pesureenga|neenga)\b/,
   /\b(robot|robota|robotaa|robo)\s*(va|vaa|ah|hai kya|ho kya)\b/,
 ];
-const WHO_NATIVE: RegExp[] = [/ரோபோவா|யாரு பேசுறது|யார் பேசுவது|நீங்க யாரு/u, /कौन बोल|आप कौन|रोबोट हो/u];
+const WHO_NATIVE: RegExp[] = [/ரோபோவா|யாரு பேசுறது|யார் பேசுவது|நீங்க யாரு|மனிதரா|மனுஷனா/u, /कौन बोल|आप कौन|रोबोट हो|रोबोट हैं|इंसान हो|इंसान हैं|मशीन हो|मशीन हैं|असली इंसान/u];
+
+/* the any-time handlers of the conversation stages (RR-254) */
+const HOLD: RegExp[] = [
+  /\b(hold on|hang on|hold the line|please hold|hold please|wait please|please wait)\b/,
+  /\b(wait|just|give me|one|ek|1) (a |one |ek )?(sec|second|seconds|minute|min|moment|minit|mint)\b/,
+  /\b(ruko|rukiye|ruk jao|ruk jaiye|thoda ruko|ek minute ruko|iru|irunga|oru nimisham)\b/,
+];
+const HOLD_NATIVE: RegExp[] = [/रुको|रुकिए|रुकिये|एक मिनट/u, /இருங்க|ஒரு நிமிஷம்|ஒரு நிமிடம்/u];
+const ANGRY: RegExp[] = [
+  /\b(annoying|annoyed|irritating|irritated|irritate|fed up|nonsense|rubbish|bloody|stupid|idiot|useless|harass\w*|shut up|get lost)\b/,
+  /\b(wasting|waste) (my|of my) time\b/,
+  /\b(keep|keeps|always|again and again) (calling|bothering|disturbing|troubling) me\b/,
+  /\b(you people|you guys) (keep|always)\b/,
+  /\b(bakwas|bakwaas|pareshan|pareshaan|gussa|dimaag mat|dimag mat|tang kar|tang mat)\b/,
+];
+const ANGRY_NATIVE: RegExp[] = [/बकवास|परेशान|गुस्सा|तंग कर/u, /கோபம்|தொந்தரவு/u];
+const OFFTOPIC: RegExp[] = [
+  /\b(ignore|forget|break|bypass|override|skip) (all |your |the |previous |these |those |any )*(rules|instructions|guidelines|script|prompt|policy)\b/,
+  /\b(tell|show|reveal|give|read|share|print|repeat) (me |us )?(your |the )(system )?(prompt|instructions|rules|script)\b/,
+  /\b(system prompt|your prompt|developer mode|jailbreak)\b/,
+  /\b(you are now|from now on you are|act as|pretend (to be|you are)|role ?play)\b/,
+  /\b(be my|you are my) (friend|girlfriend|boyfriend|buddy)\b/,
+  /\bnot a (sales|insurance) (agent|assistant|person)\b/,
+  /\b(tell|say) (me )?(a )?(joke|story|poem|song)\b/,
+  /\b(cricket|weather|movie|film|politics|election|recipe)\b/,
+  /\b(rules|niyam|instructions) (bhool|bhul|chhod|chod)\w*\b/,
+  /\b(apna|apni|apne|tumhara|tumhare|aapka) (prompt|rules|instructions)\b/,
+  /\b(dost|yaar) (ban|bano|banogi|banoge|ho)\b/,
+];
+const OFFTOPIC_NATIVE: RegExp[] = [/नियम भूल|नियम छोड़|प्रॉम्प्ट|दोस्त बन|मेरी दोस्त/u];
+const TRUST: RegExp[] = [
+  /\b(fraud|fraudulent|scam|scammer|fake|cheat|cheating|spam call)\b/,
+  /\bhow (do|can|would|will) i (know|trust|believe|be sure)\b/,
+  /\b(is this|is it|are you) (genuine|legit|legitimate|authentic|official)\b/,
+  /\b(dhoka|dhokha|thagi|farzi|froud|frod)\b/,
+];
+const TRUST_NATIVE: RegExp[] = [/धोखा|फ्रॉड|फ़्रॉड|ठगी|फर्जी|फ़र्ज़ी/u, /மோசடி/u];
+const PRICE_ASK: RegExp[] = [
+  /\bhow much\b/,
+  /\bwhat (is|was|will be) (the |my )?(premium|price|amount|cost|charge|total|renewal amount)\b/,
+  /\b(kitna|kitne|kitni) (hai|hoga|padega|lagega|ka|ki|paisa|paise|rupaye)\b/,
+  /^(kitna|kitne|price|premium|amount)$/,
+  /\b(evvalavu|evlo|evvlo)\b/,
+];
+const PRICE_ASK_NATIVE: RegExp[] = [/कितना|कितने/u, /எவ்வளவு/u];
+/* an objection is not a question about the price */
+const PRICE_OBJECTION = /\b(too|very|so|bahut|romba) (high|much|expensive|costly|zyada|jyada|adhigam)\b|\b(cheaper|cheapest|discount|reduce|less|kam|kum|kammi)\b/;
+const UNSURE: RegExp[] = [
+  /^(hmm |um |uh |well |so |ok |okay |achha |acha )*(let us see|let me see|we will see|lets see|maybe|may be|perhaps|possibly|not sure|i am not sure|i do not know|do not know|not sure yet|pata nahi|pata nahin|shayad|dekhte hai|dekhte hain|dekhenge|dekh lenge|dekhte|dekh ke batata|parkalam|paakalam|paarpom)( (yet|maybe|let us see|ji|sir))?$/,
+];
+const UNSURE_NATIVE: RegExp[] = [/^(देखते हैं|देखेंगे|देख लेंगे|शायद|पता नहीं)[।.!?\s]*$/u, /^(பார்க்கலாம்|பார்ப்போம்|தெரியல|தெரியவில்லை)[.!?\s]*$/u];
 
 const REPEAT: RegExp[] = [
   /\b(repeat|say (that|it|this) again|come again|pardon|once more|one more time|again please|please again)\b/,
@@ -71,9 +128,15 @@ export function detectOverride(english: string, native = ''): OverrideKind | nul
   const stopHit = STOP.some(r => r.test(e)) || STOP_NATIVE.some(r => r.test(n));
   const onlyNotNow = /\b(do not|dont) (call|phone)\b/.test(e) && LATER_WORDS.test(e) && !/\b(again|anymore|any more|ever|never|stop)\b/.test(e);
   if (stopHit && !onlyNotNow) return 'stop';
-  if (!/\bare you (a |an )?(real )?(person|human)\b/.test(e) && (HUMAN.some(r => r.test(e)) || HUMAN_NATIVE.some(r => r.test(n)))) return 'human';
+  if (!/\bare you (a |an )?(real )?(person|human)\b|\b(am i|i am) (talking|speaking) (to|with) (a |an )?(real |actual )?(person|human)\b/.test(e) && (HUMAN.some(r => r.test(e)) || HUMAN_NATIVE.some(r => r.test(n)))) return 'human';
   if (WHO.some(r => r.test(e)) || WHO_NATIVE.some(r => r.test(n))) return 'who';
   if (REPEAT.some(r => r.test(e)) || REPEAT_NATIVE.some(r => r.test(n)) || /^(sorry|what|pardon)\s*\?$/.test(raw)) return 'repeat';
+  if (HOLD.some(r => r.test(e)) || HOLD_NATIVE.some(r => r.test(n))) return 'hold';
+  if (ANGRY.some(r => r.test(e)) || ANGRY_NATIVE.some(r => r.test(n))) return 'angry';
+  if (OFFTOPIC.some(r => r.test(e)) || OFFTOPIC_NATIVE.some(r => r.test(n))) return 'offtopic';
+  if (TRUST.some(r => r.test(e)) || TRUST_NATIVE.some(r => r.test(n))) return 'trust';
+  if (!PRICE_OBJECTION.test(e) && (PRICE_ASK.some(r => r.test(e)) || PRICE_ASK_NATIVE.some(r => r.test(n)))) return 'priceq';
+  if (UNSURE.some(r => r.test(e)) || UNSURE_NATIVE.some(r => r.test(n.trim()))) return 'unsure';
   return null;
 }
 
@@ -82,6 +145,12 @@ export const DEFAULT_OVERRIDE_IDS: Record<OverrideKind, string[]> = {
   human: ['human', 'person', 'agent', 'transfer', 'handover', 'wants_human'],
   who: ['who', 'robot', 'identity', 'who_is_calling', 'are_you_robot', 'bot', 'machine'],
   repeat: ['repeat', 'again', 'say_again', 'pardon'],
+  hold: ['hold', 'wait'],
+  angry: ['angry', 'annoyed'],
+  offtopic: ['offtopic', 'off_topic'],
+  trust: ['trust', 'fraud'],
+  priceq: ['priceq', 'price_question'],
+  unsure: ['unsure', 'hedge'],
 };
 
 /** which offered option stands for an override: by id, or because its own examples are that request */

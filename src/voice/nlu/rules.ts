@@ -32,6 +32,9 @@ interface Profile {
   lang?: string;
 }
 
+/** answers that may come with a callback time */
+const HANDLER_KINDS: ReadonlySet<OverrideKind> = new Set(['hold', 'angry', 'offtopic', 'trust', 'priceq', 'unsure']);
+const TIME_CARRIERS = new Set(['later', 'busy', 'family']);
 const YES_IDS = new Set(['yes', 'confirm', 'right', 'ok', 'agree', 'me', 'go']);
 const NO_IDS = new Set(['no', 'decline', 'notint', 'not_interested']);
 const POLARITY = new Set(['#yes', '#no']);
@@ -151,6 +154,9 @@ export function classifyByRules(input: NluInput, overrideIds: Record<OverrideKin
       const missing = new Set(u.tokens.filter(t => t.startsWith('#') && !POLARITY.has(t) && !union.includes(t)));
       score -= Math.min(0.3, 0.12 * missing.size);
     }
+    // the any-time handlers are chosen only by detectOverride above; their examples share words with real
+    // answers ("what is the price?" against "too costly") and must not win on word overlap
+    if (p.override && HANDLER_KINDS.has(p.override) && overrideIds[p.override].includes(p.option.id)) score = Math.min(score, 0.3);
     const data: IntentData = {};
     if (!p.override && pol && p.polarity) {
       if (p.polarity === pol) score = pure ? Math.max(score, 0.75) : score + 0.15;
@@ -228,6 +234,12 @@ export function classifyByRules(input: NluInput, overrideIds: Record<OverrideKin
         break;
       }
       default:
+        // "busy, call me at 6" or "he is out, try after 7": the time comes with the answer, so the script
+        // does not have to ask for it again (RR-259)
+        if (TIME_CARRIERS.has(p.option.id) && heardTime) {
+          const t = resolveTime(heardTime, now);
+          if (t) data.time = t;
+        }
         break;
     }
     // an option that would carry a value but heard none is weaker than it looks

@@ -19,7 +19,7 @@ const spokenSlot = (date: string, h: number, m: number, now: Date): string => {
 export const ta: LangPack = {
   meta: {
     code: 'ta', name: 'Tamil', nativeName: 'தமிழ்', providerCode: 'ta-IN', status: 'reviewed',
-    unreviewed: ['unclear1', 'unclear2', 'silence1', 'silenceEnd', 'reply.notRight', 'reply.otherTime', 'reply.insOther', 'reply.lang', 'endEarly', 'message.reminder'],
+    unreviewed: ['unclear1', 'unclear2', 'silence1', 'silenceEnd', 'reply.notRight', 'reply.otherTime', 'reply.insOther', 'reply.lang', 'endEarly', 'message.reminder', 'aiAgain', 'holdOn', 'sorry', 'offTopic', 'defer', 'clarify', 'trust', 'reply.hold', 'reply.angry', 'reply.offtopic', 'reply.question', 'reply.trust', 'reply.unsure', 'reply.priceq'],
   },
   words: {
     greeting: { morning: 'வணக்கம்', afternoon: 'வணக்கம்', evening: 'வணக்கம்' },
@@ -75,6 +75,13 @@ export const ta: LangPack = {
     silence1: 'மன்னிக்கவும், உங்கள் குரல் கேட்கவில்லை. லைனில் இருக்கிறீர்களா?',
     silenceEnd: 'இன்னும் உங்கள் குரல் கேட்கவில்லை. பிறகு மீண்டும் அழைக்கிறேன். நன்றி. வணக்கம்.',
     endEarly: 'மன்னிக்கவும், இந்த அழைப்பை இப்போது முடிக்க வேண்டியுள்ளது. நாங்கள் மீண்டும் அழைக்கிறோம். நன்றி.',
+    aiAgain: 'ஆமாம், நான் {{agent}}, {{broker}} நிறுவனத்தின் AI உதவியாளர், மனிதர் அல்ல. வேண்டுமென்றால் ஒருவரிடம் இணைக்கிறேன்.',
+    holdOn: 'சரி, நிதானமாக வாருங்கள். நான் லைனில் இருக்கிறேன்.',
+    sorry: 'சிரமத்திற்கு மன்னிக்கவும். வேண்டுமென்றால் இப்போதே ஒருவரிடம் இணைக்கிறேன்.',
+    offTopic: 'மன்னிக்கவும், இந்த அழைப்பில் உங்கள் வாகன காப்பீடு புதுப்பிப்பு பற்றி மட்டுமே உதவ முடியும்.',
+    defer: 'இதற்கான சரியான பதிலை எங்கள் ஆலோசகரிடம் உறுதிசெய்து சொல்கிறோம்.',
+    clarify: 'உறுதிசெய்ய கேட்கிறேன், உங்கள் பதில் ஆமாம் அல்லது இல்லையா?',
+    trust: 'நியாயமான கேள்வி. இந்த அழைப்பில் கார்டு விவரம், OTP, கடவுச்சொல் எதையும் நான் கேட்கமாட்டேன். {{broker}} நிறுவனத்தின் வழக்கமான எண்ணிலும் சரிபார்க்கலாம்.',
   },
   replies: {
     me: { says: 'ஆமாம், நான்தான் பேசுறேன்.' },
@@ -114,6 +121,13 @@ export const ta: LangPack = {
     expsame: { says: 'அடுத்த வருஷம் {{date}} வரைக்கும்.' },
     expskip: { says: 'சரியா தெரியலை.' },
     lang: { says: '{{language}}-ல பேசலாமா?' },
+    hold: { says: 'ஒரு நிமிஷம் இருங்க.' },
+    angry: { says: 'திரும்ப திரும்ப கூப்பிட்டு தொந்தரவு பண்றீங்க, ரொம்ப கோபமா இருக்கு.' },
+    offtopic: { says: 'அதை விடுங்க, ஒரு ஜோக் சொல்லுங்க.' },
+    question: { says: 'இந்த பாலிசில வெள்ள சேதம் கவர் ஆகுமா?' },
+    trust: { says: 'இது மோசடி கால் இல்லைன்னு எப்படி தெரியும்?' },
+    unsure: { says: 'பார்க்கலாம்.' },
+    priceq: { says: 'எவ்வளவு ஆகும்?' },
   },
   messages: {
     payment: 'வணக்கம் {{customer_name}}, இது {{broker_name}}. உங்கள் {{vehicle}} ({{registration_last4}} முடிவு) வாகன காப்பீட்டைப் புதுப்பிக்க பாதுகாப்பான லிங்க்: {{payment_link}}. {{insurer}}, பிரீமியம் ரூ {{premium}}. அழைப்பிலோ சாட்டிலோ கார்டு விவரம், OTP, கடவுச்சொல் நாங்கள் கேட்க மாட்டோம்.',

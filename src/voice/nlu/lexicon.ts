@@ -49,11 +49,17 @@ export const PHRASES: Array<[string, string]> = [
   ['card number', '#card'], ['bank details', '#card'], ['account number', '#card'],
   ['let me think', '#details'], ['think about it', '#details'], ['send me the details', '#details'], ['send details', '#details'],
   ['not interested', '#not #interest'], ['interest illa', '#not #interest'], ['interest nahi', '#not #interest'],
+  ['time nahi', '#later'], ['time nahin', '#later'], ['waqt nahi', '#later'],
+  ['nahi chahiye', '#not #interest'], ['nahin chahiye', '#not #interest'], ['nai chahiye', '#not #interest'], ['mat karo', '#not #interest'],
+  ['nahi karna', '#not #interest'], ['nahin karna', '#not #interest'], ['nahi karwana', '#not #interest'],
   ['text message', '#sms'], ['send a text', '#sms'], ['by text', '#sms'], ['normal message', '#sms'],
 ];
 
 /** patterns too varied for a phrase list */
 export const PATTERNS: Array<[RegExp, string]> = [
+  // a negated renewal is a refusal, not a renewal ("renew nahi karna", "I won't renew")
+  [/\b(renew|renewal|renu|rinew)\s+(nahi|nahin|nai|mat)\b/g, ' #not #interest '],
+  [/\b(do not|not going to|will not|never) (want to |wish to |plan to )?(renew|renewal)\b/g, ' #not #interest '],
   [/\b(do not|does not|no longer|not) (have|own|use|drive) (the|that|this|my|a|any)?\s*(car|bike|vehicle|scooter|two wheeler|motorcycle)\b/g, ' #sold #vehicle '],
   [/\b(car|bike|vehicle|scooter|gaadi|vandi) (is|was|got)?\s*(sold|gone)\b/g, ' #sold #vehicle '],
 ];
@@ -77,6 +83,9 @@ export const WORDS: Record<string, string> = {
   person: '#human', human: '#human', agent: '#human', someone: '#human', somebody: '#human', executive: '#human', representative: '#human', manager: '#human',
   staff: '#human', officer: '#human', advisor: '#human', adviser: '#human', insaan: '#human', aadmi: '#human', aal: '#human', operator: '#human',
   speak: '#speak', speaking: '#speak', talk: '#speak', talking: '#speak', pesanum: '#speak', pesunga: '#speak', pesuren: '#speak', baat: '#speak',
+  // speech-to-text spellings of the same word
+  renu: '#renew', rinew: '#renew', rinue: '#renew', renyu: '#renew', renual: '#renew', renewel: '#renew', rinewal: '#renew',
+  whatsap: '#whatsapp', watsap: '#whatsapp', whatsaap: '#whatsapp', vatsap: '#whatsapp', whatapp: '#whatsapp',
   renew: '#renew', renewal: '#renew', renewed: '#renew', renewing: '#renew', pay: '#renew', payment: '#renew', link: '#renew', proceed: '#renew', pannidalam: '#renew',
   already: '#already', elsewhere: '#already', eppove: '#already', yerkanave: '#already', ergenave: '#already',
   sold: '#sold', sell: '#sold', selling: '#sold',
@@ -115,6 +124,7 @@ export const STOPWORDS = new Set([
   'hai', 'hain', 'ho', 'hoon', 'hu', 'main', 'mein', 'me', 'ka', 'ki', 'ke', 'ko', 'se', 'kar', 'karo', 'karna', 'karni', 'do', 'de', 'na', 'to', 'bhi',
   'nga', 'unga', 'enna', 'ennoda', 'en', 'naan', 'nan', 'neenga', 'ithu', 'adhu', 'antha', 'indha', 'la', 'le', 'ah', 'pa', 'ma', 'da', 'konjam',
   'get', 'got', 'give', 'go', 'going', 'come', 'make', 'it', 'if', 'but', 'as', 'by', 'up', 'out', 'into', 'than', 'too', 'still', 'more', 'much', 'raha', 'rahi', 'rahe', 'itself',
+  'aur', 'bhi', 'pe', 'par', 'wala', 'wali',
   'hello', 'hi', 'hey', 'send', 'sending', 'tell', 'say', 'said', 'know', 'see', 'thing', 'things', 'ok so',
 ]);
 

@@ -39,7 +39,7 @@ describe('the opening', () => {
     expect(t.say[0].personal).toBe(false);
     expect(t.say[1].personal).toBe(true);
     expect(t.bargeIn).toBe(false);
-    expect(ids(t)).toEqual(['me', 'family', 'wrongnum', 'robot', 'human', 'dnc', 'lang:ta']);
+    expect(ids(t)).toEqual(['me', 'family', 'wrongnum', 'robot', 'human', 'dnc', 'hold', 'angry', 'offtopic', 'question', 'trust', 'lang:ta']);
     expect(d.flags()).toMatchObject({ dnc: true, window: true, ai: true, rec: true, id: false, nopay: true });
   });
 
@@ -64,8 +64,10 @@ describe('the opening', () => {
   it('answers "are you a robot?" and asks for the customer again', () => {
     const t = play(dlg(), ['robot']);
     expect(t.say[0].text).toBe('Yes, I\'m Ria, an AI assistant from SSG Insurance Brokers. I can connect you to a person if you like. Am I speaking with Mr. Suresh Raja?');
-    expect(ids(t)).not.toContain('robot');
     expect(ids(t)).toContain('me');
+    // asked again, answered again: the disclosure is truthful every time (RR-269)
+    const again = dlg(); play(again, ['robot']);
+    expect(keys(again.handle('robot'))).toEqual(['robot']);
   });
 
   it('notes the checks made before dialling, and warns when one is missing', () => {
@@ -197,7 +199,7 @@ describe('the rules that are not settings', () => {
     const d = dlg();
     const t = play(d, ['me', 'go', 'renew', 'card']);
     expect(keys(t)).toEqual(['cardStop']);
-    expect(ids(t)).toEqual(['wa', 'sms', 'human', 'dnc', 'lang:ta']);
+    expect(ids(t)).toEqual(['wa', 'sms', 'human', 'dnc', 'robot', 'priceq', 'later', 'hold', 'angry', 'offtopic', 'question', 'trust', 'lang:ta']);
     expect(d.flags().cardRefused).toBe(true);
     expect(d.transcript().some(x => x.text === 'Guardrail: payment details refused on call. Link only.')).toBe(true);
     d.handle('wa');
@@ -237,7 +239,7 @@ describe('the rules that are not settings', () => {
     const p = { ...P('HD-MOT-2026-00101'), quotes: [] };
     const t = play(dlg({ policy: p }), ['me', 'go', 'price']);
     expect(keys(t)).toEqual(['discount']);
-    expect(ids(t)).toEqual(['yes', 'no', 'human', 'dnc', 'lang:ta']);
+    expect(ids(t)).toEqual(['yes', 'no', 'human', 'dnc', 'robot', 'priceq', 'later', 'hold', 'angry', 'offtopic', 'question', 'trust', 'unsure', 'lang:ta']);
   });
 });
 

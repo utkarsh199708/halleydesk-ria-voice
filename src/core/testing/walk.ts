@@ -6,7 +6,10 @@ import type { DialogueInput } from '../types.js';
 import { createDialogue } from '../script/index.js';
 import type { ScriptDialogue } from '../script/index.js';
 
-export interface WalkOpts { maxDepth?: number; withLanguage?: boolean; skip?: (id: string, t: Turn) => boolean }
+export interface WalkOpts { maxDepth?: number; withLanguage?: boolean; withHandlers?: boolean; skip?: (id: string, t: Turn) => boolean }
+
+/** answers of the any-time handlers (RR-254) */
+export const HANDLER_IDS: ReadonlySet<string> = new Set(['robot', 'priceq', 'hold', 'angry', 'offtopic', 'question', 'trust', 'unsure']);
 
 export function walkDialogue(input: DialogueInput, visit: (t: Turn, d: ScriptDialogue, path: string[]) => void, opts: WalkOpts = {}): number {
   const max = opts.maxDepth ?? 12;
@@ -22,6 +25,8 @@ export function walkDialogue(input: DialogueInput, visit: (t: Turn, d: ScriptDia
       if (o.id === 'time') continue;
       if (o.id.startsWith('lang:') && (!opts.withLanguage || path.some(x => x.startsWith('lang:')))) continue;
       if (o.id === 'no' && t.expect.some(x => x.id === 'right')) continue;
+      // any-time handlers come back to the same point: walked only when asked for, once per path
+      if (HANDLER_IDS.has(o.id) && (o.id === 'robot' ? path.includes('robot') : !opts.withHandlers || path.some(x => HANDLER_IDS.has(x)))) continue;
       if (opts.skip?.(o.id, t)) continue;
       run([...path, o.id]);
     }

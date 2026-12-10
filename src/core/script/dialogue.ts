@@ -14,11 +14,19 @@ import { BASE_LANG, getPack, hasPack } from '../langs/index.js';
 import { LINES, type LangPack, type LineKey, type ReplyKey, type Vars } from '../langs/pack.js';
 import { insurerName, renderLine, renderOffer2, renderQuote, replyLabel, replyText, type LineArgs, type LineCtx } from '../langs/render.js';
 import { INTENT_META } from './intents.js';
+import { SlotMemory, type SlotFill, type SlotName } from './slots.js';
+import { STAGES, stageOfPoint, type ConversationStage } from './stages.js';
 
 /** how long Ria waits for an answer before treating it as silence */
 export const LISTEN_MS = 7000;
 /** a little longer when the customer has to think of a time */
 export const LISTEN_TIME_MS = 10000;
+/** how long Ria waits after the customer asked her to hold on */
+export const HOLD_MS = 20000;
+/** the questions that want a yes or a no: an unsure answer there gets one clarifying question (RR-258) */
+const YES_NO = new Set(['goAhead', 'offer', 'advisorAsk', 'sold', 'callbackConfirm']);
+/** points that already ask for a time: "call me later" there is an answer, not a handler */
+const TIME_POINTS = new Set(['callbackTime', 'callbackConfirm', 'advisorTime', 'family']);
 
 type StepKey = LineKey | 'offer2';
 interface Step { key: StepKey; args?: LineArgs }
@@ -31,7 +39,11 @@ interface Opt {
   hint?: string;
   run: (data?: IntentData) => Turn;
 }
-interface Point { name: string; prompt: Step[]; opts: Opt[]; listenMs: number; bargeIn: boolean }
+interface Point {
+  name: string; prompt: Step[]; opts: Opt[]; listenMs: number; bargeIn: boolean;
+  /** the question said again after a handler answered a side question; the last prompt line by default */
+  ask?: Step[];
+}
 /** one call into the engine from outside, kept so a copy of the conversation can be rebuilt for peek() */
 type Op =
   | { op: 'start' }
@@ -70,6 +82,8 @@ class ScriptDialogue implements Dialogue {
   private readonly f: CallFlags;
   private readonly breaches: string[] = [];
   private point: Point | null = null;
+  /** the point as its step defined it, before the any-time handlers were added */
+  private basePoint: Point | null = null;
   private stageNow: Stage = 'dialing';
   private spoken = 0;
   private unclearN = 0;
@@ -80,6 +94,14 @@ class ScriptDialogue implements Dialogue {
   private readonly history: Op[] = [];
   /** the steps of the lines said in the latest turn, to render them again in English */
   private lastSaid: Step[] = [];
+  /** what the call has learned, by slot, with the customer turn it came in (RR-257, RR-259) */
+  private readonly mem = new SlotMemory();
+  /** customer turns so far (answers, unclear answers and silences) */
+  private turnNo = 0;
+  /** the conversation stage of the latest turn and how many turns Ria has taken in it (RR-254) */
+  private planStage: ConversationStage | null = null;
+  private planTurns = 0;
+  private unsureN = 0;
   private readonly r = {
     identityConfirmed: false, quote: null as Quote | null, quoteConfirmed: false, slot: null as CallbackSlot | null, slotConfirmed: false, channel: null as Channel | null,
     doNotCall: false, humanAsked: false, handover: null as CallResult['handover'], objection: false, detailsRequested: false,
@@ -101,6 +123,15 @@ class ScriptDialogue implements Dialogue {
 
   /** where the call is (for the Live call screen) */
   get stage(): Stage { return this.done ? 'CALL_ENDED' : this.stageNow; }
+
+  /** the stage as the voice-agent specification names it (RR-254) */
+  get conversationStage(): ConversationStage { return this.done || !this.point ? 'CLOSE' : stageOfPoint(this.point.name); }
+
+  /** every slot filled so far, with the customer turn it came in */
+  slots(): Partial<Record<SlotName, SlotFill>> { return this.mem.all(); }
+
+  /** slot values that were refused, with the reason */
+  rejectedSlots(): Array<{ name: string; value: unknown; error: string; turn: number }> { return this.mem.rejected.map(r => ({ ...r })); }
 
   /* ---------- Dialogue ---------- */
   start(): Turn {
@@ -200,6 +231,7 @@ class ScriptDialogue implements Dialogue {
     const p = this.live();
     const opt = this.resolve(p, intentId, data);
     if (!opt) return this.doUnclear(data?.text);
+    this.turnNo++;
     this.heard(opt, data);
     return opt.run(data);
   }
@@ -222,6 +254,7 @@ class ScriptDialogue implements Dialogue {
   private doUnclear(heard?: string): Turn {
     const p = this.live();
     if (heard) this.log.push({ t: 'line', who: 'cust', text: heard, heard: 'Not understood', lang: this.lang });
+    this.turnNo++;
     // something was said, even if it matched nothing: a later silence is a dropped call, not a missed one
     this.customerSpoke = true;
     this.silenceN = 0;
@@ -233,8 +266,9 @@ class ScriptDialogue implements Dialogue {
 
   private doSilence(): Turn {
     const p = this.live();
+    this.turnNo++;
     this.silenceN++;
-    if (this.silenceN <= 2) return this.turn([{ key: 'silence1' }], p);
+    if (this.silenceN <= 2) return this.turn([{ key: 'silence1' }], p, true);
     this.note('No response from the customer', 'warn');
     return this.end([{ key: 'silenceEnd' }], this.customerSpoke ? 'call_failed' : 'no_answer_voicemail');
   }
@@ -260,6 +294,7 @@ class ScriptDialogue implements Dialogue {
     if (!this.allowed.includes(l) || !hasPack(l)) return false;
     if (l === this.lang) return true;
     this.lang = l;
+    this.remember('language', l);
     this.pack = getPack(l);
     if (!this.langsUsed.includes(l)) this.langsUsed.push(l);
     this.note('Language changed to ' + this.pack.meta.name, 'good');
@@ -313,30 +348,32 @@ class ScriptDialogue implements Dialogue {
   private identityOpts(withRobot: boolean): Opt[] {
     const o: Opt[] = [
       { id: 'me', reply: 'me', run: () => this.confirmed() },
-      { id: 'family', reply: 'family', vars: () => ({ first: this.c.policy.first }), run: () => this.family() },
-      { id: 'wrongnum', reply: 'wrongnum', run: () => { this.stageNow = 'WRONG_PERSON_UNAVAILABLE'; return this.end([{ key: 'wrongNum' }], 'wrong_person'); } },
+      { id: 'family', reply: 'family', vars: () => ({ first: this.c.policy.first }), run: d => this.family(d) },
+      { id: 'wrongnum', reply: 'wrongnum', run: () => { this.remember('identity', 'wrong_number'); this.stageNow = 'WRONG_PERSON_UNAVAILABLE'; return this.end([{ key: 'wrongNum' }], 'wrong_person'); } },
     ];
-    if (withRobot) o.push({ id: 'robot', reply: 'robot', run: () => this.enter({ name: 'identityAgain', prompt: [{ key: 'robot' }], opts: this.identityOpts(false), listenMs: LISTEN_MS, bargeIn: true }) });
+    // asked again after the answer, it is answered again: the disclosure is truthful every time (RR-269)
+    if (withRobot) o.push({ id: 'robot', reply: 'robot', run: () => this.enter({ name: 'identityAgain', prompt: [{ key: 'robot' }], opts: this.identityOpts(true), listenMs: LISTEN_MS, bargeIn: true }) });
     return o;
   }
 
   private confirmed(): Turn {
     this.r.identityConfirmed = true; this.f.id = true;
+    this.remember('identity', 'confirmed');
     const line: LineKey = this.input.reason === 'callback' ? 'confirmedCallback' : 'confirmed';
     return this.enter({ name: 'goAhead', prompt: [{ key: line }], listenMs: LISTEN_MS, bargeIn: true, opts: [
-      { id: 'go', reply: 'go', run: () => this.offer() },
-      { id: 'busy', reply: 'busy', run: () => this.later() },
+      { id: 'go', reply: 'go', run: () => { this.remember('has_minute', 'yes'); return this.offer(); } },
+      { id: 'busy', reply: 'busy', run: d => { this.remember('has_minute', 'no'); this.remember('objection', 'busy'); return this.later(d); } },
     ] });
   }
 
   private offer(): Turn {
     this.stageNow = 'RENEWAL_OFFER';
-    return this.enter({ name: 'offer', prompt: [{ key: 'offer1' }, { key: 'offer2' }], listenMs: LISTEN_MS, bargeIn: true, opts: [
-      { id: 'renew', reply: 'renew', run: () => this.renew() },
-      { id: 'price', reply: 'price', run: () => this.price() },
-      { id: 'later', reply: 'later', run: () => this.later() },
-      { id: 'elsewhere', reply: 'elsewhere', run: () => this.elsewhere() },
-      { id: 'sold', reply: 'sold', run: () => this.sold() },
+    return this.enter({ name: 'offer', prompt: [{ key: 'offer1' }, { key: 'offer2' }], ask: [{ key: 'offer2Ask' }], listenMs: LISTEN_MS, bargeIn: true, opts: [
+      { id: 'renew', reply: 'renew', run: d => { this.channelIn(d?.text); return this.renew(); } },
+      { id: 'price', reply: 'price', run: () => { this.remember('objection', 'price'); return this.price(); } },
+      { id: 'later', reply: 'later', run: d => this.later(d) },
+      { id: 'elsewhere', reply: 'elsewhere', run: () => { this.remember('objection', 'already_renewed'); return this.elsewhere(); } },
+      { id: 'sold', reply: 'sold', run: () => { this.remember('objection', 'sold'); return this.sold(); } },
       { id: 'notint', reply: 'notint', run: () => this.notInterested() },
     ] });
   }
@@ -344,6 +381,7 @@ class ScriptDialogue implements Dialogue {
   private renew(): Turn {
     this.stageNow = 'RENEW_NOW';
     this.r.quote = null;
+    this.remember('wants_renewal', 'yes');
     return this.enter({ name: 'channel', prompt: [{ key: 'renew1' }, { key: 'renew2' }], listenMs: LISTEN_MS, bargeIn: true, opts: this.channelOpts(true) });
   }
 
@@ -366,6 +404,7 @@ class ScriptDialogue implements Dialogue {
     const ch: Channel = channel === 'whatsapp' && !this.c.policy.wa ? 'sms' : channel;
     if (!this.c.policy.wa) this.note('No WhatsApp consent on file: link goes by SMS.', 'warn');
     this.r.channel = ch;
+    this.remember('channel', ch);
     const q = this.r.quote;
     this.note('Payment link requested for ' + (q ? 'option ' + q.id.replace(/^Q/, '') : 'the renewal') + ' by ' + (ch === 'sms' ? 'SMS' : 'WhatsApp'), 'good');
     return this.end([{ key: 'linkDone' }], q ? 'alternative_quote_chosen' : 'renewal_agreed');
@@ -391,6 +430,8 @@ class ScriptDialogue implements Dialogue {
   private pickQuote(i: number): Turn {
     const q = this.c.policy.quotes[i];
     this.r.quote = q;
+    this.remember('wants_renewal', 'yes');
+    this.remember('quote', i + 1);
     this.r.quoteConfirmed = false;
     return this.enter({ name: 'quoteOk', prompt: [{ key: 'quoteChosen', args: { quote: q, quoteIndex: i } }], listenMs: LISTEN_MS, bargeIn: true, opts: [
       { id: 'ok', reply: 'ok', run: () => { this.r.quoteConfirmed = true; return this.link(this.c.policy.wa ? 'whatsapp' : 'sms'); } },
@@ -400,15 +441,24 @@ class ScriptDialogue implements Dialogue {
 
   private discount(): Turn {
     this.r.discountAsked = true; this.f.discountRefused = true;
+    this.remember('objection', 'discount');
     return this.enter({ name: 'advisorAsk', prompt: [{ key: 'discount' }], listenMs: LISTEN_MS, bargeIn: true, opts: [
-      { id: 'yes', reply: 'yesAdvisor', hint: 'Agrees to a call from an advisor', run: () => this.askSlot('advisorTime', 'askTime', s => this.end([{ key: 'advisorBooked', args: { slot: s } }], 'human_followup_needed')) },
-      { id: 'no', reply: 'noThanks', hint: 'Does not want a call from an advisor', run: () => this.notInterested() },
+      { id: 'yes', reply: 'yesAdvisor', hint: 'Agrees to a call from an advisor', run: () => { this.remember('advisor_call', 'yes'); return this.askSlot('advisorTime', 'askTime', s => this.end([{ key: 'advisorBooked', args: { slot: s } }], 'human_followup_needed')); } },
+      { id: 'no', reply: 'noThanks', hint: 'Does not want a call from an advisor', run: () => { this.remember('advisor_call', 'no'); return this.notInterested(); } },
     ] });
   }
 
-  private later(): Turn {
+  /** a callback; a time said in the same answer ("busy, call me at 6") is not asked for again (RR-259) */
+  private later(data?: IntentData): Turn {
     this.stageNow = 'CALL_BACK_LATER';
+    const given = data?.time ? slotFromTime(this.c.now, String(data.time), this.c.rules) : null;
+    if (given) { this.pickSlot(given); return this.confirmCallback(given); }
     return this.askCallback('later1');
+  }
+
+  private pickSlot(s: CallbackSlot): void {
+    this.r.slot = s;
+    this.remember('callback_time', s.at);
   }
 
   /** asks for a callback time, repeats it back, confirms */
@@ -421,8 +471,9 @@ class ScriptDialogue implements Dialogue {
       { id: 'right', reply: 'right', run: () => { this.r.slotConfirmed = true; return this.end([{ key: 'laterClose' }], 'callback_requested'); } },
       { id: 'no', reply: 'notRight', hint: 'The time Ria repeated is not right; wants another time', run: d => {
         const corrected = d?.time ? slotFromTime(this.c.now, String(d.time), this.c.rules) : null;
-        if (corrected) { this.r.slot = corrected; this.r.slotConfirmed = false; return this.confirmCallback(corrected); }
+        if (corrected) { this.pickSlot(corrected); this.r.slotConfirmed = false; return this.confirmCallback(corrected); }
         this.r.slot = null; this.r.slotConfirmed = false;
+        this.mem.clear('callback_time');
         return this.askCallback('later1');
       } },
     ] });
@@ -430,13 +481,13 @@ class ScriptDialogue implements Dialogue {
 
   /** offers the callback slots and any other time inside calling hours */
   private askSlot(name: string, line: LineKey, then: (s: CallbackSlot) => Turn): Turn {
-    const pick = (s: CallbackSlot): Turn => { this.r.slot = s; return then(s); };
+    const pick = (s: CallbackSlot): Turn => { this.pickSlot(s); return then(s); };
     const opts: Opt[] = this.input.slots.map((s, i) => ({
       id: 'slot' + i, reply: 'slot' as const, hint: 'Chooses ' + this.enPack.grammar.slotLabel(s, this.c.now),
       vars: (pack: LangPack) => ({ slot: pack.grammar.slotLabel(s, this.c.now) }), takes: 'callback_slot' as const, run: () => pick(s),
     }));
     opts.push({ id: 'time', reply: 'otherTime', takes: 'time', run: d => pick(slotFromTime(this.c.now, String(d?.time), this.c.rules) as CallbackSlot) });
-    return this.enter({ name, prompt: [{ key: line }], opts, listenMs: LISTEN_TIME_MS, bargeIn: true });
+    return this.enter({ name, prompt: [{ key: line }], ask: [{ key: 'askTime' }], opts, listenMs: LISTEN_TIME_MS, bargeIn: true });
   }
 
   private elsewhere(): Turn {
@@ -453,6 +504,7 @@ class ScriptDialogue implements Dialogue {
 
   private elseExpiry(ins: string | null): Turn {
     this.r.elseIns = ins;
+    if (ins) this.remember('renewed_with', ins);
     const ny = addYears(this.c.policy.expiry, 1);
     const close = (exp: string | null): Turn => { this.r.elseExp = exp; return this.end([{ key: 'elseClose' }], 'already_renewed_elsewhere'); };
     return this.enter({ name: 'elseExp', prompt: [{ key: 'else2' }], listenMs: LISTEN_MS, bargeIn: true, opts: [
@@ -464,27 +516,34 @@ class ScriptDialogue implements Dialogue {
   private sold(): Turn {
     this.stageNow = 'VEHICLE_SOLD';
     return this.enter({ name: 'sold', prompt: [{ key: 'sold1' }], listenMs: LISTEN_MS, bargeIn: true, opts: [
-      { id: 'yes', reply: 'yesNewVehicle', hint: 'Wants a call about insurance for another vehicle', run: () => { this.r.newVehicle = true; return this.end([{ key: 'soldYes' }], 'vehicle_sold'); } },
-      { id: 'no', reply: 'noThanks', hint: 'Does not want a call about another vehicle', run: () => { this.r.newVehicle = false; return this.end([{ key: 'soldNo' }], 'vehicle_sold'); } },
+      { id: 'yes', reply: 'yesNewVehicle', hint: 'Wants a call about insurance for another vehicle', run: () => { this.r.newVehicle = true; this.remember('new_vehicle', 'yes'); return this.end([{ key: 'soldYes' }], 'vehicle_sold'); } },
+      { id: 'no', reply: 'noThanks', hint: 'Does not want a call about another vehicle', run: () => { this.r.newVehicle = false; this.remember('new_vehicle', 'no'); return this.end([{ key: 'soldNo' }], 'vehicle_sold'); } },
     ] });
   }
 
   private notInterested(): Turn {
     this.stageNow = 'NOT_INTERESTED';
+    this.remember('wants_renewal', 'no');
+    if (!this.mem.has('objection')) this.remember('objection', 'not_interested');
     return this.end([{ key: 'notInt' }], 'not_interested');
   }
 
   private doNotCall(): Turn {
     this.stageNow = 'NOT_INTERESTED';
     this.r.doNotCall = true;
+    this.remember('do_not_call', 'yes');
     return this.end([{ key: 'dnc' }], 'do_not_call_requested');
   }
 
-  private family(): Turn {
+  private family(data?: IntentData): Turn {
     this.stageNow = 'WRONG_PERSON_UNAVAILABLE';
+    this.remember('identity', 'family');
     this.note('Identity not confirmed: no policy details will be shared.', 'warn');
     const [ev, mo] = this.input.unavailableSlots?.length ? this.input.unavailableSlots : [eveningSlot(this.c.now, this.c.rules), morningSlot(this.c.now, this.c.rules)];
-    const close = (s: CallbackSlot): Turn => { this.r.slot = s; return this.end([{ key: 'unavailClose', args: { slot: s } }], 'person_unavailable'); };
+    const close = (s: CallbackSlot): Turn => { this.pickSlot(s); return this.end([{ key: 'unavailClose', args: { slot: s } }], 'person_unavailable'); };
+    // "he is out, call after 7": the time is already given, so it is not asked for (RR-259)
+    const given = data?.time ? slotFromTime(this.c.now, String(data.time), this.c.rules) : null;
+    if (given) return close(given);
     const opts: Opt[] = [{ id: 'eve', reply: 'eve', run: () => close(ev) }];
     if (mo) opts.push({ id: 'mor', reply: 'mor', run: () => close(mo) });
     opts.push({ id: 'time', reply: 'otherTime', takes: 'time', run: d => close(slotFromTime(this.c.now, String(d?.time), this.c.rules) as CallbackSlot) });
@@ -504,8 +563,23 @@ class ScriptDialogue implements Dialogue {
   /* ---------- Answers available everywhere ---------- */
   private globals(p: Point): Opt[] {
     const g: Opt[] = [];
-    if (!p.opts.some(o => o.id === 'human')) g.push({ id: 'human', reply: 'human', run: () => this.toPerson('asked') });
-    if (!p.opts.some(o => o.id === 'dnc')) g.push({ id: 'dnc', reply: 'dnc', run: () => this.doNotCall() });
+    const has = (id: string): boolean => p.opts.some(o => o.id === id);
+    if (!has('human')) g.push({ id: 'human', reply: 'human', run: () => this.toPerson('asked') });
+    if (!has('dnc')) g.push({ id: 'dnc', reply: 'dnc', run: () => this.doNotCall() });
+    /* any-time handlers (RR-254): each answers and comes back to the question of this point */
+    if (!has('robot')) g.push({ id: 'robot', reply: 'robot', run: () => this.aside([{ key: 'aiAgain' }]) });
+    if (this.r.identityConfirmed && !this.r.quote && !has('priceq') && !['quotes', 'quoteOk', 'family'].includes(p.name) && this.c.policy.renewal > 0) {
+      g.push({ id: 'priceq', reply: 'priceq', run: () => this.aside([{ key: 'offer2Premium' }]) });
+    }
+    if (this.r.identityConfirmed && !has('later') && !has('busy') && !TIME_POINTS.has(p.name)) {
+      g.push({ id: 'later', reply: 'later', run: d => { this.remember('objection', 'busy'); return this.later(d); } });
+    }
+    g.push({ id: 'hold', reply: 'hold', run: () => this.holdOn() });
+    g.push({ id: 'angry', reply: 'angry', run: () => this.aside([{ key: 'sorry' }]) });
+    g.push({ id: 'offtopic', reply: 'offtopic', run: () => this.aside([{ key: 'offTopic' }]) });
+    g.push({ id: 'question', reply: 'question', run: () => this.aside([{ key: 'defer' }]) });
+    g.push({ id: 'trust', reply: 'trust', run: () => { this.remember('objection', 'trust'); return this.aside([{ key: 'trust' }]); } });
+    if (YES_NO.has(p.name)) g.push({ id: 'unsure', reply: 'unsure', run: () => this.unsure() });
     for (const l of this.allowed) {
       if (l === this.lang) continue;
       const target = getPack(l);
@@ -520,19 +594,66 @@ class ScriptDialogue implements Dialogue {
     const p = this.live();
     if (!this.doSetLang(l)) return this.doUnclear();
     // the same question again, in the new language
-    return this.enter({ ...p, opts: p.opts.filter(o => !o.id.startsWith('lang:') && o.id !== 'human' && o.id !== 'dnc') }, true);
+    return this.enter({ ...p, opts: p.opts.filter(o => !this.isGlobal(o.id)) }, true);
+  }
+
+  /** options globals() adds; a point re-entered gets them fresh */
+  private isGlobal(id: string): boolean {
+    return id.startsWith('lang:') || ['human', 'dnc', 'robot', 'priceq', 'later', 'hold', 'angry', 'offtopic', 'question', 'trust', 'unsure'].includes(id)
+      && !this.basePoint?.opts.some(o => o.id === id);
+  }
+
+  /** a handler's answer, then the question of the same point again; the answers on offer stay the same */
+  private aside(lines: Step[], ask?: Step[]): Turn {
+    const p = this.live();
+    return this.turn([...lines, ...(ask ?? p.ask ?? p.prompt.slice(-1))], p);
+  }
+
+  private holdOn(): Turn {
+    const p = this.live();
+    return this.turn([{ key: 'holdOn' }], { ...p, listenMs: Math.max(p.listenMs, HOLD_MS) });
+  }
+
+  /** "dekhte hain" to a yes-or-no question: asked once whether it is a yes or a no; nothing is filled (RR-258) */
+  private unsure(): Turn {
+    const p = this.live();
+    this.unsureN++;
+    if (this.unsureN > 1) { this.unclearN++; if (this.unclearN > 1) return this.toPerson('unclear'); return this.turn([{ key: 'unclear1' }], p); }
+    return this.turn([{ key: 'clarify' }], p);
+  }
+
+  private remember(name: SlotName, value: string | number): void { this.mem.set(name, value, this.turnNo); }
+
+  /** "yes, send it on WhatsApp": a channel named with the answer is kept. The channel question is still
+      asked, because the same line tells the customer never to share card details, OTP or passwords. */
+  private channelIn(text?: string): void {
+    if (!text) return;
+    const t = text.toLowerCase();
+    if (/\b(sms|text message|एसएमएस)\b/u.test(t)) this.remember('channel', 'sms');
+    else if (/whats ?app|whatsap|watsap|व्हाट्सएप|व्हाट्सऐप|வாட்ஸ்அப்/u.test(t)) this.remember('channel', 'whatsapp');
   }
 
   /* ---------- Turns ---------- */
   private enter(p: Point, again = false): Turn {
     const point: Point = { ...p, opts: [...p.opts] };
+    this.basePoint = again && this.basePoint?.name === p.name ? this.basePoint : p;
     point.opts.push(...this.globals(point));
-    if (!again || this.point?.name !== point.name) { this.unclearN = 0; this.silenceN = 0; }
+    if (!again || this.point?.name !== point.name) { this.unclearN = 0; this.silenceN = 0; this.unsureN = 0; }
     this.point = point;
     return this.turn(point.prompt, point);
   }
 
-  private turn(steps: Step[], p: Point): Turn {
+  /** Every turn Ria takes while the call is live counts against its stage's limit (RR-254). Past the limit
+      the conversation is not going anywhere: a person takes over, or a silent call ends. */
+  private turn(steps: Step[], p: Point, silent = false): Turn {
+    const st = stageOfPoint(p.name);
+    if (st !== this.planStage) { this.planStage = st; this.planTurns = 0; }
+    this.planTurns++;
+    if (this.planTurns > STAGES[st].maxTurns) {
+      this.note('Turn limit of the ' + st + ' stage reached (' + STAGES[st].maxTurns + ')', 'warn');
+      if (silent) return this.end([{ key: 'silenceEnd' }], this.customerSpoke ? 'call_failed' : 'no_answer_voicemail');
+      return this.toPerson('unclear');
+    }
     return { say: this.say(steps), expect: p.opts.map(o => this.option(o)), listenMs: p.listenMs, bargeIn: p.bargeIn };
   }
 
@@ -571,7 +692,7 @@ class ScriptDialogue implements Dialogue {
   private say(steps: Step[]): SpokenLine[] {
     const out: SpokenLine[] = [];
     const said: Step[] = [];
-    for (const s of steps) {
+    for (let s of steps) {
       const key = s.key;
       const info = key === 'offer2' ? LINES.offer2Premium : LINES[key];
       const first = this.spoken === 0;
@@ -580,7 +701,18 @@ class ScriptDialogue implements Dialogue {
       if (key === 'open2') this.f.rec = true;
       if (info.personal && !this.f.rec) { this.breach('Personal detail before the recording notice ("' + key + '")'); continue; }
       if (info.detail && !this.r.identityConfirmed) { this.breach('Policy detail before the identity check ("' + key + '")'); continue; }
-      const line = this.render(this.pack, s);
+      let line: SpokenLine;
+      try {
+        line = this.render(this.pack, s);
+        // a value that is missing from the call data shows up as these words: never said aloud
+        if (/\b(undefined|NaN|null)\b/.test(line.text)) throw new Error('a value is missing');
+      } catch (e) {
+        // a template with a missing value is never said half filled: the safe line goes instead (RR-266)
+        this.breach('Line "' + key + '" could not be filled (' + (e as Error).message + '); the safe line was said instead');
+        if (first) continue;
+        line = renderLine(this.pack, 'defer', this.c);
+        s = { key: 'defer' };
+      }
       if (first) this.f.ai = true;
       this.spoken++;
       this.log.push({ t: 'line', who: 'agent', text: line.text, lang: line.lang, key: line.key });

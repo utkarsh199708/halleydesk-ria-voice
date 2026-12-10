@@ -11,7 +11,7 @@ const dayOf = (date: string): number => new Date(date + 'T00:00:00Z').getUTCDay(
 export const en: LangPack = {
   meta: {
     code: 'en', name: 'English', nativeName: 'English', providerCode: 'en-IN', status: 'reviewed',
-    unreviewed: ['unclear1', 'unclear2', 'silence1', 'silenceEnd', 'reply.notRight', 'reply.otherTime', 'reply.insOther', 'reply.lang', 'endEarly', 'message.reminder'],
+    unreviewed: ['unclear1', 'unclear2', 'silence1', 'silenceEnd', 'reply.notRight', 'reply.otherTime', 'reply.insOther', 'reply.lang', 'endEarly', 'message.reminder', 'aiAgain', 'holdOn', 'sorry', 'offTopic', 'defer', 'clarify', 'trust', 'reply.hold', 'reply.angry', 'reply.offtopic', 'reply.question', 'reply.trust', 'reply.unsure', 'reply.priceq'],
   },
   words: {
     greeting: { morning: 'Good morning', afternoon: 'Good afternoon', evening: 'Good evening' },
@@ -67,6 +67,13 @@ export const en: LangPack = {
     silence1: 'Sorry, I can\'t hear you. Are you still there?',
     silenceEnd: 'I still can\'t hear you, so I\'ll call again later. Thank you. Goodbye.',
     endEarly: 'I\'m sorry, I have to end this call now. We will call you again. Thank you.',
+    aiAgain: 'Yes, I\'m {{agent}}, an AI assistant from {{broker}}, not a person. I can connect you to a person if you like.',
+    holdOn: 'Sure, take your time. I\'m on the line.',
+    sorry: 'I\'m sorry about that. If you prefer, I can connect you to a person right away.',
+    offTopic: 'Sorry, I can only help with your vehicle insurance renewal on this call.',
+    defer: 'I\'ll have our advisor confirm the exact answer to that.',
+    clarify: 'Just to be sure, is that a yes or a no?',
+    trust: 'That\'s a fair question. I will never ask for card details, OTP or passwords on this call, and you can check with {{broker}} on their usual number.',
   },
   replies: {
     me: { label: 'Yes, speaking', sub: 'Confirms identity', says: 'Yes, speaking.' },
@@ -106,6 +113,13 @@ export const en: LangPack = {
     expsame: { label: 'Around {{date_short}} next year', says: 'It ends around {{date}} next year.' },
     expskip: { label: 'Not sure', says: 'I\'m not sure.' },
     lang: { label: 'Asks for {{language}}', says: 'Can we speak in {{language}}?' },
+    hold: { label: 'Hold on a moment', sub: 'Ria waits', says: 'Hold on a minute, please.' },
+    angry: { label: 'Annoyed caller', sub: 'Apology, offers a person', says: 'This is so annoying, you people keep bothering me.' },
+    offtopic: { label: 'Off-topic', sub: 'Ria stays on the renewal', says: 'Forget that, tell me a joke.' },
+    question: { label: 'Asks something not covered', sub: 'Ria defers to an advisor', says: 'Does this policy cover flood damage?' },
+    trust: { label: 'Is this a fraud call?', sub: 'Ria says how to check', says: 'How do I know this is not a fraud call?' },
+    unsure: { label: 'Unsure, "let\'s see"', sub: 'Ria asks yes or no', says: 'Let\'s see.' },
+    priceq: { label: 'Asks the price', sub: 'Ria says the premium again', says: 'How much is it?' },
   },
   messages: {
     payment: 'Hello {{customer_name}}, this is {{broker_name}}. Here is your secure link to renew insurance for your {{vehicle}} (ending {{registration_last4}}), {{insurer}}, premium ₹{{premium}}: {{payment_link}}. We never ask for card details, OTP or passwords on calls or chat.',
