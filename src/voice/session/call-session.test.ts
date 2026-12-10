@@ -233,7 +233,7 @@ describe('a whole call over the loopback carrier', () => {
   });
 
   it('cannot run for ever: the call length limit ends it', async () => {
-    const rig = loopbackRig({ script: { steps: [{ silence: true }, { silence: true }] }, dialogue: { listenMs: 30_000 }, runtime: { session: { maxCallMs: 40_000 }, closingLine } });
+    const rig = loopbackRig({ script: { steps: [{ silence: true }, { silence: true }] }, dialogue: { listenMs: 30_000 }, runtime: { session: { maxCallMs: 40_000, silenceRePromptMs: 30_000 }, closingLine } });
     const r = await rig.call();
     expect(r.failure).toMatch(/limit of 1 minutes|limit/);
     expect(r.status).toBe('completed');

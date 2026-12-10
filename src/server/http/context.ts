@@ -6,6 +6,7 @@ import type { AppConfig, BuildClientState, Bus, PhoneVault, RouteDef } from '../
 import type { ExportFn } from '../compose.js';
 import type { VoiceHttp } from '../../voice/contracts.js';
 import type { Auth, Session } from '../auth/index.js';
+import type { HdSessions } from '../auth/hd-session.js';
 import type { PlatformDb } from '../db/index.js';
 import type { PlatformRunner } from '../runner.js';
 import { maskLogLine } from './logger.js';
@@ -29,6 +30,8 @@ export interface AppDeps {
   vault: PhoneVault;
   bus: Bus;
   auth: Auth;
+  /** the Halley Desk shared sign-in, when HD_SSO=on; without it the /auth/hd routes answer 404 */
+  hd?: HdSessions;
   composition: Composition;
   /** extra routes from the Operations owner */
   routes?: RouteDef[];
@@ -95,5 +98,9 @@ export function sendJson(req: FastifyRequest, reply: FastifyReply, status: numbe
 
 export function publicUser(s: Session) {
   const u = s.user;
-  return { id: u.id, name: u.name, email: u.email, role: u.role, mustChangePassword: u.mustChangePassword, sessionExpiresAt: s.expiresAt };
+  return {
+    id: u.id, name: u.name, email: u.email, role: u.role, mustChangePassword: u.mustChangePassword, sessionExpiresAt: s.expiresAt,
+    // signed in with Halley Desk: the web app signs out through /auth/hd/logout
+    ...(s.shared ? { sso: true } : {}),
+  };
 }

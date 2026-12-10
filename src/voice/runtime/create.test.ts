@@ -6,7 +6,7 @@ import { sampleInput } from '../sim/harness.js';
 import { fakeFetch, FakeSocket } from '../telephony/fixtures.js';
 import { twilioSignature } from '../telephony/twilio-compatible.js';
 import { VirtualClock } from './clock.js';
-import { createNativeVoice, looksLike1600, voiceSelfCheck } from './create.js';
+import { createNativeVoice, HEADSET_NOTE, looksLike1600, voiceSelfCheck } from './create.js';
 
 const PUBLIC = 'https://desk.example.in';
 const SID = 'CA0123456789abcdef0123456789abcdef';
@@ -94,5 +94,9 @@ describe('the voice self-check', () => {
     const ok = voiceSelfCheck({ carrier: 'twilio', carrierAccount: { accountSid: 'a', authToken: 't' }, publicUrl: PUBLIC, callerId: '+911600123456', maxConcurrentCalls: 2 },
       { stt: { name: 'sarvam-stt' } as never, tts: { name: 'sarvam-bulbul' } as never, model: { name: 'sarvam-m' } as never });
     expect(ok.every((i) => i.ok)).toBe(true);
+    const setup = ok.find((i) => i.part === 'Listening setup');
+    expect(setup).toMatchObject({ ok: true, detail: HEADSET_NOTE });
+    expect(HEADSET_NOTE).toMatch(/headset/i);
+    expect(HEADSET_NOTE).toMatch(/speakerphone/i);
   });
 });

@@ -40,6 +40,13 @@ export const rulesPatchSchema = z.object({
   /** why calling is paused, shown with the pause */
   callingPausedReason: z.string().max(300).optional(),
   money: z.object({ brokeragePct: figure, costPerMinute: figure, pilotFee: figure }).strict().optional(),
+  /** the fact sheet (RR-217): free text, capped so one field cannot flood the Activity log */
+  facts: z.object({
+    company: z.string().max(2000, 'Keep each fact under 2000 characters.').optional(),
+    plans: z.string().max(2000, 'Keep each fact under 2000 characters.').optional(),
+    offerTerms: z.string().max(2000, 'Keep each fact under 2000 characters.').optional(),
+    neverPromise: z.string().max(2000, 'Keep each fact under 2000 characters.').optional(),
+  }).strict().optional(),
 }).strict();
 export type RulesPatch = z.infer<typeof rulesPatchSchema>;
 
@@ -168,6 +175,21 @@ export function applyRulesPatch(cur: Rules, patch: RulesPatch, env: RulesCheckEn
     }
     next.money = m;
   }
+  if (patch.facts) {
+    const known = ['company', 'plans', 'offerTerms', 'neverPromise'] as const;
+    for (const k of Object.keys(patch.facts)) {
+      if (!(known as readonly string[]).includes(k)) bad('There is no fact sheet field ' + k + ' to change.');
+    }
+    const f = { ...(next.facts ?? { company: '', plans: '', offerTerms: '', neverPromise: '' }) };
+    for (const k of known) {
+      if (k in patch.facts) {
+        const t = String(patch.facts[k] ?? '').replace(/\s+/g, ' ').trim();
+        if (t.length > 2000) bad('Keep each fact under 2000 characters.');
+        f[k] = t;
+      }
+    }
+    next.facts = f;
+  }
   return next;
 }
 
@@ -182,6 +204,12 @@ export function figWords(v: number | null | undefined, kind?: 'pct'): string {
   if (kind === 'pct') return v + '%';
   const paise = Math.round(v * 100) % 100;
   return '₹' + grp(Math.floor(v)) + (paise ? '.' + String(paise).padStart(2, '0') : '');
+}
+/** A fact-sheet field in the Activity log: empty reads 'not set', long text is cut to 80 characters. */
+export function factWords(v: string | null | undefined): string {
+  const t = String(v ?? '').replace(/\s+/g, ' ').trim();
+  if (!t) return 'not set';
+  return t.length > 80 ? t.slice(0, 77) + '...' : t;
 }
 function langsWords(r: Rules): string { return r.languages.enabled.map(languageName).join(', ') + '; calls start in ' + languageName(r.languages.default) + ' when no preference is known'; }
 
@@ -205,6 +233,19 @@ export function ruleDiff(a: Rules, b: Rules): string[] {
   add('Brokerage, percent of premium', figWords(a.money.brokeragePct, 'pct'), figWords(b.money.brokeragePct, 'pct'));
   add('Cost per connected minute', figWords(a.money.costPerMinute), figWords(b.money.costPerMinute));
   add('Fixed monthly or pilot fee', figWords(a.money.pilotFee), figWords(b.money.pilotFee));
+  /* rules stored before the fact sheet existed carry no facts: read them as empty */
+  const af = a.facts ?? { company: '', plans: '', offerTerms: '', neverPromise: '' };
+  const bf = b.facts ?? { company: '', plans: '', offerTerms: '', neverPromise: '' };
+  /* compared in full, not as the cut words: a change past the cut must still be saved and logged */
+  const fact = (label: string, x = '', y = ''): void => {
+    if (x === y) return;
+    const was = factWords(x), now = factWords(y);
+    out.push(was === now ? label + ' changed further on in the text beginning ' + now : label + ' changed from ' + was + ' to ' + now);
+  };
+  fact('Company facts', af.company, bf.company);
+  fact('Plans facts', af.plans, bf.plans);
+  fact('Offer-terms facts', af.offerTerms, bf.offerTerms);
+  fact('Never-promise facts', af.neverPromise, bf.neverPromise);
   return out;
 }
 
@@ -228,8 +269,8 @@ export function ruleChangeSummary(a: Rules, b: Rules): string {
 
 /* ---------- defaults ---------- */
 
-/** The rule fields "Restore defaults" puts back. The broker's figures, the team, the comparison group,
-    languages, provider settings and insurer names the broker's lists added are kept. */
+/** The rule fields "Restore defaults" puts back. The broker's figures, the fact sheet, the team, the
+    comparison group, languages, provider settings and insurer names the broker's lists added are kept. */
 export function restoredRules(cur: Rules, team: readonly string[]): Rules {
   const d = defaultRules();
   const next: Rules = structuredClone(cur);
@@ -247,7 +288,7 @@ export function restoredRules(cur: Rules, team: readonly string[]): Rules {
   return next;
 }
 
-/** True when any rule differs from the defaults (the broker's figures do not count), or a comparison group is set. */
+/** True when any rule differs from the defaults (the broker's figures and fact sheet do not count), or a comparison group is set. */
 export function rulesChanged(r: Rules): boolean {
   const d = defaultRules();
   const pick = (x: Rules): unknown => ({

@@ -15,7 +15,7 @@ import { frameMsOf, isInProcess } from '../telephony/types.js';
 import { realClock, type Clock, type TimerId } from './clock.js';
 import { errorText, silentLog, type VoiceLog } from './log.js';
 
-export type VoiceEvent = { callId: string; type: 'ringing' | 'answered' | 'line' | 'heard' | 'state' | 'ended'; data: unknown };
+export type VoiceEvent = { callId: string; type: 'ringing' | 'answered' | 'line' | 'heard' | 'partial' | 'speech_start' | 'speech_end' | 'stt_final' | 'state' | 'ended'; data: unknown };
 
 export interface RuntimeOptions {
   carrier: TelephonyProvider;
@@ -23,6 +23,9 @@ export interface RuntimeOptions {
   stt: SpeechToText;
   nlu: Nlu;
   createDialogue: CreateDialogue;
+  /** the greeting lines without building the call's dialogue (RR-223): asked while the phone
+      rings, so the greeting audio is ready when the call is answered. Absent: no prewarm. */
+  previewGreeting?: (input: DialogueInput) => SpokenLine[];
   /** the broker's caller id: for insurance intermediaries in India, their 1600-series number */
   callerId: string;
   maxConcurrentCalls: number;
@@ -110,12 +113,35 @@ export class NativeVoiceRuntime implements VoiceRuntime {
       return;
     }
     if (call.done) return;
+    this.prewarmGreeting(call);
     // backstop when the carrier never reports an outcome
     call.timers.push(this.clock.setTimeout(() => {
       if (call.done || call.session || call.answeredAt !== null) return;
       void this.finish(call, this.unconnected(call, 'no_answer', 'The carrier gave no answer or ring-out report in time.'));
       void this.hangupQuietly(call);
     }, (ringSec + 30) * 1000));
+  }
+
+  /** ask for the greeting audio while the phone rings, so the first line is ready at
+      answer (RR-223). The call's own dialogue is still built only once the audio connects,
+      so a call that is never answered builds no conversation. A preview that fails (or a
+      voice that cannot prewarm) changes nothing: the greeting is fetched when answered. */
+  private prewarmGreeting(call: LiveCall): void {
+    const preview = this.o.previewGreeting;
+    if (!preview) return;
+    let say: SpokenLine[];
+    try {
+      say = preview({ ...call.input, callId: call.callId });
+    } catch {
+      return;
+    }
+    if (!say.length) return;
+    try {
+      this.o.voice.prewarm(say, 'policy:' + call.policyNo);
+    } catch {
+      return;
+    }
+    this.log.info({ callId: call.callId, lines: say.length, msSinceDial: Math.max(0, this.clock.now() - call.startedAt) }, 'greeting audio requested ahead of answer');
   }
 
   onFinished(cb: (r: CallReport) => Promise<void>): void { this.finishedCbs.push(cb); }
@@ -217,7 +243,7 @@ export class NativeVoiceRuntime implements VoiceRuntime {
     const pid = call.providerCallId;
     const session = new CallSession({
       callId, policyNo: call.policyNo, stream, dialogue,
-      voice: this.o.voice, stt: this.o.stt, nlu: this.o.nlu, clock: this.clock,
+      voice: this.o.voice, stt: this.o.stt, sttKeyterms: sttKeyterms(call.input), nlu: this.o.nlu, clock: this.clock,
       startedAt: call.startedAt, answeredAt: call.answeredAt, frameMs: frameMsOf(carrier),
       hangup: async () => { try { if (pid) await carrier.hangup(pid); } finally { stream.close(); } },
       ...(carrier.transfer && pid ? { transfer: (to: string) => carrier.transfer!(pid, to) } : {}),
@@ -309,4 +335,28 @@ export class NativeVoiceRuntime implements VoiceRuntime {
       this.log.warn({ callId: call.callId, err: errorText(e) }, 'hang-up request failed');
     }
   }
+}
+
+/** Bias toward the broker's fixed domain words only. The realtime recognizer takes these in its
+ * WebSocket query string, so nothing about the customer or their policy (name, vehicle, their own
+ * insurer or quotes, the team member who owns them) may be added here. */
+export function sttKeyterms({ rules }: DialogueInput): string[] {
+  const terms = [
+    rules.brokerName,
+    rules.agentName,
+    ...Object.values(rules.agentNameByLang ?? {}),
+    // every insurer the broker works with, so the list does not tell which one this customer has
+    ...Object.values(rules.insurers ?? {}),
+  ];
+  const unique = new Map<string, string>();
+  for (const raw of terms) {
+    if (typeof raw !== 'string') continue;
+    const term = raw.replace(/[\u0000-\u001f,]/g, ' ').replace(/\s+/g, ' ').trim();
+    // Short generic labels are likely to over-bias recognition; names and products need at least 3 chars.
+    if (term.length < 3 || term.length > 64 || /^\d+$/.test(term)) continue;
+    const key = term.toLocaleLowerCase('en-IN');
+    if (!unique.has(key)) unique.set(key, term);
+    if (unique.size >= 50) break;
+  }
+  return [...unique.values()];
 }

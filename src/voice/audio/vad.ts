@@ -41,6 +41,10 @@ export interface Vad {
   /** end an utterance in progress now (for example when the listening window closes) */
   flush(): VadEvent[];
   reset(): void;
+  /** change the silence endpoint without losing speech already buffered */
+  setHangMs(ms: number): void;
+  /** release backend resources when the call listener is closed */
+  close?(): void;
   readonly speaking: boolean;
   /** level of the last frame, dBFS */
   readonly levelDb: number;
@@ -50,11 +54,11 @@ export interface Vad {
 
 export const VAD_DEFAULTS = {
   frameMs: 20,
-  thresholdDb: -45,
-  marginDb: 10,
-  startMs: 100,
-  hangMs: 700,
-  preRollMs: 300,
+  thresholdDb: -55,
+  marginDb: 12,
+  startMs: 200,
+  hangMs: 600,
+  preRollMs: 250,
   tailMs: 200,
   maxUtteranceMs: 20000,
   noiseWindowMs: 2000,
@@ -67,7 +71,7 @@ export function createVad(options: VadOptions): Vad {
   if (frameBytes <= 0) throw new RangeError('frameMs is shorter than one sample');
   const preRollFrames = Math.ceil(o.preRollMs / o.frameMs);
   const startFrames = Math.ceil(o.startMs / o.frameMs);
-  const hangFrames = Math.ceil(o.hangMs / o.frameMs);
+  let hangFrames = Math.ceil(o.hangMs / o.frameMs);
   const tailFrames = Math.ceil(o.tailMs / o.frameMs);
   const maxFrames = Math.floor(o.maxUtteranceMs / o.frameMs);
 
@@ -165,6 +169,10 @@ export function createVad(options: VadOptions): Vad {
     reset(): void {
       pending = Buffer.alloc(0); elapsedFrames = 0; speaking = false; ring = []; candidate = []; utter = []; silentRun = 0;
       levelDb = -100; noiseDb = initialNoise; history = [];
+    },
+    setHangMs(ms: number): void {
+      if (!Number.isFinite(ms) || ms < o.frameMs) throw new RangeError('hangMs must be at least one frame');
+      hangFrames = Math.ceil(ms / o.frameMs);
     },
     get speaking() { return speaking; },
     get levelDb() { return levelDb; },

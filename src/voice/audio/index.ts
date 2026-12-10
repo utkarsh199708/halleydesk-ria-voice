@@ -1,7 +1,7 @@
 /* Audio helpers for the voice runtime. Pure functions, no dependencies. Exports are stable:
    the call session builds on them. */
 export { linearToMulaw, mulawToLinear, mulawToPcm16, pcm16ToMulaw, MULAW_SILENCE } from './mulaw.js';
-export { pcm16ToSamples, samplesToPcm16, toSamples, fromSamples, reencode, rms, rmsDb, levelToDb } from './pcm.js';
+export { pcm16ToSamples, samplesToPcm16, toSamples, fromSamples, reencode, rms, rmsDb, levelToDb, peak, normalizeSamples, normalizePcm16, OUTPUT_TARGET_PEAK } from './pcm.js';
 export { resampleSamples } from './resample.js';
 export { convertAudio, convertPcm16FromRate } from './convert.js';
 export { bytesPerSample, bytesPerSecond, durationMs, bytesForMs, silence, splitFrames, joinFrames, sameFormat, describeFormat } from './frames.js';

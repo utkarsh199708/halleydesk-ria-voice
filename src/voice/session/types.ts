@@ -7,6 +7,12 @@ import type { ListenerTuning } from './listener.js';
 import type { SaveRecording } from './recorder.js';
 
 export interface SessionTuning extends ListenerTuning {
+  /** endpoint pause after a yes/no question; default 400 ms */
+  yesNoEndPauseMs: number;
+  /** endpoint pause after an open question; default 900 ms */
+  openQuestionEndPauseMs: number;
+  /** maximum pause between groups while collecting a number/address; default 2 s */
+  numberGroupPauseMs: number;
   /** audio queued at the carrier ahead of what is being heard */
   leadMs: number;
   /** longest wait for the carrier to confirm that a line has finished playing */
@@ -19,6 +25,8 @@ export interface SessionTuning extends ListenerTuning {
   maxTurns: number;
   /** an intent below this confidence is treated as unclear */
   minConfidence: number;
+  /** a transcript below this confidence is re-asked as unclear; omitted provider scores do not block an answer */
+  transcriptConfidenceMin: number;
   /** utterances in a row in another language before Ria follows the customer */
   langSwitchAfter: number;
   /** longest wait for each provider */
@@ -35,13 +43,26 @@ export interface SessionTuning extends ListenerTuning {
   /** the second answer's personal lines are prepared only when they come to no more than this many
       characters (each is paid for even if never said); its fixed lines are always prepared */
   prepareSecondMaxChars: number;
+  /** line keys that finish before a queued customer answer is handled */
+  nonInterruptibleLineKeys: string[];
+  /** time without speech before the script gets its gentle silence prompt */
+  silenceRePromptMs: number;
+  /** patient wait after a caller asks for a moment */
+  holdWaitMs: number;
+  /** maximum time spent extending repeated hold requests */
+  holdMaxMs: number;
 }
 
 export const SESSION_DEFAULTS: SessionTuning = {
-  endPauseMs: 700,
+  endPauseMs: 600,
   maxUtteranceMs: 15_000,
   minSpeechMs: 250,
   bargeInMs: 300,
+  vadStartMs: 200,
+  vadPreRollMs: 250,
+  yesNoEndPauseMs: 400,
+  openQuestionEndPauseMs: 900,
+  numberGroupPauseMs: 2_000,
   machineStartMs: 3_000,
   machineGreetingMs: 5_000,
   beepWindowMs: 30_000,
@@ -50,7 +71,8 @@ export const SESSION_DEFAULTS: SessionTuning = {
   maxCallMs: 10 * 60_000,
   maxUnclearTurns: 4,
   maxTurns: 60,
-  minConfidence: 0.5,
+  minConfidence: 0.6,
+  transcriptConfidenceMin: 0.6,
   langSwitchAfter: 2,
   sttTimeoutMs: 15_000,
   voiceTimeoutMs: 15_000,
@@ -59,9 +81,13 @@ export const SESSION_DEFAULTS: SessionTuning = {
   prepareAhead: true,
   prepareAnswers: 2,
   prepareSecondMaxChars: 80,
+  nonInterruptibleLineKeys: ['open1', 'open2', 'quoteChosen'],
+  silenceRePromptMs: 5_000,
+  holdWaitMs: 45_000,
+  holdMaxMs: 60_000,
 };
 
-export type SessionEventType = 'line' | 'heard' | 'state';
+export type SessionEventType = 'line' | 'heard' | 'partial' | 'speech_start' | 'speech_end' | 'stt_final' | 'state';
 
 export interface CallSessionOptions {
   callId: string;
@@ -70,6 +96,8 @@ export interface CallSessionOptions {
   dialogue: Dialogue;
   voice: Voice;
   stt: SpeechToText;
+  /** scoped to this call; never added to the provider's shared configuration */
+  sttKeyterms?: string[];
   nlu: Nlu;
   clock: Clock;
   /** when dialling started and when the call was answered (clock ms) */
@@ -90,6 +118,8 @@ export interface CallSessionOptions {
   record?: SaveRecording;
   /** the script's closing line in a language, said when the call must end early (from the language pack) */
   closingLine?: (lang: LangCode) => SpokenLine | undefined;
+  /** an approved short bridge line after a false interruption, when the script has one for this language */
+  falseInterruptionBridge?: (lang: LangCode) => SpokenLine | undefined;
   log?: VoiceLog;
 }
 

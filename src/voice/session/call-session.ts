@@ -15,15 +15,17 @@
 import type { CallReport, CallUsage, Dialogue, IntentData, LangCode, SpokenLine, Turn } from '../../core/kernel.js';
 import type { CallFlags, CallResult, TranscriptItem } from '../../core/types.js';
 import { istIso } from '../../core/time.js';
-import type { AudioFormat, Heard, LineAudio, NluResult } from '../contracts.js';
-import { convertAudio, durationMs, sameFormat } from '../audio/index.js';
+import type { AudioFormat, Heard, LineAudio, NluResult, SpeechRecognitionStream } from '../contracts.js';
+import { bytesForMs, convertAudio, durationMs, sameFormat } from '../audio/index.js';
 import type { Clock, TimerId } from '../runtime/clock.js';
 import { errorText, silentLog, type VoiceLog } from '../runtime/log.js';
 import { CallEnded, Ender, type EndReason } from './ender.js';
 import { Listener, type Utterance } from './listener.js';
 import { Player } from './player.js';
 import { Recorder } from './recorder.js';
+import { endpointPauseForPrompt } from './turn-timing.js';
 import { SESSION_DEFAULTS, type CallSessionOptions, type SessionTuning } from './types.js';
+import { heardWordPrefix, isBackchannel, isHoldRequest, realWordCount } from './caller-cues.js';
 
 /** a provider or the script engine failed; the call cannot go on */
 class SessionFailure extends Error {
@@ -41,6 +43,20 @@ interface Fetched { line: SpokenLine; promise: Promise<LineAudio>; prepared: boo
 interface Prepared { line: SpokenLine; promise: Promise<LineAudio>; settled: LineAudio | null; used: boolean }
 
 type Waiter = { resolve: (u: Utterance | null) => void; deadline: TimerId | null; expired: boolean };
+interface InterruptedPlayback {
+  turn: Turn;
+  lineIndex: number;
+  line: SpokenLine;
+  slot?: number;
+  audio: Buffer;
+  byteOffset: number;
+  totalMs: number;
+}
+interface CutLine { source: 'customer' | 'machine'; playedMs: number; totalMs: number }
+
+const ENGLISH_FALSE_INTERRUPTION_BRIDGE: SpokenLine = {
+  key: 'falseInterruptionBridge', lang: 'en', text: 'Sorry, as I was saying…', speak: 'Sorry, as I was saying…', personal: false,
+};
 
 export class CallSession {
   private t: SessionTuning;
@@ -51,6 +67,11 @@ export class CallSession {
   private listener: Listener;
   private recorder: Recorder | null;
   private d: Dialogue;
+  private realtime: SpeechRecognitionStream | null = null;
+  private countedStreamAudioSec = 0;
+  private streamGap = false;
+  private currentStreamMeta: { eligible: boolean; gap: boolean } | null = null;
+  private utteranceStreamMeta = new WeakMap<Utterance, { eligible: boolean; gap: boolean }>();
 
   private usage: Omit<CallUsage, 'telephonySec'> = { sttSec: 0, ttsChars: 0, ttsCachedChars: 0, llmCalls: 0 };
   private langs = new Set<LangCode>();
@@ -69,7 +90,15 @@ export class CallSession {
   /* turn taking */
   private bargeInNow = false;
   private interrupted = false;
+  private currentNonInterruptible = false;
+  private interruptAfterCurrentLine = false;
+  private pendingResume: InterruptedPlayback | null = null;
+  private bridgePending = false;
+  private interruptibleLinesPlayed = 0;
+  private falseBargeIns = 0;
+  private skipPlayback = new WeakSet<Turn>();
   private queue: Utterance[] = [];
+  private overlappedAgent = new WeakSet<Utterance>();
   private waiter: Waiter | null = null;
   private otherLang: { lang: LangCode; count: number } | null = null;
   private unclearRun = 0;
@@ -82,7 +111,7 @@ export class CallSession {
   /* transcript timing: index in dialogue.transcript() -> seconds since answer */
   private times = new Map<number, number>();
   private unplayed = new Set<number>();
-  private cutShort = new Map<number, 'customer' | 'machine'>();
+  private cutShort = new Map<number, CutLine>();
   private seen = 0;
   private lastHeardSec = 0;
 
@@ -105,8 +134,48 @@ export class CallSession {
       onUtterance: (u) => this.onUtterance(u),
       onMachine: (why) => this.onMachine(why),
       onBlip: () => this.onBlip(),
+      onVadBackend: (backend, fallbackReason) => {
+        if (fallbackReason) this.log.warn({ callId: o.callId, backend, reason: fallbackReason }, 'Silero VAD is unavailable; using a fallback detector');
+        else this.log.info({ callId: o.callId, backend }, 'voice-activity detector ready');
+      },
     }, o.frameMs);
     this.langs.add(this.d.lang);
+    const streamStt = o.stt as typeof o.stt & { openStream?: (format: AudioFormat, opts: { langHint?: LangCode; keyterms?: string[] }) => SpeechRecognitionStream };
+    if (typeof streamStt.openStream === 'function') {
+      try {
+        this.realtime = streamStt.openStream(o.stream.format, { langHint: this.d.lang, keyterms: o.sttKeyterms });
+        this.realtime.onProgress((event) => {
+          if (this.muted || this.ender.reason) return;
+          const timing = { providerAtMs: event.atMs, speechStartedAtMs: event.speechStartedAtMs, at: this.sinceAnswer() };
+          if (event.type === 'speech_start' || event.type === 'speech_end') {
+            this.emit(event.type, timing);
+            if (event.type === 'speech_end' && this.stateNow === 'listening' && !this.streamGap) this.listener.endSpeech();
+          } else if (event.type === 'partial' && this.stateNow === 'listening' && event.text.trim()) {
+            this.emit('partial', { ...timing, text: event.text, lang: event.lang ?? this.d.lang,
+              firstPartialMs: Math.max(0, Math.round(event.atMs - event.speechStartedAtMs)) });
+          } else if (event.type === 'final') {
+            this.emit('stt_final', { ...timing, text: event.heard.text, english: event.heard.english, lang: event.heard.lang ?? this.d.lang,
+              recognitionMs: event.heard.ms, audioSec: event.heard.audioSec });
+          }
+        });
+        this.realtime.onGap((gapMs) => {
+          if (gapMs === 0) {
+            this.streamGap = true;
+            if (this.currentStreamMeta?.eligible) this.currentStreamMeta.gap = true;
+            this.log.warn({ callId: this.o.callId, at: this.sinceAnswer() }, 'speech recognition stream disconnected');
+          } else {
+            this.streamGap = false;
+            this.log.warn({ callId: this.o.callId, gapMs }, 'speech recognition stream reconnected after a gap');
+          }
+        });
+        // a real failure also arrives through onGap; a rejection from a replaced connection must not stick
+        void this.realtime.ready.catch((e: unknown) => {
+          this.log.warn({ callId: this.o.callId, err: errorText(e) }, 'realtime speech recognition is unavailable; utterances will use REST');
+        });
+      } catch (e) {
+        this.log.warn({ callId: this.o.callId, err: errorText(e) }, 'realtime speech recognition could not start; utterances will use REST');
+      }
+    }
     if (o.machineAtAnswer) this.machinePending = true;
   }
 
@@ -125,7 +194,7 @@ export class CallSession {
     const { stream } = this.o;
     stream.onAudio((f) => this.onFrame(f));
     stream.onClose(() => this.ender.end({ kind: 'stream_closed' }));
-    this.ender.onEnd(() => { this.player.interrupt(); this.wake(null); });
+    this.ender.onEnd(() => { this.player.interrupt(); this.realtime?.close(); this.wake(null); });
     this.limitTimer = this.clock.setTimeout(() => this.ender.end({ kind: 'time_limit' }), this.t.maxCallMs);
     this.emit('state', { state: 'answered' });
     try {
@@ -136,7 +205,11 @@ export class CallSession {
         await this.playTurn(turn);
         if (turn.end) { await this.finish(turn); break; }
         if (this.machinePending) continue;
-        turn = await this.listenAndUnderstand(turn);
+        const next = await this.listenAndUnderstand(turn);
+        // A short acknowledgement or noise during playback resumes the same prompt. It is
+        // not a new script turn and must not consume the session's turn limit.
+        if (!next) continue;
+        turn = next;
         if (++this.turns >= this.t.maxTurns) throw new LimitReached('The call went past ' + this.t.maxTurns + ' turns and was ended.');
         if (this.unclearRun >= this.t.maxUnclearTurns && !turn.end) {
           throw new LimitReached('The customer was not understood ' + this.unclearRun + ' times in a row and the call was ended.');
@@ -151,35 +224,153 @@ export class CallSession {
 
   /* ---------- playing ---------- */
 
+  /** an interrupted line can only be resumed while its own turn is still the current one */
+  private dropResume(): void {
+    this.pendingResume = null;
+    this.bridgePending = false;
+  }
+
   private async playTurn(turn: Turn): Promise<void> {
-    // closing lines are always said in full
-    this.bargeInNow = turn.bargeIn && !turn.end;
+    if (this.pendingResume && this.pendingResume.turn !== turn) this.dropResume();
+    this.listener.setEndPauseMs(endpointPauseForPrompt(this.turnEnglish, this.t));
+    if (this.skipPlayback.has(turn)) {
+      this.skipPlayback.delete(turn);
+      return;
+    }
+    const resume = this.pendingResume?.turn === turn ? this.pendingResume : null;
     this.interrupted = false;
-    const fetched = turn.say.map((line) => this.fetch(line));
+    this.interruptAfterCurrentLine = false;
+    const fetched = turn.say.map((line, i) => resume && i === resume.lineIndex
+      ? { line, promise: Promise.resolve({ audio: resume.audio, format: this.o.stream.format, cached: true, chars: 0, ms: 0 }), prepared: true }
+      : this.fetch(line));
     this.prepareNext(turn, fetched.map((f) => f.promise));
     const slots = this.lastSlots;
-    for (let i = 0; i < fetched.length; i++) {
+    const english = this.englishLinesOf(turn);
+    const playedEnglish = resume ? english.slice(0, resume.lineIndex) : [];
+    if (resume && this.bridgePending) {
+      this.bridgePending = false;
+      await this.speakFalseInterruptionBridge();
+    }
+    for (let i = resume?.lineIndex ?? 0; i < fetched.length; i++) {
       if (this.interrupted || (this.machinePending && !this.voicemail)) {
         this.markUnplayed(slots, i);
         break;
       }
+      if (turn.bargeIn && this.queue.length) {
+        this.markUnplayed(slots, i + (resume && i === resume.lineIndex ? 1 : 0));
+        this.turnEnglish = playedEnglish.filter(Boolean).join(' ');
+        this.pendingResume = null;
+        break;
+      }
+      if (this.listener.speaking) {
+        await this.waitForCallerToFinish();
+        // A ready answer takes priority over a new, interruptible line.
+        if (turn.bargeIn && this.queue.length) {
+          this.markUnplayed(slots, i + (resume && i === resume.lineIndex ? 1 : 0));
+          this.turnEnglish = playedEnglish.filter(Boolean).join(' ');
+          this.pendingResume = null;
+          break;
+        }
+      }
       const { line } = fetched[i];
+      this.currentNonInterruptible = !turn.bargeIn || this.t.nonInterruptibleLineKeys.includes(line.key);
+      this.bargeInNow = !turn.end && turn.bargeIn && !this.currentNonInterruptible;
       const la = await this.ender.race(this.within(fetched[i].promise, this.t.voiceTimeoutMs, 'voice'));
       if (la.cached) this.usage.ttsCachedChars += la.chars;
-      const audio = this.toStream(la.audio, la.format);
+      const fullAudio = this.toStream(la.audio, la.format);
+      let audio = fullAudio;
+      const resumingThisLine = !!resume && i === resume.lineIndex;
+      if (resumingThisLine) audio = audio.subarray(Math.min(resume.byteOffset, audio.length));
+      // Speech can begin while a cached clip or synthesis request is in flight. Recheck at
+      // the last possible point before sending the first frame to the carrier.
+      if (this.listener.speaking) {
+        await this.waitForCallerToFinish();
+        if (turn.bargeIn && this.queue.length) {
+          this.markUnplayed(slots, i + (resume && i === resume.lineIndex ? 1 : 0));
+          this.turnEnglish = playedEnglish.filter(Boolean).join(' ');
+          this.pendingResume = null;
+          break;
+        }
+      }
+      if (this.bargeInNow) this.interruptibleLinesPlayed++;
       this.setState('speaking');
       const at = this.sinceAnswer();
       const slot = slots[i];
-      if (slot !== undefined) this.times.set(slot, at);
-      this.emit('line', { key: line.key, lang: line.lang, text: line.text, personal: line.personal, at, prepared: fetched[i].prepared });
+      if (!resumingThisLine) {
+        if (slot !== undefined) this.times.set(slot, at);
+        this.emit('line', { key: line.key, lang: line.lang, text: line.text, personal: line.personal, at, prepared: fetched[i].prepared });
+      }
       const r = await this.ender.race(this.player.play(audio, this.o.stream.format));
       if (r.kind === 'interrupted') {
-        if (slot !== undefined) this.cutShort.set(slot, this.machinePending ? 'machine' : 'customer');
+        const base = resumingThisLine ? resume.byteOffset : 0;
+        const frameBytes = Math.max(1, bytesForMs(this.o.frameMs, this.o.stream.format));
+        const byteOffset = Math.min(fullAudio.length, Math.floor((base + bytesForMs(r.playedMs, this.o.stream.format)) / frameBytes) * frameBytes);
+        if (byteOffset >= fullAudio.length) {
+          if (slot !== undefined) this.cutShort.delete(slot);
+          this.pendingResume = null;
+          this.bridgePending = false;
+          playedEnglish.push(english[i] ?? line.text);
+          this.turnEnglish = playedEnglish.filter(Boolean).join(' ');
+          this.markUnplayed(slots, i + 1);
+          break;
+        }
+        if (slot !== undefined) this.cutShort.set(slot, {
+          source: this.machinePending ? 'machine' : 'customer', playedMs: durationMs(byteOffset, this.o.stream.format),
+          totalMs: durationMs(fullAudio.length, this.o.stream.format),
+        });
+        if (!this.machinePending) this.pendingResume = { turn, lineIndex: i, line, ...(slot !== undefined ? { slot } : {}), audio: fullAudio, byteOffset, totalMs: durationMs(fullAudio.length, this.o.stream.format) };
+        this.turnEnglish = playedEnglish.concat(heardWordPrefix(english[i] ?? line.text, byteOffset / Math.max(1, fullAudio.length))).filter(Boolean).join(' ');
+        this.markUnplayed(slots, i + 1);
+        break;
+      }
+      playedEnglish.push(english[i] ?? line.text);
+      if (resumingThisLine) {
+        if (slot !== undefined) this.cutShort.delete(slot);
+        this.pendingResume = null;
+      }
+      if (this.interruptAfterCurrentLine && turn.bargeIn) {
         this.markUnplayed(slots, i + 1);
         break;
       }
     }
+    if (!this.pendingResume && playedEnglish.length === fetched.length) this.turnEnglish = playedEnglish.filter(Boolean).join(' ');
+    this.currentNonInterruptible = false;
     this.bargeInNow = false;
+  }
+
+  private async waitForCallerToFinish(): Promise<void> {
+    while (this.listener.speaking) {
+      const quiet = new Promise<void>((resolve) => { this.quietWaiter = resolve; });
+      await this.ender.race(Promise.race([quiet, this.delay(this.t.maxUtteranceMs + this.t.endPauseMs + 250)]));
+      this.quietWaiter = null;
+    }
+  }
+
+  private async speakFalseInterruptionBridge(): Promise<void> {
+    const line = this.o.falseInterruptionBridge?.(this.d.lang)
+      ?? (this.d.lang === 'en' ? ENGLISH_FALSE_INTERRUPTION_BRIDGE : undefined);
+    if (!line) return;
+    try {
+      const fetched = this.fetch(line);
+      const la = await this.ender.race(this.within(fetched.promise, this.t.voiceTimeoutMs, 'voice'));
+      const audio = this.toStream(la.audio, la.format);
+      if (this.listener.speaking) await this.waitForCallerToFinish();
+      if (this.listener.speaking || this.queue.length) return;
+      if (la.cached) this.usage.ttsCachedChars += la.chars;
+      const at = this.sinceAnswer();
+      this.emit('line', { key: line.key, lang: line.lang, text: line.text, personal: false, at, prepared: fetched.prepared });
+      this.notes.push({ after: this.seen, item: { t: 'line', who: 'agent', text: line.text, key: line.key, lang: line.lang, at } });
+      this.setState('speaking');
+      this.currentNonInterruptible = true;
+      this.bargeInNow = false;
+      this.interruptAfterCurrentLine = false;
+      await this.ender.race(this.player.play(audio, this.o.stream.format));
+    } catch (e) {
+      if (!(e instanceof CallEnded)) this.log.warn({ callId: this.o.callId, err: errorText(e) }, 'the interruption bridge could not be spoken');
+    } finally {
+      this.currentNonInterruptible = false;
+      this.interruptAfterCurrentLine = false;
+    }
   }
 
   private markUnplayed(slots: (number | undefined)[], from: number): void {
@@ -294,19 +485,44 @@ export class CallSession {
 
   /* ---------- listening ---------- */
 
-  private async listenAndUnderstand(turn: Turn): Promise<Turn> {
+  /** the script's next turn, or null to carry on with this one (nothing was answered) */
+  private async listenAndUnderstand(turn: Turn): Promise<Turn | null> {
     this.setState('listening');
-    const u = await this.ender.race(this.nextUtterance(turn.listenMs));
+    const listenMs = Math.max(1, Math.min(turn.listenMs || this.t.silenceRePromptMs, this.t.silenceRePromptMs));
+    let u = await this.ender.race(this.nextUtterance(listenMs));
     if (this.machinePending) { await this.untilGreetingEnds(); return this.toVoicemail(); }
     if (!u) {
+      this.dropResume();
       this.lastHeardSec = this.sinceAnswer();
       return this.step(() => this.d.silence());
     }
     this.setState('thinking');
+    let heard = await this.transcribe(u);
+    while (isHoldRequest(heard.english) || isHoldRequest(heard.text)) {
+      const heldAt = this.clock.now();
+      this.log.info({ callId: this.o.callId }, 'caller asked for a moment');
+      let returned: { u: Utterance; heard: Heard } | null = null;
+      let remaining = Math.min(this.t.holdWaitMs, this.t.holdMaxMs);
+      this.setState('listening');
+      while (remaining > 0 && !returned) {
+        const next = await this.ender.race(this.nextUtterance(remaining));
+        if (!next) break;
+        const nextHeard = await this.transcribe(next);
+        if (!isHoldRequest(nextHeard.english) && !isHoldRequest(nextHeard.text)) returned = { u: next, heard: nextHeard };
+        else remaining = Math.min(this.t.holdWaitMs, this.t.holdMaxMs - (this.clock.now() - heldAt));
+      }
+      if (!returned) {
+        // The hold window expired without another prompt. The script supplies its normal
+        // gentle check-in and counts it as one silence.
+        this.dropResume();
+        this.lastHeardSec = this.sinceAnswer();
+        return this.step(() => this.d.silence());
+      }
+      u = returned.u;
+      heard = returned.heard;
+      this.setState('thinking');
+    }
     this.lastHeardSec = Math.max(0, (u.startedAt - this.o.answeredAt) / 1000);
-    const heard = await this.ender.race(this.within(
-      this.o.stt.transcribe(u.audio, u.format, { langHint: this.d.lang }), this.t.sttTimeoutMs, 'speech to text'));
-    this.usage.sttSec += heard.audioSec > 0 ? heard.audioSec : durationMs(u.audio.length, u.format) / 1000;
     this.followLanguage(heard);
 
     // a provider may return only one of the two renderings: either is enough to understand
@@ -320,12 +536,48 @@ export class CallSession {
       if (nlu.data?.lang && nlu.data.lang !== this.d.lang) this.switchLanguage(nlu.data.lang, 'asked');
     }
     const option = nlu?.intent ? turn.expect.find((x) => x.id === nlu!.intent) : undefined;
-    const confident = !!option && nlu!.confidence >= this.t.minConfidence;
+    const transcriptConfidence = heard.transcriptConfidence;
+    const transcriptClear = transcriptConfidence == null
+      || (Number.isFinite(transcriptConfidence) && transcriptConfidence >= this.t.transcriptConfidenceMin);
+    const confident = !!option && nlu!.confidence >= this.t.minConfidence && transcriptClear;
     this.emit('heard', {
       text: heard.text, english: heard.english, lang: heard.lang ?? null, at: this.lastHeardSec,
       intent: confident ? option!.id : null, label: confident ? option!.label : null,
       confidence: nlu?.confidence ?? 0, source: nlu?.source ?? null,
+      transcriptConfidence: transcriptConfidence ?? null,
+      languageConfidence: heard.languageConfidence ?? heard.confidence ?? null,
+      ...(heard.wordConfidence ? { wordConfidence: heard.wordConfidence } : {}),
     });
+    const backchannel = isBackchannel(words) || isBackchannel(heard.english);
+    const realWords = Math.max(realWordCount(words), realWordCount(heard.english));
+    const weakInterruption = this.pendingResume && this.overlappedAgent.has(u) && (
+      backchannel || !words || (realWords < 2 && (!nlu || nlu.confidence < this.t.minConfidence))
+    );
+    if (weakInterruption) {
+      const interrupted = this.pendingResume;
+      this.falseBargeIns++;
+      this.note('A short backchannel or unclear sound was ignored while Ria resumed her line.');
+      this.warnOnFalseBargeInRate();
+      this.bridgePending = true;
+      if (interrupted?.slot !== undefined) this.cutShort.delete(interrupted.slot);
+      this.turnEnglish = this.englishOf(turn);
+      return null;
+    }
+    if (this.pendingResume) { this.pendingResume = null; this.bridgePending = false; }
+    if (this.overlappedAgent.has(u) && backchannel) {
+      // Acknowledgements while the agent is speaking do not answer the script prompt.
+      this.note('A caller backchannel during Ria’s line was ignored.');
+      this.setState('listening');
+      const next = await this.ender.race(this.nextUtterance(listenMs));
+      if (!next) {
+        this.lastHeardSec = this.sinceAnswer();
+        return this.step(() => this.d.silence());
+      }
+      // Re-enter this turn with the next utterance without making the acknowledgement an answer.
+      this.queue.unshift(next);
+      this.skipPlayback.add(turn);
+      return null;
+    }
     if (confident) {
       this.unclearRun = 0;
       this.understood = true;
@@ -335,6 +587,37 @@ export class CallSession {
     }
     this.unclearRun++;
     return this.step(() => this.d.unclear(words));
+  }
+
+  private async transcribe(u: Utterance): Promise<Heard> {
+    const meta = this.utteranceStreamMeta.get(u);
+    let heard: Heard | null = null;
+    let usedRealtime = false;
+    if (this.realtime && meta?.eligible && !meta.gap && !this.streamGap) {
+      try { heard = await this.ender.race(this.realtime.nextFinal(Math.min(this.t.sttTimeoutMs, 1_500))); }
+      catch (e) { this.log.warn({ callId: this.o.callId, err: errorText(e) }, 'realtime speech final failed; using REST'); }
+      usedRealtime = !!heard && (!!heard.text.trim() || !!heard.english.trim());
+    }
+    if (!heard || (!heard.text.trim() && !heard.english.trim())) {
+      if (this.realtime && meta?.eligible) {
+        this.countRealtimeAudio();
+        this.realtime.restart();
+        void this.realtime.ready.catch((e: unknown) => this.log.warn({ callId: this.o.callId, err: errorText(e) }, 'realtime speech recognition reconnect failed'));
+      }
+      heard = await this.ender.race(this.within(
+        this.o.stt.transcribe(u.audio, u.format, { langHint: this.d.lang, keyterms: this.o.sttKeyterms }), this.t.sttTimeoutMs, 'speech to text'));
+    }
+    if (this.realtime && usedRealtime) this.countedStreamAudioSec = this.realtime.audioSecSent;
+    this.usage.sttSec += heard.audioSec > 0 ? heard.audioSec : durationMs(u.audio.length, u.format) / 1000;
+    return heard;
+  }
+
+  private warnOnFalseBargeInRate(): void {
+    const rate = this.interruptibleLinesPlayed > 0 ? this.falseBargeIns / this.interruptibleLinesPlayed : 0;
+    if (rate > 0.05) {
+      this.log.warn({ callId: this.o.callId, falseBargeIns: this.falseBargeIns, interruptibleLinesPlayed: this.interruptibleLinesPlayed, rate },
+        'false barge-in rate exceeded 5% in this call');
+    }
   }
 
   /** the next utterance, or null when the customer said nothing within listenMs */
@@ -356,10 +639,12 @@ export class CallSession {
   private takeQueued(): Utterance {
     const all = this.queue.splice(0);
     if (all.length === 1) return all[0];
-    return {
+    const merged: Utterance = {
       audio: Buffer.concat(all.map((u) => u.audio)), format: all[0].format, startedAt: all[0].startedAt,
       speechMs: all.reduce((s, u) => s + u.speechMs, 0), cut: all.some((u) => u.cut),
     };
+    if (all.some((u) => this.overlappedAgent.has(u))) this.overlappedAgent.add(merged);
+    return merged;
   }
 
   private wake(u: Utterance | null): void {
@@ -373,11 +658,19 @@ export class CallSession {
   private onFrame(frame: Buffer): void {
     this.recorder?.add(frame, this.clock.now());
     if (this.muted || this.ender.reason) return;
+    const wasSpeaking = this.listener.speaking;
     this.listener.push(frame);
+    if (this.stateNow === 'listening') this.realtime?.sendAudio(frame);
+    if (wasSpeaking && !this.listener.speaking) this.realtime?.flushAudio();
     if (this.quietWaiter && !this.listener.speaking) this.quietWaiter();
   }
 
   private onSpeech(): void {
+    this.currentStreamMeta = { eligible: this.stateNow === 'listening', gap: this.streamGap };
+    if (this.currentNonInterruptible) {
+      this.interruptAfterCurrentLine = true;
+      return;
+    }
     if (this.bargeInNow && !this.interrupted) {
       this.interrupted = true;
       this.player.interrupt();
@@ -385,11 +678,21 @@ export class CallSession {
   }
 
   private onUtterance(u: Utterance): void {
+    if (this.player.playing || this.currentNonInterruptible || this.bargeInNow || this.interrupted) this.overlappedAgent.add(u);
+    if (this.currentStreamMeta) this.utteranceStreamMeta.set(u, this.currentStreamMeta);
+    this.currentStreamMeta = null; // never carried to a later utterance too short to confirm
     if (this.waiter) this.wake(u);
     else this.queue.push(u);
   }
 
   private onBlip(): void {
+    // Local VAD discarded this too-short sound. Drop any corresponding server-side final so it
+    // cannot be paired with the next accepted utterance.
+    if (this.stateNow !== 'listening') { if (this.waiter?.expired) this.wake(null); return; } // nothing was streamed
+    this.currentStreamMeta = null;
+    this.countRealtimeAudio();
+    this.realtime?.restart();
+    if (this.realtime) void this.realtime.ready.catch((e: unknown) => this.log.warn({ callId: this.o.callId, err: errorText(e) }, 'realtime speech recognition reconnect failed after a discarded blip'));
     if (this.waiter?.expired) this.wake(null);
   }
 
@@ -397,6 +700,7 @@ export class CallSession {
     if (this.understood || this.voicemail || this.dialogueEnded || this.ender.reason) return;
     this.log.info({ callId: this.o.callId, why }, 'answering machine detected');
     this.machinePending = true;
+    this.pendingResume = null;
     this.player.interrupt();
     this.wake(null);
   }
@@ -423,8 +727,22 @@ export class CallSession {
   private followLanguage(heard: Heard): void {
     const lang = heard.lang;
     if (!lang || lang === this.d.lang) { this.otherLang = null; return; }
-    this.otherLang = this.otherLang?.lang === lang ? { lang, count: this.otherLang.count + 1 } : { lang, count: 1 };
-    if (this.otherLang.count >= this.t.langSwitchAfter) this.switchLanguage(lang, 'spoke');
+    const sample = (heard.text || heard.english).normalize('NFC').toLowerCase();
+    const words = sample.match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+    const borrowed = new Set(['hello', 'hi', 'hey', 'yes', 'no', 'ok', 'okay', 'thanks', 'thank', 'you', 'sorry', 'please', 'good', 'morning', 'afternoon', 'evening', 'night', 'right', 'the', 'and', 'is', 'are', 'my', 'for', 'to', 'with', 'call', 'insurance', 'renewal', 'policy', 'premium', 'how', 'what', 'where', 'when', 'why', 'this', 'that', 'have', 'would', 'will', 'can', 'haan', 'han', 'nahi', 'nahin', 'nai', 'theek', 'thik', 'accha', 'acha', 'ji', 'arre', 'yaar', 'chalo', 'bas', 'sahi', 'kya', 'matlab', 'hai', 'hain', 'ka', 'ke', 'ko', 'mein', 'me', 'aur', 'toh', 'abhi']);
+    const meaningful = words.filter((word) => !borrowed.has(word));
+    // A single borrowed word ("hello", "okay", "premium") does not indicate a language change.
+    if (!meaningful.length) { this.otherLang = null; return; }
+    const languageConfidence = heard.languageConfidence ?? heard.confidence;
+    if (languageConfidence !== undefined && (!Number.isFinite(languageConfidence) || languageConfidence < 0.6)) {
+      this.otherLang = null;
+      return;
+    }
+    const count = this.otherLang?.lang === lang ? this.otherLang.count + 1 : 1;
+    this.otherLang = { lang, count };
+    if (meaningful.length >= 3 && languageConfidence !== undefined && languageConfidence >= 0.75) {
+      this.switchLanguage(lang, 'spoke');
+    } else if (count >= this.t.langSwitchAfter) this.switchLanguage(lang, 'spoke');
   }
 
   private switchLanguage(lang: LangCode, why: 'spoke' | 'asked'): void {
@@ -434,6 +752,7 @@ export class CallSession {
     try { ok = this.d.setLang(lang); } catch (e) { throw new SessionFailure('script engine', errorText(e)); }
     if (!ok) return;
     this.langs.add(lang);
+    this.realtime?.setLanguage?.(lang);
     this.emit('state', { state: 'language', lang, why });
     this.prefetchClosing();
   }
@@ -552,17 +871,21 @@ export class CallSession {
 
   /** the turn's lines in English: the engine renders them with its English pack when it can */
   private englishOf(turn: Turn): string {
+    return this.englishLinesOf(turn).filter(Boolean).join(' ');
+  }
+
+  private englishLinesOf(turn: Turn): string[] {
     const render = (this.d as Dialogue & { englishLines?: () => SpokenLine[] }).englishLines;
     if (typeof render === 'function') {
       try {
         const lines = render.call(this.d);
-        if (Array.isArray(lines) && lines.length === turn.say.length) return lines.map((l) => l.text).join(' ');
+        if (Array.isArray(lines) && lines.length === turn.say.length) return lines.map((l) => l.text);
       } catch (e) {
         this.log.warn({ callId: this.o.callId, err: errorText(e) }, 'the English wording of the turn could not be read');
       }
     }
     // without it, only lines that are English already can be passed as English
-    return turn.say.length && turn.say.every((l) => l.lang === 'en') ? turn.say.map((l) => l.text).join(' ') : '';
+    return turn.say.length && turn.say.every((l) => l.lang === 'en') ? turn.say.map((l) => l.text) : turn.say.map(() => '');
   }
 
   private notes: { after: number; item: TranscriptItem }[] = [];
@@ -579,13 +902,15 @@ export class CallSession {
       pushNotes(i);
       if (this.unplayed.has(i)) return;
       const at = this.times.get(i);
-      out.push(at === undefined ? { ...it } : { ...it, at: Math.round(at * 10) / 10 });
       const cut = this.cutShort.get(i);
+      const ratio = cut ? cut.playedMs / Math.max(1, cut.totalMs) : 1;
+      const text = cut && it.t === 'line' && it.who === 'agent' ? heardWordPrefix(it.text, ratio) : it.text;
+      if (!cut || text) out.push({ ...it, text, ...(at === undefined ? {} : { at: Math.round(at * 10) / 10 }) });
       if (cut) {
         out.push({
           t: 'note', kind: 'warn', at: Math.round((at ?? 0) * 10) / 10,
-          text: cut === 'machine' ? 'An answering machine picked up, so Ria stopped this line and left the voicemail message.'
-            : 'The customer spoke over Ria, so the rest of this line was not said.',
+          text: cut.source === 'machine' ? 'An answering machine picked up, so Ria stopped this line and left the voicemail message.'
+            : 'The customer spoke over Ria; the transcript keeps a word-prefix estimate from playback time because exact word alignment is unavailable.',
         });
       }
     });
@@ -597,6 +922,8 @@ export class CallSession {
   private report(): CallReport {
     if (this.limitTimer !== null) this.clock.clearTimeout(this.limitTimer);
     this.listener.close();
+    this.countRealtimeAudio(); // audio streamed after the last final is billed too
+    this.realtime?.close();
     const endedAt = this.clock.now();
     let result: CallResult | undefined;
     let flags: CallFlags | undefined;
@@ -637,13 +964,24 @@ export class CallSession {
 
   private sinceAnswer(): number { return Math.max(0, (this.clock.now() - this.o.answeredAt) / 1000); }
 
+  private countRealtimeAudio(): void {
+    if (!this.realtime) return;
+    const sentSec = this.realtime.audioSecSent;
+    this.usage.sttSec += Math.max(0, sentSec - this.countedStreamAudioSec);
+    this.countedStreamAudioSec = sentSec;
+  }
+
   private setState(state: string): void {
     if (state === this.stateNow) return;
     this.stateNow = state;
+    if (state === 'speaking') this.realtime?.discard?.();
     this.emit('state', { state });
+    if (state === 'listening' && this.realtime) {
+      void this.realtime.ready.catch((e: unknown) => this.log.warn({ callId: this.o.callId, err: errorText(e) }, 'realtime speech recognition connection is not ready'));
+    }
   }
 
-  private emit(type: 'line' | 'heard' | 'state', data: Record<string, unknown>): void {
+  private emit(type: 'line' | 'heard' | 'partial' | 'speech_start' | 'speech_end' | 'stt_final' | 'state', data: Record<string, unknown>): void {
     try { this.o.onEvent?.(type, data); } catch (e) { this.log.warn({ callId: this.o.callId, err: errorText(e) }, 'event listener failed'); }
   }
 

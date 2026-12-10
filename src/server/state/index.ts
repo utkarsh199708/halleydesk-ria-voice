@@ -21,10 +21,10 @@ import { loadTeam } from '../../core/people/roster.js';
 import { buildTasks, handoverRuleText, loadTaskInput, taskView, type Task } from '../../core/people/tasks.js';
 import { noCallReason, callingWindowReason, dialCount } from '../../core/calls/eligibility.js';
 import { timeline } from '../../core/calls/cadence.js';
-import { inComparisonGroup } from '../../core/calls/holdout.js';
+import { heldOut } from '../../core/calls/holdout.js';
 import { payable } from '../../core/calls/book.js';
 import { computeBook } from '../../core/dashboard/index.js';
-import { renewalScore, scoreSummary, scoreOrder, type RenewalScore } from '../../core/scoring/index.js';
+import { renewalScore, scoreSummary, scoreOrder, speedToLeadBonus, leadAgeMinutes, type RenewalScore } from '../../core/scoring/index.js';
 import { callChecks, hasException } from '../../core/compliance/checks.js';
 import { consentOf, consentRegister } from '../../core/compliance/consent.js';
 import { complianceStatus } from '../../core/compliance/status.js';
@@ -106,6 +106,8 @@ function configOf(rules: Rules, adminName: string) {
     handoverWaitSecs: rules.handoverWaitSecs,
     holdoutPct: rules.holdoutPct,
     money: { brokeragePct: rules.money?.brokeragePct ?? null, costPerMinute: rules.money?.costPerMinute ?? null, pilotFee: rules.money?.pilotFee ?? null },
+    /* the fact sheet (RR-217); rules stored before it existed carry none */
+    facts: { ...(rules.facts ?? { company: '', plans: '', offerTerms: '', neverPromise: '' }) },
     /* a missing setting counts as required (the core's approvalRequired) */
     languages: { enabled: rules.languages.enabled.slice(), default: rules.languages.default, requireApproval: rules.languages.requireApproval !== false },
     /* Stop all calling: every screen shows a bar while it is on */
@@ -119,7 +121,8 @@ function configOf(rules: Rules, adminName: string) {
   };
 }
 
-export interface StateExtra { demo: boolean; status: { part: string; ok: boolean; detail: string }[] }
+/** `recording`: this server keeps the audio of its calls, so the Live call screen shows the notice */
+export interface StateExtra { demo: boolean; status: { part: string; ok: boolean; detail: string }[]; recording?: boolean }
 
 /* ---------- estimates kept between requests ----------
    The estimate of a policy depends on the policy, its calls this cycle, the rules and the day. It is worked out
@@ -130,7 +133,9 @@ const scoreCache = new Map<string, { head: string; sig: string; score: RenewalSc
 function scoreKeeper(rules: Rules, now: Date) {
   const head = istDate(now) + '|' + JSON.stringify(rules);
   return (p: Policy, c: { now: Date; rules: Rules; calls: readonly CallRecord[] }): RenewalScore => {
-    const sig = JSON.stringify(p) + (c.calls.length ? '|' + JSON.stringify(c.calls) : '');
+    /* a new lead's estimate also changes by the minute: the bonus ends five minutes after arrival (RR-221) */
+    const fresh = speedToLeadBonus(p, now) ? '|new ' + Math.round(leadAgeMinutes(p, now) ?? 0) : '';
+    const sig = JSON.stringify(p) + (c.calls.length ? '|' + JSON.stringify(c.calls) : '') + fresh;
     const hit = scoreCache.get(p.no);
     if (hit && hit.head === head && hit.sig === sig) return hit.score;
     const score = renewalScore(p, { ...c, now, rules });
@@ -172,8 +177,9 @@ function viewer(all: All, rules: Rules, actor: Actor, now: Date) {
     return {
       ...p,
       idx,
-      /* from the rules as they are now, not the flag stored when the share was last set */
-      holdout: inComparisonGroup(p.no, rules.holdoutPct),
+      /* from the rules as they are now, not the flag stored when the share was last set; a group already reported
+         to Halley Desk (outcome events on) stays */
+      holdout: heldOut(p, rules.holdoutPct),
       payable: payable(p),
       dials: dialCount(own),
       /* the reason calls.start would give, in the same order (eligibility.ts) */
@@ -299,7 +305,7 @@ export async function clientState(store: Store, rules: Rules, actor: Actor, now:
     compliance: fig.compliance,
     imports: fig.imports,
     importContract: { columns: contractColumns(windowDaysOf(rules)).map(c => ({ k: c.k, head: c.head, need: c.need, accepts: c.accepts })) },
-    live: { simulator, calls: fig.live.calls },
+    live: { simulator, recording: !!extra.recording, calls: fig.live.calls },
     connections: {
       calls: calling,
       whatsapp: connection(parts, /whatsapp/i),
