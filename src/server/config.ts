@@ -87,6 +87,7 @@ const envSchema = z.object({
   VENDOR_LIMITS: opt,
   DEMO_DATA_ONLY: flag('DEMO_DATA_ONLY'),
   DEMO_PHONE_PREFIXES: opt,
+  SUMMARY_LLM_MODEL: opt,
 
   WHATSAPP_PROVIDER: oneOf('WHATSAPP_PROVIDER', ['log', 'meta'] as const),
   META_TOKEN: opt,
@@ -307,6 +308,7 @@ export function loadConfigWithNotes(env: Env): LoadedConfig {
       ...(backupParts === 3 ? { llmBackup: { baseUrl: e.LLM_BACKUP_BASE_URL!, apiKey: e.LLM_BACKUP_API_KEY!, model: e.LLM_BACKUP_MODEL! } } : {}),
       ...(e.VENDOR_LIMITS ? { vendorLimits: e.VENDOR_LIMITS } : {}),
       ...(e.TTS_BACKUP_SPEAKER ? { ttsBackupSpeaker: e.TTS_BACKUP_SPEAKER } : {}),
+      ...(e.SUMMARY_LLM_MODEL ? { summaryModel: e.SUMMARY_LLM_MODEL } : {}),
       recordCalls: isTrue(e.RECORD_CALLS),
     },
     messaging: {

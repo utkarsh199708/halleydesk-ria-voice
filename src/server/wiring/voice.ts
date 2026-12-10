@@ -27,6 +27,7 @@ import { failoverChat, failoverTts, guardChat, guardStt, type ResilienceEvent } 
 import { OpenAiCompatibleChat, SarvamChat, SarvamSpeechToText, SarvamVoice, type BulbulModel } from '../../voice/providers/index.js';
 import type { AppConfig, ServerDeps } from '../contracts.js';
 import type { CallTracker } from '../scheduler/context.js';
+import { logSink, type TurnLatencyRecord } from '../../voice/runtime/turn-log.js';
 
 export interface SimulatorOptions {
   /** 'realtime' plays the call out for the Live call screen; 'instant' reports at once (tests) */
@@ -63,13 +64,15 @@ export function buildSimulator(config: AppConfig, log: ServerDeps['log'], calls:
   });
 }
 
-export function buildNative(config: AppConfig, log: ServerDeps['log']): BuiltVoice {
+/** `onTurnLatency` also gets each per-turn latency record (RR-285), so the Live call screen can show it (RR-308) */
+export function buildNative(config: AppConfig, log: ServerDeps['log'], onTurnLatency?: (r: TurnLatencyRecord) => void): BuiltVoice {
   const v = config.voice;
   const logger = { debug: (o: object, m: string) => log.debug(o, m), info: (o: object, m: string) => log.info(o, m), warn: (o: object, m: string) => log.warn(o, m), error: (o: object, m: string) => log.error(o, m) };
   /* RR-325 and RR-326: every service has a time limit with one retry, and a backup behind the same interface;
      each timeout and switch is logged (names only, no customer data) */
   const resilience = { onEvent: (e: ResilienceEvent) => log.warn({ service: e.service, event: e.type, ...('from' in e ? { from: e.from, to: e.to, reason: e.reason } : {}) }, 'voice service ' + e.type) };
-  const stt = guardStt(new SarvamSpeechToText({ apiKey: v.sarvamApiKey, logger }), resilience);
+  const rawStt = new SarvamSpeechToText({ apiKey: v.sarvamApiKey, logger });
+  const stt = guardStt(rawStt, resilience);
   const mainTts = new SarvamVoice({ apiKey: v.sarvamApiKey, logger, voice: { model: v.ttsModel as BulbulModel, speaker: v.ttsSpeaker, pace: v.ttsPace } });
   const stockTts = v.ttsBackupSpeaker && v.ttsBackupSpeaker !== v.ttsSpeaker
     ? new SarvamVoice({ apiKey: v.sarvamApiKey, logger, voice: { model: v.ttsModel as BulbulModel, speaker: v.ttsBackupSpeaker, pace: v.ttsPace } }) : undefined;
@@ -92,11 +95,12 @@ export function buildNative(config: AppConfig, log: ServerDeps['log']): BuiltVoi
     ...(transferTo ? { transferTo } : {}),
   }, {
     voice, stt, nlu, createDialogue, log: voiceLog(log),
+    ...(onTurnLatency ? { turnLatencySink: { write: (r: TurnLatencyRecord) => { logSink(voiceLog(log)).write(r); onTurnLatency(r); } } } : {}),
     // a call that must end early (a speech or voice service failed) says the approved closing line of its language
     closingLine,
     // connections are opened at start-up and again when a call is dialled after a long idle (RR-287);
     // only with a key, so a keyless dev server makes no outside request
-    ...(v.sarvamApiKey ? { warm: [{ name: 'sarvam-stt', warm: () => stt.warm() }, { name: 'sarvam-tts', warm: () => tts.warm() }, ...(model && 'warm' in model ? [{ name: 'language-model', warm: () => (model as OpenAiCompatibleChat).warm() }] : [])] } : {}),
+    ...(v.sarvamApiKey ? { warm: [{ name: 'sarvam-stt', warm: () => rawStt.warm() }, { name: 'sarvam-tts', warm: () => mainTts.warm() }, ...(mainModel && 'warm' in mainModel ? [{ name: 'language-model', warm: () => (mainModel as OpenAiCompatibleChat).warm() }] : [])] } : {}),
     ...(v.recordCalls ? { saveRecording: fileRecordings(config.dataDir) } : {}),
   });
   /* RR-331: what each vendor was sent, per month, with our own warning limits (the vendors' dashboards hold the real ones) */

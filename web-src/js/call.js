@@ -86,6 +86,7 @@ function liveCallEvent(e) {
       if (d.intent === 'card') c.lines.push({ who: 'note', text: 'Payment details refused on the call. Link only.', kind: 'warn' });
       break;
     case 'partial':
+    case 'partial_transcript': // RR-214 side-channel name for the same words
       c.partial = { text: d.text || '', lang: d.lang || c.lang, at: d.at };
       break;
     case 'state':
@@ -101,6 +102,7 @@ function liveCallEvent(e) {
       liveSyncSoon();
       break;
   }
+  if (typeof cbAfterEvent === 'function') cbAfterEvent(c, e); // RR-306 to RR-316: slots, score, reply times, summary
   /* RR-222: a simulated call that arrived is never auto-opened; it waits on the incoming card until accepted */
   if (!lcSimulated() || c.mine || c.accepted) {
     if (!LC.sel || !LC.calls[LC.sel] || (!lcActive(LC.calls[LC.sel]) && lcActive(c) && e.event === 'ringing')) LC.sel = c.id;
@@ -231,13 +233,14 @@ function lcPaint() {
       RV.toggleHtml(c ? c.lang : lang) +
       (typeof RV.devicesHtml === 'function' ? RV.devicesHtml() : '') +
     '</div>' + (block && !active ? liveCallBlockNote().replace('<p class="lv-block"', '<p class="lv-block" id="clBlock"') : !active ? liveUnapprovedNote() : '') + lcListHtml() + '<div id="lcInvite">' + lcInviteHtml() + '</div>' +
-    '<div class="cl-grid">' +
+    '<div class="cl-grid' + (typeof cbLeadHtml === 'function' ? ' cb-grid' : '') + '">' +
+      (typeof cbLeadHtml === 'function' ? '<aside class="cb-left" id="clLead" aria-label="Lead">' + cbLeadHtml(p, c) + '</aside>' : '') +
       '<section class="card cl-call is-' + st + '" id="clCall" aria-label="Call">' +
         /* RR-311/RR-312: Start, Mute, End, the call time, the microphone level and the agent state, at the top of the call */
         (typeof CC !== 'undefined' ? CC.barHtml(c, { active, connected: st === 'connected', simulated: sim, startOff: noCallWord(p) || !!block || !liveLangApproved(lang), startDescribedBy: block && !active ? 'clBlock' : '' }) : '') +
         '<div class="cl-stage">' +
           '<div class="cl-top"><div class="cl-top-l"><span class="cl-status ' + (st === 'ringing' ? 'ringing' : st) + '" id="cstatus">' + (st === 'ended' ? 'Call ended' : st === 'connected' ? (c.voicemail ? 'Voicemail' : c.fromState && !c.lines.length ? 'In progress' : 'Connected') : st === 'ringing' ? (c.status === 'dialling' ? 'Dialling' : 'Ringing') : 'Ready to call') + '</span><span class="cl-stagetxt" id="cstage">' + esc(c ? c.stage : 'Not started') + '</span>' + lcRecBadge(c) + '</div>' +
-            '<div class="cl-env">' + (CONFIG.callingPaused && CONFIG.callingPaused.on && !active ? '<span class="cl-env-w">All calling is stopped</span>' : '') + (!hoursOk && !active ? '<span class="cl-env-w" title="' + esc((S.rulesInfo && S.rulesInfo.hoursReason) || '') + '">Outside calling hours, ' + esc(clHours()) + '</span>' : '') + (sim ? '<span>Simulated: nobody is dialled</span>' : '') + '</div></div>' +
+            '<div class="cl-env">' + (CONFIG.callingPaused && CONFIG.callingPaused.on && !active ? '<span class="cl-env-w">All calling is stopped</span>' : '') + (!hoursOk && !active ? '<span class="cl-env-w" title="' + esc((S.rulesInfo && S.rulesInfo.hoursReason) || '') + '">Outside calling hours, ' + esc(clHours()) + '</span>' : '') + (sim ? '<span>Simulated: nobody is dialled</span>' : '') + (c && typeof cbAvgHtml === 'function' ? cbAvgHtml(c) : '') + '</div></div>' +
           '<div class="cl-mid"><div class="cl-who"><div class="cl-name">' + esc(p.name) + '</div>' +
             '<div class="cl-meta"><span class="mono" title="Number hidden">' + esc(p.phone) + '</span><span>' + esc(p.vehicle) + '</span><span class="mono">' + esc(p.reg) + '</span></div></div>' +
             (typeof CC !== 'undefined' ? '' : '<div class="cl-timer fig" id="ctimer" aria-label="Call time">' + lcTimer(c) + '</div>') + '</div>' +
@@ -250,7 +253,7 @@ function lcPaint() {
         '<div class="cl-tray" id="clTray">' + lcTrayHtml(c, p) + '</div>' +
       '</section>' +
       '<aside class="card cl-side" id="callSide" aria-label="Call record">' + lcSide(p, c) + '</aside>' +
-    '</div>';
+    '</div>' + (typeof cbTodayHtml === 'function' ? cbTodayHtml() : '');
   const tr = $('#transcript'); if (tr && nearEnd) tr.scrollTop = tr.scrollHeight;
   if (c) c.painted = c.lines.length;
   lcRecMount();
@@ -330,6 +333,7 @@ async function lcRecPlay(id, btn) {
     lcRecAudio = { id, url: URL.createObjectURL(blob), el };
     el.src = lcRecAudio.url;
     host.appendChild(el);
+    if (typeof cbReplay === 'function') cbReplay(el); // RR-317: the transcript follows the audio
   } catch (e) { liveShowError(btn, e.message); if (btn && btn.isConnected) btn.disabled = false; }
 }
 async function lcRecDl(id, btn) {
@@ -422,7 +426,7 @@ function lcIdle(p, lang) {
     '<p class="sub2">Her voice plays at a fixed level. For the clearest call, use a wired headset and keep speakerphone off.</p></div>';
 }
 function lcTranscript(c) {
-  if (!c.lines.length) {
+  if (!c.lines.length && !(c.partial && c.partial.text)) {
     const waited = c.status === 'dialling' && Date.now() - c.started > 8000;
     const words = c.fromState ? 'This call was started on another screen or by the schedule. Its lines show here from the next thing said.'
       : c.status !== 'dialling' ? 'Ringing'
@@ -436,8 +440,8 @@ function lcTranscript(c) {
     const old = i < seen ? ' cl-old' : '';
     if (l.who === 'note') return '<div class="sys' + old + (l.kind ? ' ' + l.kind : '') + '"><span class="cl-note-m">' + esc(l.text) + '</span></div>';
     const agent = l.who === 'agent';
-    return '<div class="line ' + (agent ? 'agent' : 'cust') + old + '"><div class="cl-spk"><span class="who">' + esc(agent ? CONFIG.agentVoiceName : first) + '</span><span class="cl-role sr-only">, ' + (agent ? 'AI agent' : 'customer') + '</span>' + (l.at != null ? '<span class="cl-ts num">' + mmss(Math.round(l.at)) + '</span>' : '') + '</div>' +
-      '<div class="cl-body"><span class="txt" lang="' + esc(l.lang || c.lang || 'en') + '">' + (agent ? esc(l.text) : lcHeardText(l)) + '</span>' + (!agent && l.heard ? '<span class="intent">Heard as <b>' + esc(l.heard) + '</b></span>' : '') + '</div></div>';
+    return '<div class="line ' + (agent ? 'agent' : 'cust') + old + (l.cut ? ' cb-cutline' : '') + '"' + (l.at != null ? ' data-at="' + Number(l.at) + '"' : '') + '><div class="cl-spk"><span class="who">' + esc(agent ? CONFIG.agentVoiceName : first) + '</span><span class="cl-role sr-only">, ' + (agent ? 'AI agent' : 'customer') + '</span>' + (l.at != null ? '<span class="cl-ts num">' + mmss(Math.round(l.at)) + '</span>' : '') + '</div>' +
+      '<div class="cl-body"><span class="txt" lang="' + esc(l.lang || c.lang || 'en') + '">' + (agent ? esc(l.text) : lcHeardText(l)) + '</span>' + (!agent && l.heard ? '<span class="intent">Heard as <b>' + esc(l.heard) + '</b></span>' : '') + (typeof cbLineExtra === 'function' ? cbLineExtra(c, l) : '') + '</div></div>';
   }).join('') + (c.partial && c.partial.text ? '<div class="line cust cl-partial"><div class="cl-spk"><span class="who">' + esc(first) + '</span><span class="cl-role sr-only">, customer, live transcript</span></div><div class="cl-body"><span class="txt" lang="' + esc(c.partial.lang || c.lang || 'en') + '">' + esc(c.partial.text) + '</span></div></div>' : '') + (c.status === 'ended' ? '<div class="sys cl-out"><span class="cl-note-m">Call ended' + (c.outcome && OUTCOMES[c.outcome] ? ': ' + esc(OUTCOMES[c.outcome].label) : '') + '</span></div>' : '');
 }
 function lcHeardText(line) {
@@ -528,7 +532,7 @@ function lcSide(p, c) {
   const n = k => items.filter(i => i.state === k).length;
   const SRW = { on: ' (done)', warn: ' (exception)', wait: ' (not yet)', na: '' };
   const rec = c && c.status === 'ended' ? (S.calls || []).find(r => r.id === c.id) : null;
-  return '<section class="cl-sec cl-data"><h3>Call data</h3>' +
+  return (typeof cbQualHtml === 'function' ? cbQualHtml(c) : '') + '<section class="cl-sec cl-data"><h3>Call data</h3>' +
       '<dl class="cl-kv cl-money">' +
         '<dt>Renewal premium</dt><dd class="num">' + inr(p.renewal) + '</dd>' +
         '<dt>Last year</dt><dd class="num">' + (p.last ? inr(p.last) : 'Not supplied') + '</dd>' +
@@ -555,7 +559,7 @@ function lcSide(p, c) {
 function lcSummary(c) {
   const rec = (S.calls || []).find(r => r.id === c.id);
   const lead = (S.leads || []).find(l => l.policyNo === c.policyNo);
-  if (!rec) return '<section class="cl-sum" aria-label="Call summary"><div class="cl-sum-top"><h2 class="cl-sum-out">' + esc(c.outcome && OUTCOMES[c.outcome] ? OUTCOMES[c.outcome].label : c.endStatus === 'no_answer' ? 'No answer' : 'Call ended') + '</h2></div><p class="cl-sum-what">Saving the outcome…</p></section>';
+  if (!rec) return '<section class="cl-sum" aria-label="Call summary"><div class="cl-sum-top"><h2 class="cl-sum-out">' + esc(c.outcome && OUTCOMES[c.outcome] ? OUTCOMES[c.outcome].label : c.endStatus === 'no_answer' ? 'No answer' : 'Call ended') + '</h2></div><p class="cl-sum-what">Saving the outcome…</p></section>' + (typeof cbPostHtml === 'function' ? cbPostHtml(c) : '');
   const meta = OUTCOMES[rec.outcome] || { label: rec.outcome };
   const tone = lead ? leadTone(lead) : outcomeTone(rec.outcome);
   const tempTxt = lead ? (lead.temp === 'closed' ? (tone === 'stop' ? 'Do not call' : 'Closed') : lead.temp.charAt(0).toUpperCase() + lead.temp.slice(1) + ' lead') : '';
@@ -572,7 +576,8 @@ function lcSummary(c) {
       '<div class="cl-sk-own"><dt>Owner</dt><dd>' + esc(rec.agent) + (role ? '<span>' + esc(role) + '</span>' : '') + '</dd></div>' +
     '</dl>' +
     '<div class="cl-sum-act" data-errhost>' + (lead ? '<button type="button" class="btn cl-b1" data-goto="leads">View on lead board</button>' : '') + '<button type="button" class="btn cl-b2" data-logopen="' + esc(rec.policyNo) + '" data-cpcall="' + esc(rec.id) + '">Open in call log</button>' +
-      (nextP ? '<button type="button" class="btn cl-b2" data-callnext="' + esc(nextP.no) + '">Call next: ' + esc(nextP.first) + '</button>' : '') + '</div></section>';
+      (nextP ? '<button type="button" class="btn cl-b2" data-callnext="' + esc(nextP.no) + '">Call next: ' + esc(nextP.first) + '</button>' : '') + '</div></section>' +
+    (typeof cbPostHtml === 'function' ? cbPostHtml(c) : '');
 }
 
 /* ---------- events ---------- */

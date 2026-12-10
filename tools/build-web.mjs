@@ -30,7 +30,7 @@ const CSS = ['base.css', 'renewals.css', 'schedule.css', 'call.css', 'leads.css'
   'compliance.css', 'score.css', 'live.css', 'responsive.css'];
 const JS = ['core.js', 'outcomes.js', 'shared.js', 'renewals.js', 'schedule.js', 'call.js', 'leads.js', 'dashboard.js', 'features.js',
   'tasks.js', 'team.js', 'compliance.js', 'score-model.js', 'score.js', 'shell.js',
-  'live/api.js', 'live/state.js', 'live/signin.js', 'live/screens.js', 'live/rules.js', 'live/team.js', 'live/voice.js', 'live/controls.js', 'live/topbar.js', 'live/boot.js'];
+  'live/api.js', 'live/state.js', 'live/signin.js', 'live/screens.js', 'live/rules.js', 'live/team.js', 'live/voice.js', 'live/controls.js', 'live/callboard.js', 'live/topbar.js', 'live/boot.js'];
 const FONTS = [
   ['Bricolage Grotesque', 'bricolage-grotesque-latin-wght-normal.woff2', '200 800', 'latin'],
   ['Hanken Grotesk', 'hanken-grotesk-latin-wght-normal.woff2', '100 900', 'latin'],

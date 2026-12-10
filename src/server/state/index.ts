@@ -160,8 +160,8 @@ async function readAll(store: Store, rules: Rules) {
   ]);
   /* the languages Ria may speak now; the policies are already read, so they are not read again */
   const reuse = { get: store.get.bind(store), list: ((kind: string, q?: unknown) => (kind === 'policy' && !q ? Promise.resolve(allPolicies) : store.list(kind as 'policy', q as undefined))) } as unknown as Store;
-  const langs = await speakableLangs({ store: reuse, rules });
-  return { allPolicies, allLeads, allCalls, starts, handovers, inbound, complaints, consentLog, imports, status, team, taskStates, langs };
+  const [langs, postCalls] = await Promise.all([speakableLangs({ store: reuse, rules }), store.list('postCall')]);
+  return { allPolicies, allLeads, allCalls, starts, handovers, inbound, complaints, consentLog, imports, status, team, taskStates, langs, postCalls };
 }
 type All = Awaited<ReturnType<typeof readAll>>;
 
@@ -220,7 +220,9 @@ function viewer(all: All, rules: Rules, actor: Actor, now: Date) {
       followUp: p ? followUpPreview(l, p, rules, now) : null,
     };
   };
-  const callView = (c: CallRecord) => { const k = callChecks(c); return { ...c, checks: k, exception: hasException(k, c) }; };
+  /* RR-313: the post-call summary goes with its call, so a reloaded screen still shows it */
+  const postCallOf = new Map(all.postCalls.map(x => [x.callId, x]));
+  const callView = (c: CallRecord) => { const k = callChecks(c); const pc = postCallOf.get(c.id); return { ...c, checks: k, exception: hasException(k, c), ...(pc ? { postCall: pc } : {}) }; };
   const seesLeadRec = (l: Lead) => seesLead(actor, l, byNo.get(l.policyNo));
   const seesCallRec = (c: CallRecord) => seesCall(actor, c, byNo.get(c.policyNo));
   const seesHandover = (h: All['handovers'][number]) => sees(h.policyNo, h.owner) || h.target === actor.name || h.backup === actor.name;

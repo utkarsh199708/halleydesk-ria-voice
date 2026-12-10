@@ -32,7 +32,10 @@ import { maskPhoneNumbers, scrubPhones } from '../vault.js';
 import { operationRoutes } from '../webhooks/index.js';
 import { dynamicStatus, staticStatus } from './status.js';
 import { LiveQualify } from './live-qualify.js';
+import { PostCallSummaries, summaryModelFor, type LeadFacts } from '../summary/index.js';
+import type { ChatModel } from '../../voice/contracts.js';
 import { buildNative, buildSimulator, type SimulatorOptions } from './voice.js';
+import { sideEvent } from '../http/call-events.js';
 
 /** what tests (and tools) may put in place of the configured parts */
 export interface OpsOverrides {
@@ -47,6 +50,8 @@ export interface OpsOverrides {
   scrypt?: ScryptParams;
   /** longest wait in stop() for calls in progress (default 100 seconds; main gives 120 in all) */
   stopTimeoutMs?: number;
+  /** RR-313: the post-call summary model (null: none); default from configuration */
+  summaryModel?: ChatModel | null;
 }
 
 export interface OpsHandle extends Operations {
@@ -92,7 +97,10 @@ export async function createOperationsWith(deps: ServerDeps, o: OpsOverrides = {
     simulator = buildSimulator(config, log, calls, o.simulator);
     runtime = simulator;
   } else {
-    const built = buildNative(config, log);
+    const built = buildNative(config, log, (r) => {
+      /* RR-308: the reply time of each turn on the side channel; stage stamps only, no words */
+      bus.publish(sideEvent(r.callId, calls.policyOf(r.callId) ?? '', 'turn_latency', { turn: r.turn, stages: r.t }));
+    });
     runtime = built.runtime; voiceHttp = built.http; voiceChecks = built.checks; native = true;
     closeVoice = () => built.native!.close();
   }
@@ -159,7 +167,20 @@ export async function createOperationsWith(deps: ServerDeps, o: OpsOverrides = {
     publish: (ev) => bus.publish(ev), policyNoOf: (id) => calls.policyOf(id), now,
     load: (no) => deps.runner.read(async (s, rules) => ({ policy: (await s.get('policy', no)) ?? null, rules })),
   });
-  runtime.onFinished((r) => report(r));
+  /* RR-313: the post-call summary follows each call's side-channel events and is made once the outcome is saved */
+  const postCall = new PostCallSummaries({
+    bus, log, now, store: new PgStore(db),
+    model: o.summaryModel !== undefined ? o.summaryModel : summaryModelFor(config, log),
+    readLead: (policyNo) => deps.runner.read(async (s): Promise<LeadFacts | undefined> => {
+      const [p, leads] = await Promise.all([s.get('policy', policyNo), s.list('lead', { where: { policyNo } })]);
+      if (!p) return undefined;
+      const l = (leads[0] ?? {}) as unknown as Record<string, unknown>;
+      const text = (k: string) => (typeof l[k] === 'string' && l[k] ? { [k]: l[k] as string } : {});
+      return { name: p.name, ...text('business'), ...text('city'), ...text('category'), ...text('source'), ...(typeof l.score === 'number' ? { score: l.score } : {}) };
+    }),
+  });
+  const unwatchCalls = bus.subscribe((e) => postCall.observe(e));
+  runtime.onFinished(async (r) => { await report(r); await postCall.finish(cleanReport(r)); });
   runtime.onEvent((e) => {
     if (e.type === 'answered') calls.markAnswered(e.callId);
     bus.publish({ type: 'call', callId: e.callId, policyNo: calls.policyOf(e.callId) ?? '', event: e.type, data: scrubPhones(e.data) });
@@ -197,6 +218,7 @@ export async function createOperationsWith(deps: ServerDeps, o: OpsOverrides = {
     async stop() {
       stopping = true;
       unwatch();
+      unwatchCalls();
       await guard.close();
       await scheduler.stop();
       routes.close();

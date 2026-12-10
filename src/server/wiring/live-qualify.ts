@@ -61,7 +61,7 @@ export class LiveQualify {
     for (const c of changed) {
       const v = live.q.state.slots[c.key];
       this.d.publish(sideEvent(e.callId, policyNo, 'slot_updated', {
-        key: c.key, label: cfg.slots.find((s) => s.key === c.key)?.label ?? c.key, value: v.value, confidence: v.confidence,
+        key: c.key, slot: c.key, label: cfg.slots.find((s) => s.key === c.key)?.label ?? c.key, value: v.value, confidence: v.confidence,
         turn: v.evidence.turn, quote: v.evidence.quote, action: c.action, low: !!v.low,
       }));
     }
@@ -70,7 +70,8 @@ export class LiveQualify {
     const was = live.last?.score ?? null;
     live.last = score;
     this.d.publish(sideEvent(e.callId, policyNo, 'score_changed', {
-      score: score.score, label: score.label, was, reasons: score.reasons, qualified: ev.state, missing: ev.missing,
+      score: score.score, label: score.label, was, ...(was !== null ? { delta: score.score - was } : {}), reasons: score.reasons, qualified: ev.state, missing: ev.missing,
+      qualification: { status: ev.state },
     }));
   }
 }

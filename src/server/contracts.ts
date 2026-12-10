@@ -56,6 +56,8 @@ export interface AppConfig {
     ttsBackupSpeaker?: string;
     /** our own monthly warning limits per vendor (VENDOR_LIMITS, RR-331) */
     vendorLimits?: string;
+    /** RR-313: the model for the post-call summary, at the llm address (default: llm.model) */
+    summaryModel?: string;
     recordCalls: boolean;
   };
   messaging: {
