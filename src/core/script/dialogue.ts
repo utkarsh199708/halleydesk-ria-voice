@@ -703,6 +703,8 @@ class ScriptDialogue implements Dialogue {
       if (info.detail && !this.r.identityConfirmed) { this.breach('Policy detail before the identity check ("' + key + '")'); continue; }
       let line: SpokenLine;
       try {
+        const gap = this.missingValue(s);
+        if (gap) throw new Error('no ' + gap + ' in the call data');
         line = this.render(this.pack, s);
         // a value that is missing from the call data shows up as these words: never said aloud
         if (/\b(undefined|NaN|null)\b/.test(line.text)) throw new Error('a value is missing');
@@ -721,6 +723,16 @@ class ScriptDialogue implements Dialogue {
     }
     this.lastSaid = said;
     return out;
+  }
+
+  /** the call-data value a line needs and does not have, if any */
+  private missingValue(s: Step): string | null {
+    const ok = (n: unknown): boolean => typeof n === 'number' && Number.isFinite(n) && n > 0;
+    const p = this.c.policy;
+    if ((s.key === 'offer2' || s.key === 'offer2Premium') && !ok(p.renewal)) return 'renewal premium';
+    if ((s.key === 'quote' || s.key === 'quoteChosen') && !ok(s.args?.quote?.premium)) return 'quote premium';
+    if (s.key === 'offer1' && (!p.last4 || !p.expiry || !p.ins)) return 'registration, end date or insurer';
+    return null;
   }
 
   private breach(text: string): void { this.breaches.push(text); this.note('Line withheld: ' + text, 'warn'); }
