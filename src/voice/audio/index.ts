@@ -9,3 +9,5 @@ export { writeWav, readWav, isWav, wavToMulaw, WavError } from './wav.js';
 export type { WavAudio } from './wav.js';
 export { createVad, VAD_DEFAULTS } from './vad.js';
 export type { Vad, VadEvent, VadOptions } from './vad.js';
+export { estimateWordTimings, wordsHeard, heardText } from './word-timing.js';
+export type { WordTiming } from './word-timing.js';
