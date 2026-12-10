@@ -31,6 +31,7 @@ import { languageStatus, syncTeam } from '../scheduler/ticks.js';
 import { maskPhoneNumbers, scrubPhones } from '../vault.js';
 import { operationRoutes } from '../webhooks/index.js';
 import { dynamicStatus, staticStatus } from './status.js';
+import { LiveQualify } from './live-qualify.js';
 import { buildNative, buildSimulator, type SimulatorOptions } from './voice.js';
 
 /** what tests (and tools) may put in place of the configured parts */
@@ -153,10 +154,16 @@ export async function createOperationsWith(deps: ServerDeps, o: OpsOverrides = {
     messaging, payments, calls, report, applyReport, linkAddress, stopping: () => stopping, unknownInbound: { whatsapp: 0 },
   };
 
+  /* RR-294: live slots and lead score for the Live call screen */
+  const liveQualify = new LiveQualify({
+    publish: (ev) => bus.publish(ev), policyNoOf: (id) => calls.policyOf(id), now,
+    load: (no) => deps.runner.read(async (s, rules) => ({ policy: (await s.get('policy', no)) ?? null, rules })),
+  });
   runtime.onFinished((r) => report(r));
   runtime.onEvent((e) => {
     if (e.type === 'answered') calls.markAnswered(e.callId);
     bus.publish({ type: 'call', callId: e.callId, policyNo: calls.policyOf(e.callId) ?? '', event: e.type, data: scrubPhones(e.data) });
+    void liveQualify.onEvent(e).catch((err) => log.warn({ callId: e.callId, err: errorLine(err) }, 'live qualification failed'));
   });
 
   /* demo data, then a team member record for every account */
