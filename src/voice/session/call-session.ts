@@ -15,7 +15,7 @@
 import type { CallReport, CallUsage, Dialogue, IntentData, LangCode, SpokenLine, Turn } from '../../core/kernel.js';
 import type { CallFlags, CallResult, TranscriptItem } from '../../core/types.js';
 import { istIso } from '../../core/time.js';
-import type { AudioFormat, Heard, LineAudio, NluResult, SpeechRecognitionStream } from '../contracts.js';
+import type { AudioFormat, Heard, MediaStream, LineAudio, NluResult, SpeechRecognitionStream } from '../contracts.js';
 import { bytesForMs, convertAudio, durationMs, sameFormat } from '../audio/index.js';
 import type { Clock, TimerId } from '../runtime/clock.js';
 import { errorText, silentLog, type VoiceLog } from '../runtime/log.js';
@@ -85,6 +85,11 @@ export class CallSession {
   private machinePending = false;
   private understood = false;
   private muted = false;
+  /** the person on the Live call screen muted the customer (RR-225): nothing they say is heard or kept */
+  private userMuted = false;
+  /** the link dropped and the call is waiting to be picked up again (RR-225) */
+  private dropped: { at: number; timer: TimerId } | null = null;
+  private stream: MediaStream;
   private quietWaiter: (() => void) | null = null;
 
   /* turn taking */
@@ -124,6 +129,7 @@ export class CallSession {
     this.clock = o.clock;
     this.log = o.log ?? silentLog;
     this.d = o.dialogue;
+    this.stream = o.stream;
     this.recorder = o.record ? new Recorder(o.stream.format, o.answeredAt) : null;
     this.player = new Player({
       stream: o.stream, clock: o.clock, frameMs: o.frameMs, leadMs: this.t.leadMs, drainGraceMs: this.t.drainGraceMs,
@@ -145,7 +151,7 @@ export class CallSession {
       try {
         this.realtime = streamStt.openStream(o.stream.format, { langHint: this.d.lang, keyterms: o.sttKeyterms });
         this.realtime.onProgress((event) => {
-          if (this.muted || this.ender.reason) return;
+          if (this.muted || this.userMuted || this.ender.reason) return;
           const timing = { providerAtMs: event.atMs, speechStartedAtMs: event.speechStartedAtMs, at: this.sinceAnswer() };
           if (event.type === 'speech_start' || event.type === 'speech_end') {
             this.emit(event.type, timing);
@@ -190,11 +196,58 @@ export class CallSession {
   /** an operator pressed stop, or the server is shutting down */
   stop(kind: 'operator' | 'shutdown'): void { this.ender.end({ kind }); }
 
+  /** RR-225: mute or unmute the customer. While muted nothing they say is listened to, transcribed or
+      recorded; a word half said when muting is dropped. Returns false once the call has ended. */
+  setMuted(on: boolean): boolean {
+    if (this.ender.reason) return false;
+    if (on === this.userMuted) return true;
+    this.userMuted = on;
+    if (on) this.listener.reset();
+    this.emit('state', { state: 'mute', muted: on });
+    return true;
+  }
+  get isMuted(): boolean { return this.userMuted; }
+
+  /** the link dropped and the call is waiting for a new stream */
+  get awaitingReconnect(): boolean { return this.dropped !== null && !this.ender.reason; }
+
+  /** RR-225: the call came back on a stream within the grace time. The conversation, its slots and its
+      transcript are untouched; lines said while the link was down were not heard and are not repeated. */
+  resume(stream: MediaStream): boolean {
+    const d = this.dropped;
+    if (!d || this.ender.reason) return false;
+    this.clock.clearTimeout(d.timer);
+    this.dropped = null;
+    const prev = this.stream;
+    this.stream = stream;
+    this.player.setStream(stream);
+    this.listener.reset();
+    if (stream !== prev) this.attach(stream);
+    this.emit('state', { state: 'reconnected', gapMs: Math.max(0, this.clock.now() - d.at) });
+    return true;
+  }
+
+  private attach(stream: MediaStream): void {
+    stream.onAudio((f) => { if (stream === this.stream) this.onFrame(f); });
+    stream.onClose(() => { if (stream === this.stream) this.ender.end({ kind: 'stream_closed' }); });
+    stream.onDrop?.(() => { if (stream === this.stream) this.onDrop(); });
+  }
+
+  private onDrop(): void {
+    if (this.ender.reason || this.dropped) return;
+    const at = this.clock.now();
+    this.log.warn({ callId: this.o.callId, at: this.sinceAnswer() }, 'the call link dropped; waiting to reconnect');
+    this.dropped = { at, timer: this.clock.setTimeout(() => {
+      if (!this.dropped) return;
+      this.dropped = null;
+      this.ender.end({ kind: 'stream_closed' });
+    }, this.t.reconnectGraceMs) };
+    this.emit('state', { state: 'reconnecting' });
+  }
+
   async run(): Promise<CallReport> {
-    const { stream } = this.o;
-    stream.onAudio((f) => this.onFrame(f));
-    stream.onClose(() => this.ender.end({ kind: 'stream_closed' }));
-    this.ender.onEnd(() => { this.player.interrupt(); this.realtime?.close(); this.wake(null); });
+    this.attach(this.stream);
+    this.ender.onEnd(() => { if (this.dropped) { this.clock.clearTimeout(this.dropped.timer); this.dropped = null; } this.player.interrupt(); this.realtime?.close(); this.wake(null); });
     this.limitTimer = this.clock.setTimeout(() => this.ender.end({ kind: 'time_limit' }), this.t.maxCallMs);
     this.emit('state', { state: 'answered' });
     try {
@@ -656,6 +709,7 @@ export class CallSession {
   }
 
   private onFrame(frame: Buffer): void {
+    if (this.userMuted) return;
     this.recorder?.add(frame, this.clock.now());
     if (this.muted || this.ender.reason) return;
     const wasSpeaking = this.listener.speaking;
@@ -801,6 +855,8 @@ export class CallSession {
     }
     this.muted = true;
     this.player.interrupt();
+    // the Live call screen's state indicator must not be left on "thinking" after an error
+    this.setState('ending');
     if (!this.dialogueEnded) {
       try { this.d.hangup(); } catch (err) { this.log.error({ callId: this.o.callId, err: errorText(err) }, 'script engine failed on hang-up'); }
       this.dialogueEnded = true;
@@ -821,9 +877,9 @@ export class CallSession {
       const at = Math.round(this.sinceAnswer() * 10) / 10;
       this.emit('line', { key: line.key, lang: line.lang, text: line.text, personal: line.personal, at });
       // a fresh player: the session's own one was stopped when the call ended
-      const p = new Player({ stream: this.o.stream, clock: this.clock, frameMs: this.o.frameMs, leadMs: this.t.leadMs, drainGraceMs: this.t.drainGraceMs, onFrame: (f, at) => this.recorder?.add(f, at) });
-      const closed = new Promise<void>((r) => this.o.stream.onClose(r));
-      await Promise.race([p.play(audio, this.o.stream.format), closed, this.delay(durationMs(audio.length, this.o.stream.format) + 3_000)]);
+      const p = new Player({ stream: this.stream, clock: this.clock, frameMs: this.o.frameMs, leadMs: this.t.leadMs, drainGraceMs: this.t.drainGraceMs, onFrame: (f, at) => this.recorder?.add(f, at) });
+      const closed = new Promise<void>((r) => this.stream.onClose(r));
+      await Promise.race([p.play(audio, this.stream.format), closed, this.delay(durationMs(audio.length, this.stream.format) + 3_000)]);
       this.notes.push({ after: this.seen, item: { t: 'line', who: 'agent', text: line.text, key: line.key, lang: line.lang, at } });
     } catch {
       // no audio for the closing line: hang up without it

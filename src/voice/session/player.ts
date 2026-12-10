@@ -28,6 +28,9 @@ export class Player {
 
   get playing(): boolean { return this.active !== null; }
 
+  /** the call came back on a new stream (RR-225): later lines go there */
+  setStream(stream: MediaStream): void { this.o = { ...this.o, stream }; }
+
   /** stop the line now and drop what the carrier has queued */
   interrupt(): void {
     if (!this.active) return;

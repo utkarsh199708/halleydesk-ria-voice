@@ -237,6 +237,18 @@ describe('the Live call routes', () => {
     expect([r.status, r.json.error.code]).toEqual([400, 'bad_request']);
   });
 
+  it('mute answers 409 for a simulated call, which has no live audio, and 404 for an unknown call (RR-225)', async () => {
+    const w = await make();
+    await importList(w, [{ no: 'HD-L-0003', name: 'Mute Live', phone: '9876500083', expiresInDays: 25 }]);
+    const { callId } = await w.runner.run('calls.start', { policyNo: 'HD-L-0003', interactive: true }, DESK) as { callId: string };
+    const r = await call(w, 'POST', '/api/live/mute', { body: { callId, muted: true }, actor: DESK });
+    expect([r.status, r.json.error.code]).toEqual([409, 'no_live_audio']);
+    const u = await call(w, 'POST', '/api/live/mute', { body: { callId: 'nope', muted: true }, actor: DESK });
+    expect(u.status).toBe(404);
+    const bad = await call(w, 'POST', '/api/live/mute', { body: { callId }, actor: DESK });
+    expect(bad.status).toBe(400);
+  });
+
   it('stop runs calls.stop as the person and ends the call', async () => {
     const w = await make();
     await importList(w, [{ no: 'HD-L-0002', name: 'Stop Live', phone: '9876500082', expiresInDays: 25 }]);

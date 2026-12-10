@@ -51,6 +51,8 @@ export interface SessionTuning extends ListenerTuning {
   holdWaitMs: number;
   /** maximum time spent extending repeated hold requests */
   holdMaxMs: number;
+  /** a link that drops for less than this comes back as the same call (RR-225); longer and the call ends */
+  reconnectGraceMs: number;
 }
 
 export const SESSION_DEFAULTS: SessionTuning = {
@@ -85,6 +87,7 @@ export const SESSION_DEFAULTS: SessionTuning = {
   silenceRePromptMs: 5_000,
   holdWaitMs: 45_000,
   holdMaxMs: 60_000,
+  reconnectGraceMs: 5_000,
 };
 
 export type SessionEventType = 'line' | 'heard' | 'partial' | 'speech_start' | 'speech_end' | 'stt_final' | 'state';

@@ -219,4 +219,6 @@ export interface VoiceRuntime {
   active(): number;
   /** ask a live call to end (operator pressed stop) */
   stop(callId: string): Promise<void>;
+  /** mute or unmute what the customer says (RR-225); false when the call has no live audio to mute */
+  mute?(callId: string, muted: boolean): Promise<boolean>;
 }
