@@ -52,7 +52,7 @@ export const PHRASES: Array<[string, string]> = [
   ['sounds good', '#yes'], ['would be good', '#yes'], ['that is good', '#yes'], ['theek rahega', '#yes'], ['thik rahega', '#yes'], ['chalega', '#yes'],
   ['bol rha', '#speak'], ['bol rhaa', '#speak'], ['bol rhi', '#speak'],
   ['no way', '#no'], ['not at all', '#no'], ['bilkul nahi', '#no'], ['bilkul nahin', '#no'], ['hargiz nahi', '#no'], ['kabhi nahi', '#no'],
-  ['no time', '#later'], ['do not have time', '#later'], ['have no time', '#later'], ['go ahed', '#yes'],
+  ['no time', '#later'], ['can not talk', '#later'], ['can not speak', '#later'], ['baat nahi kar sakta', '#later'], ['baat nahi kar sakti', '#later'], ['do not have time', '#later'], ['have no time', '#later'], ['go ahed', '#yes'],
   ['time nahi', '#later'], ['time nahin', '#later'], ['waqt nahi', '#later'],
   ['nahi chahiye', '#not #interest'], ['nahin chahiye', '#not #interest'], ['nai chahiye', '#not #interest'], ['mat karo', '#not #interest'],
   ['nahi karna', '#not #interest'], ['nahin karna', '#not #interest'], ['nahi karwana', '#not #interest'],
