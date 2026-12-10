@@ -22,6 +22,7 @@ import { createNlu } from '../../voice/nlu/index.js';
 import { audioCacheFor } from './audio.js';
 import { recordedLineSeconds } from './recorded.js';
 import { createVoice } from '../../voice/voice.js';
+import { parseVendorLimits, VendorUsageTracker } from '../../voice/runtime/vendor-usage.js';
 import { failoverChat, failoverTts, guardChat, guardStt, type ResilienceEvent } from '../../voice/runtime/resilience.js';
 import { OpenAiCompatibleChat, SarvamChat, SarvamSpeechToText, SarvamVoice, type BulbulModel } from '../../voice/providers/index.js';
 import type { AppConfig, ServerDeps } from '../contracts.js';
@@ -94,6 +95,15 @@ export function buildNative(config: AppConfig, log: ServerDeps['log']): BuiltVoi
     // a call that must end early (a speech or voice service failed) says the approved closing line of its language
     closingLine,
     ...(v.recordCalls ? { saveRecording: fileRecordings(config.dataDir) } : {}),
+  });
+  /* RR-331: what each vendor was sent, per month, with our own warning limits (the vendors' dashboards hold the real ones) */
+  const tracker = new VendorUsageTracker({
+    ...(config.dataDir !== ':memory:' ? { file: join(config.dataDir, 'vendor-usage.json') } : {}),
+    limits: parseVendorLimits(v.vendorLimits).limits,
+    onLimit: (s, month) => log.warn({ vendor: s.vendor, unit: s.unit, used: Math.round(s.used), limit: s.max, month }, 'vendor usage is ' + (s.state === 'over' ? 'over' : 'near') + ' the monthly limit set in VENDOR_LIMITS'),
+  });
+  native.runtime.onFinished(async (r) => {
+    await tracker.record(r.usage, { carrier: v.carrier ?? 'unknown', stt: 'sarvam', voice: 'sarvam', ...(model ? { llm: v.llm ? 'llm' : 'sarvam-chat' } : {}) }, new Date(r.endedAt));
   });
   const checks = voiceSelfCheck({
     carrier: v.carrier as CarrierName, carrierAccount: v.carrierAccount, publicUrl: config.publicUrl, callerId: v.callerId,

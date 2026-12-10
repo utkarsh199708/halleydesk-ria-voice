@@ -1,6 +1,7 @@
 /* Configuration: read once from the environment at start-up and validated.
    Every problem is reported together, each naming the variable and what is wrong, so a
    person setting up a server can fix them in one pass. No secret has a default. */
+import { parseVendorLimits } from '../voice/runtime/vendor-usage.js';
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import type { AppConfig } from './contracts.js';
@@ -82,6 +83,8 @@ const envSchema = z.object({
   LLM_BACKUP_MODEL: opt,
   TTS_BACKUP_SPEAKER: opt,
   /* RR-329: refuse a customer list with real-looking numbers */
+  /* RR-331: our own monthly warning limits per vendor, e.g. carrier:twilio.minutes=600,voice:sarvam.chars=500000 */
+  VENDOR_LIMITS: opt,
   DEMO_DATA_ONLY: flag('DEMO_DATA_ONLY'),
   DEMO_PHONE_PREFIXES: opt,
 
@@ -228,6 +231,7 @@ export function loadConfigWithNotes(env: Env): LoadedConfig {
   const backupParts = [e.LLM_BACKUP_BASE_URL, e.LLM_BACKUP_API_KEY, e.LLM_BACKUP_MODEL].filter(Boolean).length;
   if (backupParts > 0 && backupParts < 3) problems.push('LLM_BACKUP_BASE_URL, LLM_BACKUP_API_KEY and LLM_BACKUP_MODEL must be set together, or none of them');
   if (backupParts === 3 && llmParts < 3) problems.push('LLM_BACKUP_* needs the main LLM_BASE_URL, LLM_API_KEY and LLM_MODEL as well: the backup only answers when the main model fails');
+  if (e.VENDOR_LIMITS) for (const why of parseVendorLimits(e.VENDOR_LIMITS).problems) problems.push('VENDOR_LIMITS: ' + why);
   if (e.DEMO_PHONE_PREFIXES && !/^\d{3,8}(,\d{3,8})*$/.test(e.DEMO_PHONE_PREFIXES)) problems.push('DEMO_PHONE_PREFIXES must be digit prefixes separated by commas, for example 98765,99999');
   if (e.LLM_BASE_URL && parseUrl(e.LLM_BASE_URL)?.protocol !== 'https:' && prod) problems.push('LLM_BASE_URL must start with https:// in production');
 
@@ -301,6 +305,7 @@ export function loadConfigWithNotes(env: Env): LoadedConfig {
       ttsPace: e.TTS_PACE ?? 1,
       llm: e.LLM_BASE_URL && e.LLM_API_KEY && e.LLM_MODEL ? { baseUrl: e.LLM_BASE_URL, apiKey: e.LLM_API_KEY, model: e.LLM_MODEL } : undefined,
       ...(backupParts === 3 ? { llmBackup: { baseUrl: e.LLM_BACKUP_BASE_URL!, apiKey: e.LLM_BACKUP_API_KEY!, model: e.LLM_BACKUP_MODEL! } } : {}),
+      ...(e.VENDOR_LIMITS ? { vendorLimits: e.VENDOR_LIMITS } : {}),
       ...(e.TTS_BACKUP_SPEAKER ? { ttsBackupSpeaker: e.TTS_BACKUP_SPEAKER } : {}),
       recordCalls: isTrue(e.RECORD_CALLS),
     },

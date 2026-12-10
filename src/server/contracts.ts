@@ -54,6 +54,8 @@ export interface AppConfig {
     llmBackup?: { baseUrl: string; apiKey: string; model: string };
     /** a stock Sarvam speaker used when the main voice fails (RR-326) */
     ttsBackupSpeaker?: string;
+    /** our own monthly warning limits per vendor (VENDOR_LIMITS, RR-331) */
+    vendorLimits?: string;
     recordCalls: boolean;
   };
   messaging: {

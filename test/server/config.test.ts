@@ -76,3 +76,23 @@ describe('configuration', () => {
     expect(c.bootstrapAdmin).toBeUndefined();
   });
 });
+
+describe('readiness settings (RR-326, RR-329, RR-331)', () => {
+  const base = { DATA_KEY: KEY };
+  it('needs the backup model as all three settings, with the main model set', () => {
+    expect(problems({ ...base, LLM_BACKUP_MODEL: 'x' })).toEqual(['LLM_BACKUP_BASE_URL, LLM_BACKUP_API_KEY and LLM_BACKUP_MODEL must be set together, or none of them']);
+    expect(problems({ ...base, LLM_BACKUP_BASE_URL: 'https://b.example', LLM_BACKUP_API_KEY: 'k', LLM_BACKUP_MODEL: 'm' })[0]).toContain('needs the main LLM_BASE_URL');
+  });
+  it('reads the backup, the demo-data guard and the vendor limits', () => {
+    const c = loadConfig({ ...base, LLM_BASE_URL: 'https://a.example', LLM_API_KEY: 'k', LLM_MODEL: 'm', LLM_BACKUP_BASE_URL: 'https://b.example', LLM_BACKUP_API_KEY: 'k2', LLM_BACKUP_MODEL: 'm2',
+      TTS_BACKUP_SPEAKER: 'meera', DEMO_DATA_ONLY: 'true', VENDOR_LIMITS: 'carrier:twilio.minutes=600' } as never);
+    expect(c.voice.llmBackup?.model).toBe('m2');
+    expect(c.voice.ttsBackupSpeaker).toBe('meera');
+    expect(c.demoDataOnly).toEqual({ phonePrefixes: ['98765'] });
+    expect(c.voice.vendorLimits).toBe('carrier:twilio.minutes=600');
+  });
+  it('refuses a malformed limit and malformed prefixes', () => {
+    expect(problems({ ...base, VENDOR_LIMITS: 'twilio=600' })[0]).toContain('VENDOR_LIMITS: "twilio=600"');
+    expect(problems({ ...base, DEMO_PHONE_PREFIXES: '98x' })[0]).toContain('DEMO_PHONE_PREFIXES');
+  });
+});
