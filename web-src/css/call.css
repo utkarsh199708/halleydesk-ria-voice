@@ -393,3 +393,10 @@
   /* base.css stops all animation; call.js then draws a still voice shape while Ria speaks. */
   #view-call .cl-wave i{transition:none}
 }
+
+/* ---------- RR-228 microphone and speaker picker, RR-230 capture settings ---------- */
+#view-call .cl-dev{display:flex;flex-wrap:wrap;gap:var(--s-2) var(--s-3);align-items:flex-end}
+#view-call .cl-dev .cl-field{min-width:0}
+#view-call .cl-dev select{height:36px;max-width:24ch;font-size:var(--t-sm);color:var(--ink)}
+#view-call .cl-dev-note{flex-basis:100%;font-size:var(--t-xs);color:var(--ink-3)}
+#view-call .cl-dev-ok{flex-basis:100%;font-size:var(--t-xs);color:var(--ink-2)}
