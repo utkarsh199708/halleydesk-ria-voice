@@ -571,7 +571,7 @@ class ScriptDialogue implements Dialogue {
     if (this.r.identityConfirmed && !this.r.quote && !has('priceq') && !['quotes', 'quoteOk', 'family'].includes(p.name) && this.c.policy.renewal > 0) {
       g.push({ id: 'priceq', reply: 'priceq', run: () => this.aside([{ key: 'offer2Premium' }]) });
     }
-    if (this.r.identityConfirmed && !has('later') && !has('busy') && !TIME_POINTS.has(p.name)) {
+    if (this.r.identityConfirmed && !has('later') && !has('busy') && !has('details') && !TIME_POINTS.has(p.name)) {
       g.push({ id: 'later', reply: 'later', run: d => { this.remember('objection', 'busy'); return this.later(d); } });
     }
     g.push({ id: 'hold', reply: 'hold', run: () => this.holdOn() });

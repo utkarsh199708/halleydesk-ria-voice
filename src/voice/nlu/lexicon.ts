@@ -49,6 +49,10 @@ export const PHRASES: Array<[string, string]> = [
   ['card number', '#card'], ['bank details', '#card'], ['account number', '#card'],
   ['let me think', '#details'], ['think about it', '#details'], ['send me the details', '#details'], ['send details', '#details'],
   ['not interested', '#not #interest'], ['interest illa', '#not #interest'], ['interest nahi', '#not #interest'],
+  ['sounds good', '#yes'], ['would be good', '#yes'], ['that is good', '#yes'], ['theek rahega', '#yes'], ['thik rahega', '#yes'], ['chalega', '#yes'],
+  ['bol rha', '#speak'], ['bol rhaa', '#speak'], ['bol rhi', '#speak'],
+  ['no way', '#no'], ['not at all', '#no'], ['bilkul nahi', '#no'], ['bilkul nahin', '#no'], ['hargiz nahi', '#no'], ['kabhi nahi', '#no'],
+  ['no time', '#later'], ['do not have time', '#later'], ['have no time', '#later'], ['go ahed', '#yes'],
   ['time nahi', '#later'], ['time nahin', '#later'], ['waqt nahi', '#later'],
   ['nahi chahiye', '#not #interest'], ['nahin chahiye', '#not #interest'], ['nai chahiye', '#not #interest'], ['mat karo', '#not #interest'],
   ['nahi karna', '#not #interest'], ['nahin karna', '#not #interest'], ['nahi karwana', '#not #interest'],
@@ -124,7 +128,7 @@ export const STOPWORDS = new Set([
   'hai', 'hain', 'ho', 'hoon', 'hu', 'main', 'mein', 'me', 'ka', 'ki', 'ke', 'ko', 'se', 'kar', 'karo', 'karna', 'karni', 'do', 'de', 'na', 'to', 'bhi',
   'nga', 'unga', 'enna', 'ennoda', 'en', 'naan', 'nan', 'neenga', 'ithu', 'adhu', 'antha', 'indha', 'la', 'le', 'ah', 'pa', 'ma', 'da', 'konjam',
   'get', 'got', 'give', 'go', 'going', 'come', 'make', 'it', 'if', 'but', 'as', 'by', 'up', 'out', 'into', 'than', 'too', 'still', 'more', 'much', 'raha', 'rahi', 'rahe', 'itself',
-  'aur', 'bhi', 'pe', 'par', 'wala', 'wali',
+  'aur', 'bhi', 'pe', 'par', 'wala', 'wali', 'bhej', 'bhejo', 'bhejiye', 'bhejna', 'rha', 'rhaa', 'rhi', 'rahaa',
   'hello', 'hi', 'hey', 'send', 'sending', 'tell', 'say', 'said', 'know', 'see', 'thing', 'things', 'ok so',
 ]);
 

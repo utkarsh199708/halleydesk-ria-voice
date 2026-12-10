@@ -40,8 +40,16 @@ const NO_IDS = new Set(['no', 'decline', 'notint', 'not_interested']);
 const POLARITY = new Set(['#yes', '#no']);
 const WORD_POS: Record<string, number> = { one: 1, two: 2, three: 3, first: 1, second: 2, third: 3, '1': 1, '2': 2, '3': 3 };
 
+const QUESTION_START = /^(does|do|is|are|can|could|will|would|what|how|which|when|why|where|who|kya|kaise|kitna|kab|kaun|kyun)\b/;
+function looksLikeQuestion(english: string, native: string): boolean {
+  const e = english.trim().toLowerCase();
+  return /\?\s*$/.test(e) || /\?\s*$/.test(native.trim()) || QUESTION_START.test(e) || /\b(kya|kaise)\b.*\b(hai|hoga|milega|hota|hogi)\b/.test(e);
+}
+
 function polarityOf(tokens: string[]): Polarity {
-  for (const t of tokens) {
+  // "haan haan, bilkul nahi" / "yeah right, no way": when both are said, the last word stands
+  const both = tokens.includes('#yes') && tokens.includes('#no');
+  for (const t of both ? [...tokens].reverse() : tokens) {
     if (t === '#yes') return 'yes';
     if (t === '#no') return 'no';
   }
@@ -60,7 +68,8 @@ function profile(o: IntentOption, ids: Record<OverrideKind, string[]>): Profile 
   const texts = [o.label, ...o.examples].filter(s => typeof s === 'string' && s.trim());
   const phrases = texts.map(s => tokenize(s));
   let polarity: Polarity = YES_IDS.has(o.id) ? 'yes' : NO_IDS.has(o.id) ? 'no' : null;
-  if (!polarity) {
+  // asking for a language is neither a yes nor a no, whatever its examples start with
+  if (!polarity && o.takes !== 'language') {
     const votes = phrases.map(leadingPolarity).filter(Boolean);
     const yes = votes.filter(v => v === 'yes').length, no = votes.filter(v => v === 'no').length;
     polarity = yes > no ? 'yes' : no > yes ? 'no' : null;
@@ -157,6 +166,8 @@ export function classifyByRules(input: NluInput, overrideIds: Record<OverrideKin
     // the any-time handlers are chosen only by detectOverride above; their examples share words with real
     // answers ("what is the price?" against "too costly") and must not win on word overlap
     if (p.override && HANDLER_KINDS.has(p.override) && overrideIds[p.override].includes(p.option.id)) score = Math.min(score, 0.3);
+    // "a question the script cannot answer" needs a question
+    if (p.option.id === 'question' && !looksLikeQuestion(english, native)) score = Math.min(score, 0.3);
     const data: IntentData = {};
     if (!p.override && pol && p.polarity) {
       if (p.polarity === pol) score = pure ? Math.max(score, 0.75) : score + 0.15;

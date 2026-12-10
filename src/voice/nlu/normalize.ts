@@ -69,6 +69,9 @@ export function tokenize(english: string, native = ''): Tokens {
 const LONG_WORDS = Object.keys(WORDS).filter(k => k.length >= 6);
 const nearCache = new Map<string, string | undefined>();
 function nearWord(w: string): string | undefined {
+  // a held or doubled letter ("yesss", "okk") is the same word
+  const single = w.replace(/(.)\1+/g, '$1');
+  if (single !== w && WORDS[single]) return WORDS[single];
   if (w.length < 6 || !/^[a-z]+$/.test(w)) return undefined;
   if (nearCache.has(w)) return nearCache.get(w);
   const hits = new Set(LONG_WORDS.filter(k => Math.abs(k.length - w.length) <= 1 && k[0] === w[0] && editDistance(k, w) === 1).map(k => WORDS[k]));
