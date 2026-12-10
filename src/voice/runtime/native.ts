@@ -15,7 +15,7 @@ import { frameMsOf, isInProcess } from '../telephony/types.js';
 import { realClock, type Clock, type TimerId } from './clock.js';
 import { errorText, silentLog, type VoiceLog } from './log.js';
 
-export type VoiceEvent = { callId: string; type: 'ringing' | 'answered' | 'line' | 'heard' | 'partial' | 'speech_start' | 'speech_end' | 'stt_final' | 'state' | 'ended'; data: unknown };
+export type VoiceEvent = { callId: string; type: 'ringing' | 'answered' | 'line' | 'heard' | 'partial' | 'speech_start' | 'speech_end' | 'stt_final' | 'barge_in' | 'audio_played' | 'state' | 'ended'; data: unknown };
 
 export interface RuntimeOptions {
   carrier: TelephonyProvider;
@@ -41,6 +41,9 @@ export interface RuntimeOptions {
   closingLine?: (lang: LangCode) => SpokenLine | undefined;
   clock?: Clock;
   log?: VoiceLog;
+  /** called when a call is dialled, so provider connections are open or re-opened while the
+      phone rings (RR-287). A failure changes nothing: the first use opens the connection. */
+  warm?: () => Promise<unknown>;
   /** longest wait for calls in progress when the runtime closes */
   closeTimeoutMs?: number;
 }
@@ -114,6 +117,7 @@ export class NativeVoiceRuntime implements VoiceRuntime {
     }
     if (call.done) return;
     this.prewarmGreeting(call);
+    if (this.o.warm) void this.o.warm().catch(() => undefined);
     // backstop when the carrier never reports an outcome
     call.timers.push(this.clock.setTimeout(() => {
       if (call.done || call.session || call.answeredAt !== null) return;

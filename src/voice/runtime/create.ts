@@ -11,6 +11,8 @@ import type { FetchFn } from '../telephony/types.js';
 import { realClock, type Clock } from './clock.js';
 import type { VoiceLog } from './log.js';
 import { NativeVoiceRuntime } from './native.js';
+import { logSink, TurnLatencyLog, type TurnLogSink } from './turn-log.js';
+import { WarmPool, type Warmable } from '../providers/warm.js';
 
 export interface NativeVoiceConfig {
   carrier: CarrierName;
@@ -47,6 +49,10 @@ export interface NativeVoiceDeps {
   /** a ready carrier adapter instead of the configured one (tests, a scripted loopback) */
   carrier?: TelephonyProvider;
   loopbackScript?: (callId: string) => LoopbackScript;
+  /** where turn latency records go (RR-285); default: the runtime log */
+  turnLatencySink?: TurnLogSink;
+  /** providers to keep connected: opened before the first call and re-opened after idle (RR-287) */
+  warm?: Warmable[];
 }
 
 export function createNativeVoice(config: NativeVoiceConfig, deps: NativeVoiceDeps): NativeVoice {
@@ -60,6 +66,7 @@ export function createNativeVoice(config: NativeVoiceConfig, deps: NativeVoiceDe
     timeLimitSec: maxCallMin * 60 + 60,
     ...(deps.loopbackScript ? { loopbackScript: deps.loopbackScript } : {}),
   });
+  const pool = deps.warm?.length ? new WarmPool({ parts: deps.warm, clock, ...(deps.log ? { log: deps.log } : {}) }) : null;
   const runtime = new NativeVoiceRuntime({
     carrier, voice: deps.voice, stt: deps.stt, nlu: deps.nlu, createDialogue: deps.createDialogue, clock,
     // the greeting is rendered from a throwaway preview while the phone rings, so its audio is
@@ -72,8 +79,13 @@ export function createNativeVoice(config: NativeVoiceConfig, deps: NativeVoiceDe
     ...(config.recordCalls && deps.saveRecording ? { saveRecording: deps.saveRecording } : {}),
     ...(deps.closingLine ? { closingLine: deps.closingLine } : {}),
     ...(deps.log ? { log: deps.log } : {}),
+    ...(pool ? { warm: () => pool.ensure('call') } : {}),
   });
-  return { runtime, http: runtime.http, close: () => runtime.close() };
+  const sink = deps.turnLatencySink ?? (deps.log ? logSink(deps.log) : null);
+  const turnLog = sink ? new TurnLatencyLog({ clock, sink }) : null;
+  if (turnLog) runtime.onEvent((e) => turnLog.handle(e));
+  if (pool) void pool.ensure('startup');
+  return { runtime, http: runtime.http, close: async () => { await runtime.close(); turnLog?.flushAll(); } };
 }
 
 export interface CheckItem { part: string; ok: boolean; detail: string }

@@ -87,7 +87,7 @@ export const SESSION_DEFAULTS: SessionTuning = {
   holdMaxMs: 60_000,
 };
 
-export type SessionEventType = 'line' | 'heard' | 'partial' | 'speech_start' | 'speech_end' | 'stt_final' | 'state';
+export type SessionEventType = 'line' | 'heard' | 'partial' | 'speech_start' | 'speech_end' | 'stt_final' | 'barge_in' | 'audio_played' | 'state';
 
 export interface CallSessionOptions {
   callId: string;
