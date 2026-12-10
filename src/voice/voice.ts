@@ -10,6 +10,7 @@ import { PHONE_AUDIO } from './contracts.js';
 import type { AudioCache, AudioFormat, LineAudio, TextToSpeech, Voice } from './contracts.js';
 import { convertAudio } from './audio/convert.js';
 import { sameFormat, silence } from './audio/frames.js';
+import { mixRoomTone, parseRoomTone } from './audio/room-tone.js';
 import { audioKey, validScope } from './cache/key.js';
 import type { VoiceLogger } from './providers/http.js';
 import { findMarkup, speechText } from './text/index.js';
@@ -27,6 +28,8 @@ export interface VoiceOptions {
   pronunciations?: readonly PronunciationEntry[];
   /** pauses and pace (RR-277). Absent: each line is one request at the voice's own pace. */
   prosody?: Partial<ProsodyConfig>;
+  /** a very light tone mixed under each clip (RR-282); off unless enabled */
+  roomTone?: { enabled?: boolean; levelDb?: number };
   /** words after which a short pause is wanted (the customer's name) */
   names?: () => readonly string[];
   logger?: VoiceLogger;
@@ -59,6 +62,7 @@ export function createVoice(o: VoiceOptions): VoiceFacade {
   const now = o.now ?? (() => performance.now());
   const prosody = o.prosody ? parseProsody(o.prosody) : undefined;
   const prosodyOn = !!prosody && prosody.enabled;
+  const tone = parseRoomTone(o.roomTone);
   const inflight = new Map<string, Promise<Buffer>>();
   const stats: VoiceStats = { synthesizedChars: 0, cachedChars: 0, syntheses: 0, cacheHits: 0, failures: 0 };
   let prewarmChain: Promise<unknown> = Promise.resolve();
@@ -71,7 +75,8 @@ export function createVoice(o: VoiceOptions): VoiceFacade {
 
   /** what the cache key covers: the text sent plus the pace and pause settings that shape it */
   function keyText(text: string): string {
-    return prosodyOn ? text + '\u0000' + prosodyFingerprint(prosody) + '\u0000' + (o.names?.() ?? []).join('|') : text;
+    const withTone = tone.enabled ? '\u0000tone:' + tone.levelDb : '';
+    return (prosodyOn ? text + '\u0000' + prosodyFingerprint(prosody) + '\u0000' + (o.names?.() ?? []).join('|') : text) + withTone;
   }
 
   function keyFor(line: SpokenLine): string {
@@ -109,7 +114,7 @@ export function createVoice(o: VoiceOptions): VoiceFacade {
   async function synthesize(key: string, line: SpokenLine, text: string, scope: string): Promise<Buffer> {
     const t0 = now();
     const out = await render(line, text);
-    const audio = out.audio;
+    const audio = mixRoomTone(out.audio, format, tone);
     if (audio.length === 0) throw new Error('the voice returned no audio for line ' + line.key);
     stats.syntheses++;
     stats.synthesizedChars += out.chars;
