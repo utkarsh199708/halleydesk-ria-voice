@@ -29,9 +29,12 @@ describe('WebRTC transport', () => {
 
   it('hands the browser a join token and closes every room on shutdown', async () => {
     const t = new LoopbackTransport();
-    const room = await t.createRoom('C9');
+    /* a long call id: a short one such as 'C9' turns up inside the random token by chance
+       about once in 130 runs, which made this test fail at random */
+    const callId = 'call-20261210-renewal-0009';
+    const room = await t.createRoom(callId);
     expect(room.token).toMatch(/^loopback-join-[\w-]{32}$/);
-    expect(room.token).not.toContain('C9');
+    expect(room.token).not.toContain(callId);
     expect(room.createdAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
     await t.close();
     expect(t.active()).toBe(0);
