@@ -13,6 +13,7 @@ import { HttpRefusal, toHttpError } from './errors.js';
 import { registerDataRoutes } from './data.js';
 import { registerEventRoutes } from './events.js';
 import { registerExtraRoutes } from './extras.js';
+import { registerHdRoutes } from './hd.js';
 import { registerIntegrationRoutes } from './integrations-routes.js';
 import { createLogger } from './logger.js';
 import { compressReply } from './compress.js';
@@ -46,14 +47,22 @@ export function sessionCookieName(publicUrl: string): string {
   return publicUrl.startsWith('https:') ? '__Host-hd_session' : 'hd_session';
 }
 
-export async function createApp(deps: AppDeps): Promise<FastifyInstance> {
+export async function createApp(given: AppDeps): Promise<FastifyInstance> {
+  /* with the shared sign-in on, every look at a session also makes the five-minute check with the identity service */
+  const deps: AppDeps = given.hd ? { ...given, auth: { ...given.auth, resolve: given.hd.resolve } } : given;
   const { config, auth, runner } = deps;
+  /** told to the web app on every /api reply, so it knows whether to offer "Sign in with Halley Desk" */
+  const sharedSignIn = deps.hd ? (deps.hd.sso.only ? 'only' : 'on') : undefined;
   const now = deps.now ?? (() => new Date());
   const https = config.publicUrl.startsWith('https:');
-  const headers = securityHeaders(https, browserCallPolicy(config));
+  /* calls taken in the browser over LiveKit open the CSP to that server and the microphone; with the shared sign-in on,
+     "Sign out" in the top bar leads on to the identity service (form-action) */
+  const headers = securityHeaders(https, { ...browserCallPolicy(config), ...(deps.hd ? { formAction: [deps.hd.sso.issuerOrigin] } : {}) });
   const origins = allowedOrigins(config.publicUrl, config.env, config.port);
   const cookieName = sessionCookieName(config.publicUrl);
   const status = (): StatusPart[] => deps.status?.() ?? [];
+  // only the native runtime keeps audio; demo and simulated calls write no file, so they show no notice
+  const recording = !config.demo && config.voice.mode === 'native' && config.voice.recordCalls;
 
   const app = Fastify({
     loggerInstance: (deps.logger ?? createLogger(config.logLevel)) as FastifyBaseLogger,
@@ -95,7 +104,8 @@ export async function createApp(deps: AppDeps): Promise<FastifyInstance> {
   app.addHook('onSend', async (req, reply, payload) => {
     reply.headers(headers);
     reply.header('x-request-id', req.id);
-    if (req.url.startsWith('/api/')) noStore(reply);
+    if (req.url.startsWith('/api/')) { noStore(reply); if (sharedSignIn) reply.header('x-hd-sign-in', sharedSignIn); }
+    else if (req.url.startsWith('/auth/hd/')) noStore(reply);
     // the page links app.js and app.css with a hash of their content, so a linked copy never changes
     else if (HASHED_ASSET.test(req.url) && reply.statusCode === 200) reply.header('cache-control', 'public, max-age=31536000, immutable');
     return compressReply(req, reply, payload);
@@ -145,6 +155,7 @@ export async function createApp(deps: AppDeps): Promise<FastifyInstance> {
   const cookieOpts = { httpOnly: true, sameSite: 'lax' as const, secure: https, path: '/' };
 
   app.post('/api/login', async (req, reply) => {
+    if (sharedSignIn === 'only') throw new HttpRefusal(403, 'shared_sign_in_only', 'Email and password sign-in is switched off here. Use Sign in with Halley Desk.');
     const body = loginBody.safeParse(req.body);
     if (!body.success) throw new HttpRefusal(400, 'bad_request', 'Enter your email address and password.');
     const email = body.data.email.trim().toLowerCase();
@@ -187,7 +198,7 @@ export async function createApp(deps: AppDeps): Promise<FastifyInstance> {
     const t = now();
     const at = sync();
     const state = await runner.read((store, rules) =>
-      deps.composition.buildClientState(store, rules, actor, t, { demo: config.demo, status: status(), browserCalls: browserCalls(config) }));
+      deps.composition.buildClientState(store, rules, actor, t, { demo: config.demo, status: status(), browserCalls: browserCalls(config), recording }));
     return sendJson(req, reply, 200, { ok: true, state, sync: at }, 'state');
   });
 
@@ -210,7 +221,7 @@ export async function createApp(deps: AppDeps): Promise<FastifyInstance> {
     const since = changes.since(q.data.since, q.data.epoch);
     if (since.full) return sendJson(req, reply, 200, { ok: true, delta: { full: true, why: since.why }, sync: at }, 'delta');
     const delta = await runner.read((store, rules) =>
-      build(store, rules, actor, t, { demo: config.demo, status: status(), browserCalls: browserCalls(config) }, { policies: since.policies, auditAfter: q.data.audit }));
+      build(store, rules, actor, t, { demo: config.demo, status: status(), browserCalls: browserCalls(config), recording }, { policies: since.policies, auditAfter: q.data.audit }));
     return sendJson(req, reply, 200, { ok: true, delta: delta ?? { full: true, why: 'too many Activity entries' }, sync: at }, 'delta');
   });
 
@@ -238,6 +249,7 @@ export async function createApp(deps: AppDeps): Promise<FastifyInstance> {
     return sendJson(req, reply, 200, { ok: true, result }, 'cmd:' + name);
   });
 
+  registerHdRoutes(app, deps, { cookieName, cookieOpts, now });
   registerUserRoutes(app, deps);
   registerDataRoutes(app, deps, now);
   await registerIntegrationRoutes(app, deps, now);

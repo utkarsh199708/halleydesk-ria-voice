@@ -31,8 +31,15 @@ export function livekitSources(url: string | undefined): string[] {
 
 /* The web app is served as separate script and style files, so no inline script is needed.
    Inline style attributes are allowed (style-src-attr) because a few screens set widths
-   that way; <style> elements and inline scripts are not. */
-export function contentSecurityPolicy(https: boolean, calls: BrowserCallPolicy = {}): string {
+   that way; <style> elements and inline scripts are not.
+   `formAction`: other origins a form may lead to. With the Halley Desk shared sign-in on, the top bar's "Sign out"
+   form is answered with a redirect to the identity service, and a browser blocks that redirect unless its origin is
+   allowed here. */
+export interface HeaderOptions extends BrowserCallPolicy {
+  formAction?: readonly string[];
+}
+
+export function contentSecurityPolicy(https: boolean, o: HeaderOptions = {}): string {
   return [
     "default-src 'self'",
     "script-src 'self'",
@@ -41,26 +48,26 @@ export function contentSecurityPolicy(https: boolean, calls: BrowserCallPolicy =
     "img-src 'self' data:",
     "font-src 'self'",
     "media-src 'self' blob:",
-    ["connect-src 'self'", ...livekitSources(calls.livekitUrl)].join(' '),
+    ["connect-src 'self'", ...livekitSources(o.livekitUrl)].join(' '),
     "worker-src 'self'",
     "object-src 'none'",
     "base-uri 'none'",
     "frame-ancestors 'none'",
-    "form-action 'self'",
+    ["form-action 'self'", ...(o.formAction ?? [])].join(' '),
     ...(https ? ['upgrade-insecure-requests'] : []),
   ].join('; ');
 }
 
-export function securityHeaders(https: boolean, calls: BrowserCallPolicy = {}): Record<string, string> {
+export function securityHeaders(https: boolean, o: HeaderOptions = {}): Record<string, string> {
   return {
-    'content-security-policy': contentSecurityPolicy(https, calls),
+    'content-security-policy': contentSecurityPolicy(https, o),
     'x-content-type-options': 'nosniff',
     'x-frame-options': 'DENY',
     'referrer-policy': 'no-referrer',
     'cross-origin-opener-policy': 'same-origin',
     'cross-origin-resource-policy': 'same-origin',
     // the microphone only for this site's own pages, and only when a person takes calls in the browser
-    'permissions-policy': 'camera=(), microphone=' + (calls.microphone ? '(self)' : '()') + ', geolocation=(), payment=(), usb=()',
+    'permissions-policy': 'camera=(), microphone=' + (o.microphone ? '(self)' : '()') + ', geolocation=(), payment=(), usb=()',
     ...(https ? { 'strict-transport-security': 'max-age=31536000; includeSubDomains' } : {}),
   };
 }

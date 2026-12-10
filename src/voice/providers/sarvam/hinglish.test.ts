@@ -38,7 +38,7 @@ describe('SarvamVoice speaking Hinglish', () => {
     expect(v.supports('hg')).toBe(true);
     await v.synthesize({ text: line, lang: 'hg', format: PHONE_AUDIO });
     expect(JSON.parse(String(calls[0].init.body))).toMatchObject({ text: line, language_code: 'hi-IN' });
-    expect(v.voiceId('hg')).toMatch(/\|hi-IN$/);
+    expect(v.voiceId('hg')).toMatch(/\|hi-IN(\||$)/);
   });
 });
 
@@ -92,11 +92,15 @@ describe('SarvamSpeechToText on a call with Hinglish', () => {
     expect((await new SarvamSpeechToText({ apiKey: KEY, fetch: plain.fetch }).transcribe(utterance, PHONE_AUDIO, { langHint: 'en', langs: ['en', 'hi'] })).lang).toBe('hi');
   });
 
-  it('keeps transcribe mode, and Hindi, on a call without Hinglish', async () => {
-    const { fetch, calls } = scriptedFetch([{ status: 200, body: stt('Yes.') }, { status: 200, body: stt('हाँ policy renew कर दो') }]);
+  it('asks for Roman letters (translit), and keeps Hindi, on a Hindi call without Hinglish', async () => {
+    const { fetch, calls } = scriptedFetch([{ status: 200, body: stt('Yes.') }, { status: 200, body: stt('haan policy renew kar do') }]);
     const h = await new SarvamSpeechToText({ apiKey: KEY, fetch }).transcribe(utterance, PHONE_AUDIO, { langHint: 'hi', langs: ['en', 'hi', 'ta'] });
-    expect(fields(calls[1].init)).toMatchObject({ mode: 'transcribe' });
+    expect(fields(calls[1].init)).toMatchObject({ mode: 'translit' });
     expect(h.lang).toBe('hi');
+    // another language keeps its own script
+    const ta = scriptedFetch([{ status: 200, body: stt('Yes.', 'ta-IN') }, { status: 200, body: stt('ஆமாம்', 'ta-IN') }]);
+    await new SarvamSpeechToText({ apiKey: KEY, fetch: ta.fetch }).transcribe(utterance, PHONE_AUDIO, { langHint: 'ta', langs: ['en', 'hi', 'ta'] });
+    expect(fields(ta.calls[1].init)).toMatchObject({ mode: 'transcribe' });
     // the agent may ask for codemix itself
     const cm = scriptedFetch([{ status: 200, body: stt('Yes.') }, { status: 200, body: stt('हाँ') }]);
     await new SarvamSpeechToText({ apiKey: KEY, fetch: cm.fetch, mode: 'codemix' }).transcribe(utterance, PHONE_AUDIO, { langHint: 'hi' });

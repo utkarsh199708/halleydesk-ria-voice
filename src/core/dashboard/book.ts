@@ -6,7 +6,7 @@ import type { Actor } from '../kernel.js';
 import type { CallRecord, Lead, Policy, Rules } from '../types.js';
 import type { LeadPayment } from '../types.calls.js';
 import { addDays, istDate } from '../time.js';
-import { inComparisonGroup } from '../calls/holdout.js';
+import { heldOut } from '../calls/holdout.js';
 import { seesCall, seesLead, seesPolicy, can } from '../people/permissions.js';
 import { payable } from '../scoring/estimate.js';
 import { costOf, type CostResult, type PriceTable } from './cost.js';
@@ -136,7 +136,7 @@ export function computeBook(input: BookInput): Book {
         b.staffRows.push({ policyNo: p.no, name: p.name, amount: amt, ref: pay?.ref || null, by: pay?.by ?? null, time: pay?.time ?? null });
       }
     } else if (s === 'awaiting') { b.awaiting.n++; b.awaiting.prem += amt; }
-    else if (s === 'open' && inComparisonGroup(p.no, Number(rules.holdoutPct) || 0)) b.held++;
+    else if (s === 'open' && heldOut(p, Number(rules.holdoutPct) || 0)) b.held++;
     else b[s]++;
     if (p.counted?.reached) b.reached++;
     if (s === 'awaiting' || s === 'callback' || s === 'team' || s === 'open') {
@@ -154,9 +154,11 @@ export function computeBook(input: BookInput): Book {
 
   /* the comparison group against the called group, on one outcome: paid this cycle */
   const pct = Number(rules.holdoutPct) || 0;
-  if (pct > 0) {
+  /* with outcome events on, policies already reported keep their group when the share changes, so a comparison
+     group can remain after the share went back to 0% */
+  if (pct > 0 || policies.some((p) => heldOut(p, pct))) {
     const grp = (held: boolean): { n: number; paid: number; share: string } => {
-      const ps = policies.filter((p) => inComparisonGroup(p.no, pct) === held);
+      const ps = policies.filter((p) => heldOut(p, pct) === held);
       const paid = ps.filter((p) => policyState(p) === 'paid').length;
       return { n: ps.length, paid, share: share(paid, ps.length) };
     };

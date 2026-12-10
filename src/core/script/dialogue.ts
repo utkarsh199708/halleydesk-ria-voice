@@ -20,7 +20,7 @@ export const LISTEN_MS = 7000;
 /** a little longer when the customer has to think of a time */
 export const LISTEN_TIME_MS = 10000;
 /** how long Ria waits, silently, after the customer asked her to wait ("ek minute", "hold on") */
-export const HOLD_MS = 20000;
+export const HOLD_MS = 45000;
 /** below this confidence an answer that would end the call (vehicle sold, renewed elsewhere) is checked first */
 export const CONFIRM_BELOW = 0.8;
 
@@ -165,7 +165,7 @@ class ScriptDialogue implements SwitchingDialogue {
   /** times the customer said they are not interested: the second time closes without asking again */
   private notIntN = 0;
   private readonly r = {
-    identityConfirmed: false, quote: null as Quote | null, slot: null as CallbackSlot | null, channel: null as Channel | null,
+    identityConfirmed: false, quote: null as Quote | null, quoteConfirmed: false, slot: null as CallbackSlot | null, slotConfirmed: false, channel: null as Channel | null,
     doNotCall: false, humanAsked: false, handover: null as CallResult['handover'], objection: false, detailsRequested: false,
     discountAsked: false, cardOffered: false, elseIns: null as string | null, elseExp: null as string | null,
     newVehicle: null as boolean | null, hungUp: false, voicemail: false, intents: [] as string[],
@@ -366,7 +366,7 @@ class ScriptDialogue implements SwitchingDialogue {
       return { ...this.turn([{ key: 'repWaitBack' }, ...this.backSteps(from)], from), bargeIn: true };
     }
     this.silenceN++;
-    if (this.silenceN === 1) return this.turn([{ key: 'silence1' }], p);
+    if (this.silenceN <= 2) return this.turn([{ key: 'silence1' }], p);
     this.note('No response from the customer', 'warn');
     return this.end([{ key: 'silenceEnd' }], this.customerSpoke ? 'call_failed' : 'no_answer_voicemail');
   }
@@ -415,9 +415,11 @@ class ScriptDialogue implements SwitchingDialogue {
       langsUsed: [...this.langsUsed],
       identityConfirmed: this.r.identityConfirmed,
       quote: q,
+      quoteConfirmed: this.r.quoteConfirmed,
       agreedPremium: agreed ? (q ? q.premium : this.c.policy.renewal) : null,
       agreedInsurer: agreed ? (q ? q.ins : this.c.policy.ins) : null,
       slot: this.r.slot,
+      slotConfirmed: this.r.slotConfirmed,
       channel: this.r.channel,
       doNotCall: this.r.doNotCall,
       humanAsked: this.r.humanAsked,
@@ -541,14 +543,16 @@ class ScriptDialogue implements SwitchingDialogue {
   private pickQuote(i: number, d?: IntentData): Turn {
     const q = this.c.policy.quotes[i];
     this.r.quote = q;
-    // "option one, send it on WhatsApp": the link goes at once (the chosen line already warns about card and OTP)
+    this.r.quoteConfirmed = false;
+    // "option one, send it on WhatsApp": the link goes at once (the chosen line already warns about card and OTP).
+    // The read-back was not answered, so the quote is not marked confirmed.
     const then = d?.then?.id;
     if (this.c.policy.wa && (then === 'wa' || then === 'ok' || then === 'renew')) {
       this.thenUsed = true;
       return this.link('whatsapp', [{ key: 'quoteChosen', args: { quote: q, quoteIndex: i } }]);
     }
     return this.enter({ name: 'quoteOk', prompt: [{ key: 'quoteChosen', args: { quote: q, quoteIndex: i } }], listenMs: LISTEN_MS, bargeIn: true, opts: [
-      { id: 'ok', reply: 'ok', run: () => this.link(this.c.policy.wa ? 'whatsapp' : 'sms') },
+      { id: 'ok', reply: 'ok', run: () => { this.r.quoteConfirmed = true; return this.link(this.c.policy.wa ? 'whatsapp' : 'sms'); } },
       { id: 'card', reply: 'card', run: () => this.cardStop() },
     ] });
   }
@@ -578,8 +582,15 @@ class ScriptDialogue implements SwitchingDialogue {
   private confirmCallback(s: CallbackSlot, lead: Step[] = []): Turn {
     const confirm: Step = { key: 'laterConfirm', args: { slot: s } };
     return this.enter({ name: 'callbackConfirm', prompt: [...lead, confirm], back: [confirm], listenMs: LISTEN_MS, bargeIn: true, opts: [
-      { id: 'right', reply: 'right', run: () => this.end([{ key: 'laterCloseWarm' }], 'callback_requested') },
-      { id: 'no', reply: 'notRight', hint: 'The time Ria repeated is not right; wants another time', run: () => { this.r.slot = null; return this.askCallback([{ key: 'later1' }]); } },
+      { id: 'right', reply: 'right', run: () => { this.r.slotConfirmed = true; return this.end([{ key: 'laterCloseWarm' }], 'callback_requested'); } },
+      { id: 'no', reply: 'notRight', hint: 'The time Ria repeated is not right; wants another time', run: d => {
+        // "no, make it 6": understanding puts the corrected time on the "no" itself; a time said after "not"
+        // ("no, not at 6") is not one, so only that time is read back
+        const corrected = d?.time ? slotFromTime(this.c.now, String(d.time), this.c.rules) : null;
+        if (corrected) { this.r.slot = corrected; this.r.slotConfirmed = false; return this.confirmCallback(corrected); }
+        this.r.slot = null; this.r.slotConfirmed = false;
+        return this.askCallback([{ key: 'later1' }]);
+      } },
     ] });
   }
 
@@ -972,6 +983,7 @@ class ScriptDialogue implements SwitchingDialogue {
     this.log.push({ t: 'line', who: 'cust', text, heard: label, lang: this.lang, intent: o.id });
     this.r.intents.push(label);
     this.customerSpoke = true;
+    this.silenceN = 0;
   }
 
   private render(pack: LangPack, s: Step): SpokenLine {

@@ -247,12 +247,13 @@ export async function runScenario(s: Scenario): Promise<RunResult> {
     if (info?.detail && !identity) failures.push('rule: policy detail "' + t.key + '" before the customer confirmed who they are');
   }
   for (const b of r.flags?.breaches ?? []) failures.push('rule (script engine): ' + b);
-  /* asked to repeat or to speak slowly, saying the question again is right */
+  /* asked to repeat or to speak slowly, saying the question again is right; so is asking again whether the customer
+     is there after a second silence (she asks twice before the call ends) */
   let lastAgent: TranscriptItem | null = null;
   let askedAgain = false;
   for (const t of items) {
     if (t.who === 'cust') { askedAgain = t.intent === 'rep_repeat' || t.intent === 'rep_slow'; continue; }
-    if (lastAgent && t.text === lastAgent.text && !askedAgain) failures.push('rule: the same sentence twice in a row: "' + t.key + '" ("' + t.text + '")');
+    if (lastAgent && t.text === lastAgent.text && !askedAgain && t.key !== 'silence1') failures.push('rule: the same sentence twice in a row: "' + t.key + '" ("' + t.text + '")');
     lastAgent = t;
     askedAgain = false;
   }

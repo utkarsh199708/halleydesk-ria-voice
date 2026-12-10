@@ -38,3 +38,12 @@ export function fromSarvamCode(code: string | null | undefined): LangCode | unde
   if (!m) return undefined;
   return m[1] === 'od' ? 'or' : m[1];
 }
+
+export type NativeMode = 'transcribe' | 'translit' | 'codemix';
+
+/** The mode of the request for the customer's own words. A call in or with Hinglish, or an agent that asks for it,
+    uses "codemix", which is what tells Hinglish from Hindi; other Hindi "translit"; any other language its script. */
+export function nativeMode(lang: LangCode | undefined, langs: readonly string[], asked?: 'transcribe' | 'codemix'): NativeMode {
+  if (asked === 'codemix' || (lang !== undefined && base(lang) === 'hg') || langs.includes('hg')) return 'codemix';
+  return lang !== undefined && base(lang) === 'hi' ? 'translit' : 'transcribe';
+}

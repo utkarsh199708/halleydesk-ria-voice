@@ -23,6 +23,7 @@ import { CALLBACK_RETRY_MIN, milestoneAt, planNext, type PlannedAction } from '.
 import { isOpen, openLink, withdrawLink } from './links.js';
 import { channelWord, messagesAfter, pickLang, sendTemplate } from './messages.js';
 import { moneyState, payable } from './book.js';
+import { caseOutcomeFor, closedReasonFor, PERSON_OUTCOMES } from './facts.js';
 
 const AGREED = new Set<OutcomeCode>(['renewal_agreed', 'alternative_quote_chosen']);
 const CLOSING = new Set<OutcomeCode>(['not_interested', 'already_renewed_elsewhere', 'vehicle_sold', 'wrong_person', 'do_not_call_requested']);
@@ -516,6 +517,22 @@ export async function applyReport(ctx: Ctx, report: CallReport): Promise<ApplyRe
       (transfer ? ' Handover raised for ' + target + '.' : '') + (by ? ' Started by ' + by + '.' : ''), p.no);
   }
   if (o === 'do_not_call_requested' || r?.doNotCall) ctx.audit('dnc', p.name + ' was added to the do-not-call list during the call.', p.no);
+
+  /* outcome facts (types.outcomes.ts), stated only when the server collects them */
+  if (ctx.outcome) {
+    const renewal = { policyNo: p.no, endDate: p.expiry };
+    const endedAt = istIso(report.endedAt);
+    if (rec.connected && !earlier.some(c => c.connected)) ctx.outcome({ event: 'renewal.contacted', ...renewal, at: istIso(report.answeredAt ?? report.startedAt) });
+    /* one case per call that reached the owner: identity confirmed, or handed to a person at the customer's request */
+    if (r && (r.identityConfirmed || transfer)) {
+      ctx.outcome({ event: 'case.finished', callId: rec.id, at: endedAt, startedAt, finishedAt: endedAt, outcome: caseOutcomeFor(o), personInvolved: PERSON_OUTCOMES.has(o) });
+    }
+    /* the journey ends without a renewal: a do-not-call request always, any other closing answer only when this call
+       changed the lead. A renewal that is already paid is not closed by a later call. */
+    const optedOut = (o === 'do_not_call_requested' || !!r?.doNotCall) && !dncBefore;
+    const reason = optedOut ? 'opted_out' : keep || dncBefore ? null : closedReasonFor(o);
+    if (reason && !paidAlready) ctx.outcome({ event: 'renewal.closed', ...renewal, at: endedAt, reason });
+  }
 
   return { callId: rec.id, outcome: o, leadId: lead?.id ?? null, kept: !!keep, next: plan };
 }

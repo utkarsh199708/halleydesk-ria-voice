@@ -236,7 +236,7 @@ describe('a whole call over the loopback carrier', () => {
   });
 
   it('cannot run for ever: the call length limit ends it', async () => {
-    const rig = loopbackRig({ script: { steps: [{ silence: true }, { silence: true }] }, dialogue: { listenMs: 30_000 }, runtime: { session: { maxCallMs: 40_000 }, closingLine } });
+    const rig = loopbackRig({ script: { steps: [{ silence: true }, { silence: true }] }, dialogue: { listenMs: 30_000 }, runtime: { session: { maxCallMs: 40_000, silenceRePromptMs: 30_000 }, closingLine } });
     const r = await rig.call();
     expect(r.failure).toMatch(/limit of 1 minutes|limit/);
     expect(r.status).toBe('completed');
@@ -363,10 +363,14 @@ describe('what understanding is given', () => {
 
   it('the wait for an answer runs on through utterances with no words', async () => {
     // three wordless sounds 1.2 s apart inside the 6 s wait, then nothing: Ria checks the customer is there 6 s after
-    // she began to listen, not 6 s after the last sound
+    // she began to listen, not 6 s after the last sound (the usual 5 s cap on a turn's wait is lifted to keep the
+    // fake script's 6 s)
     const fmt = PHONE_AUDIO;
     const sounds = Buffer.concat([speechClip(600, fmt), silence(1_200, fmt), speechClip(600, fmt), silence(1_200, fmt), speechClip(600, fmt)]);
-    const rig = loopbackRig({ script: { steps: [{ say: sounds, afterMs: 500 }, { silence: true }, { silence: true }] }, heard: [{ text: '' }, { text: '' }, { text: '' }] });
+    const rig = loopbackRig({
+      script: { steps: [{ say: sounds, afterMs: 500 }, { silence: true }, { silence: true }] }, heard: [{ text: '' }, { text: '' }, { text: '' }],
+      runtime: { session: { silenceRePromptMs: 6_000 } },
+    });
     let listenAt = -1;
     let stillAt = -1;
     rig.runtime.onEvent((e) => {

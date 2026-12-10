@@ -12,6 +12,7 @@ import { seesPolicy } from '../people/permissions.js';
 import { transferTarget } from '../people/routing.js';
 import { callingWindowReason, noCallReason } from './eligibility.js';
 import { milestoneAt, planNext, type PlannedAction } from './cadence.js';
+import { reportAssignment } from './holdout.js';
 import { syncInList } from './links.js';
 import { sendTemplate } from './messages.js';
 import { agentConfigFor, defaultAgentFor, resolvedAgent } from '../agents/resolve.js';
@@ -137,6 +138,8 @@ export async function startCall(ctx: Ctx, policy: Policy, o: { lang?: LangCode |
     ...(agent ? { agentId: agent.id, agentVersion: agent.version } : {}),
   };
   await ctx.store.put('callStart', callId, start);
+  /* outcome events: Ria's first call makes a waiting renewal's group final; the checks above passed, so it is hers */
+  if (reportAssignment(ctx, policy, ctx.rules.holdoutPct, false)) await ctx.store.put('policy', policy.no, policy);
   ctx.effect({
     type: 'start_call', policyNo: policy.no, callId, lang: input.lang, reason: o.reason === 'manual' ? 'manual' : 'queue', ...(o.interactive ? { interactive: true } : {}),
     ...(agent ? { agentId: agent.id, ...(agent.version === 'draft' ? { useDraft: true } : {}) } : {}),

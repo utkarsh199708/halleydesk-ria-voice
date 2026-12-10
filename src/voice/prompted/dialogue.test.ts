@@ -28,7 +28,8 @@ describe('a prompted call', () => {
     expect(t.say[0]!.text).toMatch(/^Hello \w+, I am Ria, an AI assistant from SSG Insurance Brokers\. This call may be recorded\.$/);
     expect(t.bargeIn).toBe(false);
     expect(t.expect.map((o) => o.id)).toEqual(['free']);
-    expect(t.listenMs).toBe(8000);
+    // the agent's silence check at its default, the session's usual 5 s
+    expect(t.listenMs).toBe(5000);
     expect(d.flags()).toMatchObject({ ai: true, rec: true, nopay: true, dnc: true, window: true, breaches: [] });
     expect(d.transcript()[0]).toMatchObject({ t: 'line', who: 'agent', key: 'open1' });
     // the model is not asked anything before the customer speaks

@@ -3,7 +3,7 @@ import { PHONE_AUDIO } from '../contracts.js';
 import type { AudioFormat } from '../contracts.js';
 import {
   bytesForMs, convertAudio, createVad, durationMs, joinFrames, linearToMulaw, mulawToLinear, mulawToPcm16,
-  pcm16ToMulaw, pcm16ToSamples, readWav, resampleSamples, rms, rmsDb, samplesToPcm16, silence, splitFrames, writeWav,
+  normalizePcm16, normalizeSamples, OUTPUT_TARGET_PEAK, peak, pcm16ToMulaw, pcm16ToSamples, readWav, resampleSamples, rms, rmsDb, samplesToPcm16, silence, splitFrames, writeWav,
 } from './index.js';
 
 const PCM8: AudioFormat = { encoding: 'pcm16', sampleRate: 8000 };
@@ -143,6 +143,36 @@ describe('frames, levels, silence', () => {
   });
   it('measures a half-scale sine near -9 dBFS', () => {
     expect(rmsDb(samplesToPcm16(tone(440, 200, 8000, 0.5)), PCM8)).toBeCloseTo(-9.03, 0);
+  });
+});
+
+describe('output normalisation (RR-232)', () => {
+  it('raises a quiet tone to the target peak without changing its length', () => {
+    const s = tone(440, 200, 8000, 0.2);
+    expect(peak(samplesToPcm16(s), PCM8)).toBeLessThan(0.25);
+    const norm = normalizeSamples(s);
+    expect(norm.length).toBe(s.length);
+    expect(peak(samplesToPcm16(norm), PCM8)).toBeCloseTo(OUTPUT_TARGET_PEAK, 2);
+  });
+  it('leaves silence alone and never clips a hot clip', () => {
+    const quiet = normalizeSamples(new Int16Array(800));
+    expect(quiet.length).toBe(800);
+    expect(Array.from(quiet).every(v => v === 0)).toBe(true);
+    const hot = new Int16Array(800).fill(32767);
+    const norm = normalizeSamples(hot);
+    expect(Math.max(...Array.from(norm).map(Math.abs))).toBeLessThanOrEqual(Math.round(OUTPUT_TARGET_PEAK * 32768));
+  });
+  it('does not blow a near-silent clip up to full level', () => {
+    const hiss = new Int16Array(800).fill(3);
+    expect(Math.max(...Array.from(normalizeSamples(hiss)))).toBe(30);
+  });
+  it('normalises PCM16 bytes without touching the input', () => {
+    const pcm = samplesToPcm16(tone(440, 100, 8000, 0.2));
+    const before = Buffer.from(pcm);
+    const norm = normalizePcm16(pcm);
+    expect(norm.length).toBe(pcm.length);
+    expect(pcm.equals(before)).toBe(true);
+    expect(peak(norm, PCM8)).toBeCloseTo(OUTPUT_TARGET_PEAK, 2);
   });
 });
 

@@ -8,6 +8,8 @@
      fonts/*      the three font files
      vendor/livekit-client.js  the LiveKit browser client (node_modules/livekit-client, its UMD build, which sets the
                   global LivekitClient), loaded before app.js: the call stage uses it to take an AI call in the browser
+     topbar/*     the Halley Desk top bar's stylesheets (web-src/topbar): topbar.css copied unchanged, and fit.css;
+                  the page links them only when it draws the bar (web-src/js/live/topbar.js)
      voice/*      the recorded voice pack (web-src/voice, made by tools/voice-pack.mjs), when it is there:
                   the simulator's Live call screen plays it; without it the call is shown as text
      *.br, *.gz   index.html, app.css, app.js and the vendor script compressed (brotli, gzip), served as they are
@@ -31,7 +33,8 @@ const CSS = ['base.css', 'renewals.css', 'schedule.css', 'call.css', 'leads.css'
   'compliance.css', 'score.css', 'agents.css', 'agents2.css', 'live.css', 'livekit.css', 'responsive.css'];
 const JS = ['core.js', 'outcomes.js', 'shared.js', 'renewals.js', 'schedule.js', 'call.js', 'leads.js', 'dashboard.js', 'features.js',
   'tasks.js', 'team.js', 'compliance.js', 'score-model.js', 'score.js', 'agents.js', 'agents-script.js', 'agents-tools.js', 'shell.js',
-  'live/api.js', 'live/state.js', 'live/signin.js', 'live/screens.js', 'live/rules.js', 'live/team.js', 'live/voice.js', 'live/voice-human.js', 'live/livekit.js', 'live/boot.js'];
+  'live/api.js', 'live/state.js', 'live/signin.js', 'live/screens.js', 'live/rules.js', 'live/team.js', 'live/voice.js', 'live/voice-human.js', 'live/livekit.js',
+  'live/topbar.js', 'live/boot.js'];
 const FONTS = [
   ['Bricolage Grotesque', 'bricolage-grotesque-latin-wght-normal.woff2', '200 800', 'latin'],
   ['Hanken Grotesk', 'hanken-grotesk-latin-wght-normal.woff2', '100 900', 'latin'],
@@ -80,6 +83,13 @@ writeFileSync(join(out, 'app.css'), css);
 writeFileSync(join(out, 'app.js'), js);
 writeFileSync(join(out, 'vendor', 'livekit-client.js'), livekit);
 for (const [, file] of FONTS) copyFileSync(join(src, 'fonts', file), join(out, 'fonts', file));
+/* the top bar's stylesheets, as they are: topbar.css must stay byte for byte the shared copy */
+const TOPBAR = ['topbar.css', 'fit.css'];
+mkdirSync(join(out, 'topbar'), { recursive: true });
+for (const file of TOPBAR) {
+  if (!existsSync(join(src, 'topbar', file))) fail('missing source file web-src/topbar/' + file);
+  copyFileSync(join(src, 'topbar', file), join(out, 'topbar', file));
+}
 const voicePack = existsSync(join(src, 'voice', 'index.json'));
 if (voicePack) cpSync(join(src, 'voice'), join(out, 'voice'), { recursive: true });
 /* compressed once here, at the best ratio, so the server sends them without compressing on every request

@@ -2,7 +2,8 @@
    - sound stops Ria only after 500 ms of speech (minBargeInMs; it was 300 ms), a recognised word at once;
    - a line of a turn said in full (the opening disclosure) is never stopped;
    - false interruption: when sound alone stopped her and no words came within 2 s (falseInterruptionMs), or what came
-     had no words, she says the cut line again and the rest of the turn, once per line, instead of going silent;
+     had no words, she goes on with the cut line from where she stopped, after a short bridge ("Sorry, as I was
+     saying…"), and says the rest of the turn, once per line, instead of going silent;
    - a line the BROWSER speaks that the page stopped (it stops her only for real words) is never resumed.
    Over the loopback carrier (telephony: the server's speech to text reads the sound) and over LiveKit (the customer's
    browser sends the words: words drive the turn), FakeDialogue, virtual clock. */
@@ -23,7 +24,9 @@ import { FakeDialogue, FakeNlu } from '../sim/fakes.js';
 import { sampleInput } from '../sim/harness.js';
 import { SESSION_DEFAULTS } from './types.js';
 
-const RESUMED_NOTE = 'A sound stopped Ria during this line and no words followed, so she said it again.';
+const RESUMED_NOTE = 'A short backchannel or unclear sound was ignored while Ria resumed her line.';
+/** a line she played herself and was stopped in: the transcript keeps the part said */
+const CUT_NOTE = 'The customer spoke over Ria; the transcript keeps a word-prefix estimate from playback time because exact word alignment is unavailable.';
 
 describe('the interruption settings', () => {
   it('500 ms of speech to stop her (was 300), 2 s to wait for words before she resumes', () => {
@@ -52,18 +55,25 @@ describe('a recorded line on a phone call', () => {
     expect(notes(r).some((n) => /spoke over Ria|A sound stopped Ria/.test(n))).toBe(false);
   });
 
-  it('a sound of 800 ms with no words stops her, and she says the cut line again and the rest of the turn', async () => {
+  it('a sound of 800 ms with no words stops her, and she goes on with the cut line from where she stopped and the rest of the turn', async () => {
     const rig = loopbackRig({
       script: { steps: [{ say: 800 }, { sayDuring: 800, afterMs: 500 }, { say: 900 }, { say: 700 }] },
       heard: [{ text: 'yes' }, { text: '' }, { text: 'renew' }, { text: 'whatsapp' }],
     });
     const r = await rig.call();
     expect(rig.carrier.stats.get('CALL-1')?.clears).toBeGreaterThanOrEqual(1);
-    expect(rig.linesSaid()).toEqual(['open1', 'open2', 'offer1', 'offer1', 'offer2', 'renew1', 'linkDone']);
+    // the bridge, then the rest of offer1 (not announced again as a line), then offer2
+    expect(rig.linesSaid()).toEqual(['open1', 'open2', 'offer1', 'falseInterruptionBridge', 'offer2', 'renew1', 'linkDone']);
+    // from where she stopped, not from the start: from the bridge to offer2 is the bridge and less than all of offer1
+    // (the sound began 500 ms into offer1); the fake voice gives 40 ms of audio a character
+    const at = (key: string): number => (rig.events.find((e) => e.type === 'line' && (e.data as { key: string }).key === key)!.data as { at: number }).at * 1_000;
+    const textOf = (key: string): string => r.transcript.find((t) => t.t === 'line' && t.key === key)!.text;
+    expect(at('offer2') - at('falseInterruptionBridge')).toBeLessThan((textOf('falseInterruptionBridge').length + textOf('offer1').length) * 40 - 500 + 100);
     // the script engine was not asked: the cough is not an answer, nor unclear, nor a silence
     expect((rig.dialogues[0] as unknown as { calls: string[] }).calls).toEqual(['start', 'handle:me', 'handle:renew', 'handle:wa']);
-    // the transcript: offer1 once (with the note), offer2 said
-    expect(agentKeys(r)).toEqual(['open1', 'open2', 'offer1', 'offer2', 'renew1', 'linkDone']);
+    // the transcript: offer1 once and whole, the note and the bridge right after it, offer2 said
+    expect(agentKeys(r)).toEqual(['open1', 'open2', 'offer1', 'falseInterruptionBridge', 'offer2', 'renew1', 'linkDone']);
+    expect(textOf('offer1')).not.toMatch(/…$/);
     expect(notes(r)).toContain(RESUMED_NOTE);
     expect(notes(r).some((n) => /spoke over Ria/.test(n))).toBe(false);
     // the re-said line's audio is the one fetched before: not asked of the voice again
@@ -78,7 +88,7 @@ describe('a recorded line on a phone call', () => {
     });
     const r = await rig.call();
     expect(rig.linesSaid()).toEqual(['open1', 'open2', 'offer1', 'renew1', 'linkDone']);
-    expect(notes(r)).toContain('The customer spoke over Ria, so the rest of this line was not said.');
+    expect(notes(r)).toContain(CUT_NOTE);
     expect(notes(r)).not.toContain(RESUMED_NOTE);
     expect(r.result?.outcome).toBe('renewal_agreed');
   });
@@ -89,8 +99,9 @@ describe('a recorded line on a phone call', () => {
       heard: [{ text: 'yes' }, { text: '' }, { text: '' }],
     });
     await rig.call();
-    // offer1, said again once, stopped again: no third time; she listens, and the silence after it is a silence
-    expect(rig.linesSaid().slice(0, 5)).toEqual(['open1', 'open2', 'offer1', 'offer1', 'still']);
+    // offer1, resumed once after the bridge, stopped again: not resumed a second time; she listens, and the silence
+    // after it is a silence
+    expect(rig.linesSaid().slice(0, 5)).toEqual(['open1', 'open2', 'offer1', 'falseInterruptionBridge', 'still']);
     expect((rig.dialogues[0] as unknown as { calls: string[] }).calls.slice(0, 3)).toEqual(['start', 'handle:me', 'silence']);
   });
 
@@ -128,6 +139,8 @@ async function lkCall(o: { recorded: string[]; acts: Act[] }) {
   const runtime = new NativeVoiceRuntime({
     carrier, voice, nlu: new FakeNlu(), clock, callerId: 'browser', maxConcurrentCalls: 1, stt,
     createDialogue: (input) => new FakeDialogue({ lang: input.lang, langs: ['en', 'hi', 'hg'] }),
+    // the customer's sound here is a synthetic tone: the energy detector hears it, as in the loopback harness
+    session: { vadBackend: 'energy' },
   });
   const reports: CallReport[] = [];
   runtime.onFinished(async (r) => { reports.push(r); });
@@ -216,7 +229,7 @@ async function lkCall(o: { recorded: string[]; acts: Act[] }) {
 const ALL = ['open1', 'open2', 'offer1', 'offer2', 'renew1', 'linkDone', 'still', 'repeat'];
 
 describe('a recorded line over LiveKit audio (words drive the turn)', () => {
-  it('a sound with no words: she stops after 500 ms, and 2 s on she says the cut line again and the rest', async () => {
+  it('a sound with no words: she stops after 500 ms, and 2 s on she goes on with the cut line and the rest', async () => {
     const c = await lkCall({
       recorded: ALL,
       acts: [
@@ -226,15 +239,16 @@ describe('a recorded line over LiveKit audio (words drive the turn)', () => {
         { after: 'renew1', ms: 3_500, words: 'whatsapp' },
       ],
     });
-    expect(c.keys).toEqual(['open1', 'open2', 'offer1', 'offer1', 'offer2', 'renew1', 'linkDone']);
-    const [first, again] = c.atAll('offer1');
+    expect(c.keys).toEqual(['open1', 'open2', 'offer1', 'falseInterruptionBridge', 'offer2', 'renew1', 'linkDone']);
+    const [first] = c.atAll('offer1');
+    const [again] = c.atAll('falseInterruptionBridge');
     const stopAt = c.noiseAt[0] + 500;
     // no sooner than 2 s after the stop; the words of a sound that just ended are given the usual grace, no more
     expect(again - stopAt).toBeGreaterThanOrEqual(2_000);
     expect(again - c.noiseAt[0]).toBeLessThanOrEqual(800 + 700 + 1_500 + 100);
     expect(first).toBeLessThan(c.noiseAt[0]);
     expect(notes(c.r)).toContain(RESUMED_NOTE);
-    expect(agentKeys(c.r)).toEqual(['open1', 'open2', 'offer1', 'offer2', 'renew1', 'linkDone']);
+    expect(agentKeys(c.r)).toEqual(['open1', 'open2', 'offer1', 'falseInterruptionBridge', 'offer2', 'renew1', 'linkDone']);
     expect(c.r.result?.outcome).toBe('renewal_agreed');
   });
 
@@ -249,7 +263,7 @@ describe('a recorded line over LiveKit audio (words drive the turn)', () => {
     });
     expect(c.keys).toEqual(['open1', 'open2', 'offer1', 'renew1', 'linkDone']);
     expect(notes(c.r)).not.toContain(RESUMED_NOTE);
-    expect(notes(c.r)).toContain('The customer spoke over Ria, so the rest of this line was not said.');
+    expect(notes(c.r)).toContain(CUT_NOTE);
     expect(c.r.result?.outcome).toBe('renewal_agreed');
   });
 
@@ -291,7 +305,7 @@ describe('a recorded line over LiveKit audio (words drive the turn)', () => {
         { after: 'renew1', ms: 3_500, words: 'whatsapp' },
       ],
     });
-    expect(c.keys).toEqual(['open1', 'open2', 'offer1', 'offer1', 'offer2', 'renew1', 'linkDone']);
+    expect(c.keys).toEqual(['open1', 'open2', 'offer1', 'falseInterruptionBridge', 'offer2', 'renew1', 'linkDone']);
     expect(c.r.result?.outcome).toBe('renewal_agreed');
   });
 

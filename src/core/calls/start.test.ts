@@ -81,6 +81,16 @@ describe('calls.start', () => {
   });
 });
 
+describe('calls.start double-start guard (RR-220)', () => {
+  it('refuses a second start while the first call is stopping', async () => {
+    const store = storeWith();
+    const t = makeCtx({ now: T('2026-11-02T11:00:00'), store, actor: DESK });
+    const { callId } = await startCallCommand.run(t.ctx, { policyNo: NO });
+    await stopCallCommand.run(t.ctx, { callId });
+    await expect(startCallCommand.run(t.ctx, { policyNo: NO })).rejects.toThrow('already in progress');
+  });
+});
+
 describe('calls.stop', () => {
   it('marks a live call to be stopped once', async () => {
     const store = storeWith();

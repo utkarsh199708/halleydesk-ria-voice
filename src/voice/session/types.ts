@@ -7,6 +7,12 @@ import type { ListenerTuning } from './listener.js';
 import type { SaveRecording } from './recorder.js';
 
 export interface SessionTuning extends ListenerTuning {
+  /** endpoint pause after a yes/no question; default 400 ms */
+  yesNoEndPauseMs: number;
+  /** endpoint pause after an open question; default 900 ms */
+  openQuestionEndPauseMs: number;
+  /** maximum pause between groups while collecting a number/address; default 2 s */
+  numberGroupPauseMs: number;
   /** audio queued at the carrier ahead of what is being heard */
   leadMs: number;
   /** longest wait for the carrier to confirm that a line has finished playing */
@@ -19,6 +25,8 @@ export interface SessionTuning extends ListenerTuning {
   maxTurns: number;
   /** an intent below this confidence is treated as unclear */
   minConfidence: number;
+  /** a transcript below this confidence is re-asked as unclear; omitted provider scores do not block an answer */
+  transcriptConfidenceMin: number;
   /** utterances in a row in another of the call's languages before Ria follows the customer (the agent's "Follow
       the customer's language": 1 or 2); 0: she never follows by herself, only when the customer asks for a language */
   langSwitchAfter: number;
@@ -36,14 +44,19 @@ export interface SessionTuning extends ListenerTuning {
   /** the second answer's personal lines are prepared only when they come to no more than this many
       characters (each is paid for even if never said); its fixed lines are always prepared */
   prepareSecondMaxChars: number;
+  /** line keys that finish before a queued customer answer is handled */
+  nonInterruptibleLineKeys: string[];
+  /** the longest wait for an answer before the script gets its gentle silence prompt, on a turn with the usual wait; a
+      turn that waits longer (a time to think of, a hold) and the agent's own silence setting (silenceMs) keep theirs */
+  silenceRePromptMs: number;
   /** false: the customer never interrupts Ria (an agent with "allow interruptions" off); the turn's own
       bargeIn still applies when true */
   allowBargeIn: boolean;
   /** prompted agents: longest wait for the dialogue's answer (language model and tools) before Ria says
       the dialogue's fixed "say it again" line and listens again */
   respondTimeoutMs: number;
-  /** the agent's silence before Ria checks the customer is there, ms; replaces the script's usual wait (a
-      turn that waits longer, such as asking for a time, keeps its own). Unset: the script decides. */
+  /** the agent's silence before Ria checks the customer is there, ms; replaces the usual wait (a turn that waits
+      longer, such as asking for a time, keeps its own). Unset: the script and silenceRePromptMs decide. */
   silenceMs?: number;
   /** a line the far end speaks itself (FarEndVoice): after the estimated silence, how long to wait for the far end
       to start speaking it before going on, ms */
@@ -58,9 +71,10 @@ export interface SessionTuning extends ListenerTuning {
       bargeInMs says: LiveKit agents' interruption minDuration. A recognised word from the customer's browser stops her
       at once. bargeInMs above this is kept. */
   minBargeInMs: number;
-  /** a recorded line stopped by sound alone (no words yet): when no words come within this, ms, the stop was a false
-      interruption (a cough, a door, a fan) and Ria says the cut line again and goes on with the rest of the turn
-      (LiveKit agents' falseInterruptionTimeout with resumeFalseInterruption); 0: she never resumes */
+  /** a line Ria plays herself, stopped by sound alone (no words yet): when no words come within this, ms, the stop
+      was a false interruption (a cough, a door, a fan) and she goes on with the cut line from where she stopped
+      (LiveKit agents' falseInterruptionTimeout with resumeFalseInterruption). An utterance with no words or a
+      backchannel that ends sooner resumes her too. 0: she never resumes a cut line */
   falseInterruptionMs: number;
 }
 
@@ -90,10 +104,15 @@ export interface FarEndVoice {
 }
 
 export const SESSION_DEFAULTS: SessionTuning = {
-  endPauseMs: 700,
+  endPauseMs: 600,
   maxUtteranceMs: 15_000,
   minSpeechMs: 250,
   bargeInMs: 500,
+  vadStartMs: 200,
+  vadPreRollMs: 250,
+  yesNoEndPauseMs: 400,
+  openQuestionEndPauseMs: 900,
+  numberGroupPauseMs: 2_000,
   machineStartMs: 3_000,
   machineGreetingMs: 5_000,
   beepWindowMs: 30_000,
@@ -102,7 +121,8 @@ export const SESSION_DEFAULTS: SessionTuning = {
   maxCallMs: 10 * 60_000,
   maxUnclearTurns: 4,
   maxTurns: 60,
-  minConfidence: 0.5,
+  minConfidence: 0.6,
+  transcriptConfidenceMin: 0.6,
   langSwitchAfter: 1,
   sttTimeoutMs: 15_000,
   voiceTimeoutMs: 15_000,
@@ -111,6 +131,8 @@ export const SESSION_DEFAULTS: SessionTuning = {
   prepareAhead: true,
   prepareAnswers: 2,
   prepareSecondMaxChars: 80,
+  nonInterruptibleLineKeys: ['open1', 'open2', 'quoteChosen'],
+  silenceRePromptMs: 5_000,
   allowBargeIn: true,
   respondTimeoutMs: 12_000,
   farEndStartMs: 3_000,
@@ -120,7 +142,7 @@ export const SESSION_DEFAULTS: SessionTuning = {
   falseInterruptionMs: 2_000,
 };
 
-export type SessionEventType = 'line' | 'heard' | 'state';
+export type SessionEventType = 'line' | 'heard' | 'partial' | 'speech_start' | 'speech_end' | 'stt_final' | 'state';
 
 export interface CallSessionOptions {
   callId: string;
@@ -129,6 +151,8 @@ export interface CallSessionOptions {
   dialogue: Dialogue;
   voice: Voice;
   stt: SpeechToText;
+  /** scoped to this call; never added to the provider's shared configuration */
+  sttKeyterms?: string[];
   nlu: Nlu;
   clock: Clock;
   /** when dialling started and when the call was answered (clock ms) */
@@ -154,6 +178,8 @@ export interface CallSessionOptions {
   record?: SaveRecording;
   /** the script's closing line in a language, said when the call must end early (from the language pack) */
   closingLine?: (lang: LangCode) => SpokenLine | undefined;
+  /** an approved short bridge line after a false interruption, when the script has one for this language */
+  falseInterruptionBridge?: (lang: LangCode) => SpokenLine | undefined;
   log?: VoiceLog;
 }
 

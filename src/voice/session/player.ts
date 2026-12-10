@@ -55,7 +55,7 @@ export class Player {
       let sent = 0;
       let timer: TimerId | null = null;
       let finished = false;
-      const playedMs = (): number => Math.min(totalMs, Math.max(0, clock.now() - t0));
+      const playedMs = (): number => Math.min(totalMs, Math.max(0, clock.now() - t0 - this.o.leadMs));
       const finish = (r: PlayResult): void => {
         if (finished) return;
         finished = true;

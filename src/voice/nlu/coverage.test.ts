@@ -342,8 +342,8 @@ export const CASES: Case[] = [
   ['advisorAsk', 'हाँ ठीक है', 'yes'],
   ['callbackConfirm', 'haan sahi hai', 'right'],
   ['callbackConfirm', 'yes correct', 'right'],
-  ['callbackConfirm', 'nahi 6 baje ke baad karna', 'no', { id: 'time', data: { time: T(18, 30) } }],
-  ['callbackConfirm', 'no make it sunday evening', 'no', { id: 'time', data: { time: '2026-11-29T18:30:00+05:30' } }],
+  ['callbackConfirm', 'nahi 6 baje ke baad karna', 'no', undefined, { time: T(18, 30) }],
+  ['callbackConfirm', 'no make it sunday evening', 'no', undefined, { time: '2026-11-29T18:30:00+05:30' }],
   ['callbackConfirm', 'जी हाँ सही है', 'right'],
   ['sold', 'haan nayi gaadi li hai', 'yes'],
   ['sold', 'nahi abhi nahi', 'no'],
@@ -470,7 +470,7 @@ export const CASES: Case[] = [
   ['quotes', 'second wala whatsapp pe bhej do', 'q2', { id: 'wa' }],
   ['quotes', 'pehla wala sms karo', 'q1', { id: 'sms' }],
   ['advisorAsk', 'haan theek hai shaam 6 baje ke baad', 'yes', { id: 'time', data: { time: T(18, 30) } }],
-  ['callbackConfirm', 'nahi kal karna 4 baje', 'no', { id: 'time', data: { time: T(16, 0, 1) } }],
+  ['callbackConfirm', 'nahi kal karna 4 baje', 'no', undefined, { time: T(16, 0, 1) }],
   ['goAhead', 'haan bolo but jaldi', 'go'],
 
   /* ---------- words shared between intents ---------- */

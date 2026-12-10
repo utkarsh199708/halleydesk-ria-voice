@@ -5,7 +5,7 @@
    customer was heard to say, the checks as they are met, and the outcome at the end. When the server runs the
    simulator, a person can play the customer: the replies Ria expects come from GET /api/live/<callId> and the
    choice goes to POST /api/live/reply. Nothing about the call is decided in the browser. */
-const LC = { calls: {}, sel: null, views: {}, timer: 0, fetching: {} };
+const LC = { calls: {}, sel: null, views: {}, timer: 0, fetching: {}, starting: {} };
 const CL_BARS = 48;
 const CL_STAGE_OF = {
   open1: 'Opening and identity check', open2: 'Opening and identity check', robot: 'Opening and identity check', confirmed: 'Opening and identity check', confirmedCallback: 'Opening and identity check',
@@ -26,8 +26,11 @@ function lcCall(id, policyNo) {
   let c = LC.calls[id];
   if (!c) {
     const p = policyNo ? getPolicy(policyNo) : null;
-    c = LC.calls[id] = { id, policyNo, name: p ? p.name : policyNo, status: 'dialling', stage: 'Dialling', lines: [], started: Date.now(), answered: 0, endedAt: 0, outcome: null,
-      flags: { dnc: true, window: true, ai: false, rec: false, id: false, nopay: true }, voicemail: false, interactive: false, lang: p ? p.lang : '' };
+    c = LC.calls[id] = { id, policyNo, name: p ? p.name : policyNo, status: 'dialling', stage: 'Dialling', lines: [], partial: null, started: Date.now(), answered: 0, endedAt: 0, outcome: null,
+      flags: { dnc: true, window: true, ai: false, rec: false, id: false, nopay: true }, voicemail: false, interactive: false, lang: p ? p.lang : '',
+      /* RR-222: a call this screen started is watched at once; one that arrived (the schedule, another
+         screen) waits on an incoming card until it is accepted or declined, and is never auto-opened */
+      mine: false, accepted: false, declined: false };
   }
   return c;
 }
@@ -74,10 +77,15 @@ function liveCallEvent(e) {
       c.speakUntil = Date.now() + Math.min(5000, Math.max(900, String(d.text || '').length * 55));
       break;
     case 'heard':
+      c.partial = null;
       if (c.viewed && lcHas(c, 'cust', d.text || '')) break;
-      c.lines.push({ who: 'cust', text: d.text || '', heard: d.label || (d.intent ? '' : 'Not understood'), at: d.at });
+      c.lines.push({ who: 'cust', text: d.text || '', heard: d.label || (d.intent ? '' : 'Not understood'), at: d.at,
+        ...(Array.isArray(d.wordConfidence) ? { wordConfidence: d.wordConfidence } : {}) });
       if (d.intent === 'me') c.flags.id = true;
       if (d.intent === 'card') c.lines.push({ who: 'note', text: 'Payment details refused on the call. Link only.', kind: 'warn' });
+      break;
+    case 'partial':
+      c.partial = { text: d.text || '', lang: d.lang || c.lang, at: d.at };
       break;
     case 'state':
       if (d.state === 'voicemail') { c.voicemail = true; c.stage = 'Voicemail'; }
@@ -86,16 +94,20 @@ function liveCallEvent(e) {
       if (d.state === 'listening' && c.interactive) lcFetchView(c.id);
       break;
     case 'ended':
+      c.partial = null;
       c.status = 'ended'; c.endedAt = Date.now(); c.outcome = d.outcome || null; c.durationSec = d.durationSec; c.endStatus = d.status;
       c.stage = 'Call ended'; LC.views[c.id] = null;
       liveSyncSoon();
       break;
   }
-  if (!LC.sel || !LC.calls[LC.sel] || (!lcActive(LC.calls[LC.sel]) && lcActive(c) && e.event === 'ringing')) LC.sel = c.id;
+  /* RR-222: a simulated call that arrived is never auto-opened; it waits on the incoming card until accepted */
+  if (!lcSimulated() || c.mine || c.accepted) {
+    if (!LC.sel || !LC.calls[LC.sel] || (!lcActive(LC.calls[LC.sel]) && lcActive(c) && e.event === 'ringing')) LC.sel = c.id;
+  }
   if (e.event === 'line') RV.sync(c); // her recorded voice, when this server has it (the simulator)
   renderLiveDot();
   if (S && S.ui.tab === 'call' && LC.sel === c.id) lcPaint();
-  else if (S && S.ui.tab === 'call') lcPaintList();
+  else if (S && S.ui.tab === 'call') { lcPaintList(); lcPaintInvite(); }
 }
 /* A played call's view carries its whole transcript: when live updates were late or missed (a reconnect), the lines
    are taken from it, so the person playing the customer always sees what Ria said. */
@@ -108,6 +120,7 @@ function lcFromView(id, v) {
   c.lines = head.concat(v.transcript.map(it => it.t === 'line'
     ? (it.who === 'agent' ? { who: 'agent', text: displayText(it.text || ''), key: it.key || '', lang: it.lang || c.lang, at: it.at } : { who: 'cust', text: it.text || '', heard: it.heard || '', at: it.at })
     : { who: 'note', text: it.text || '', kind: it.kind }));
+  c.partial = null;
   c.viewed = true;
   if (c.status !== 'ended') { c.status = 'connected'; if (!c.answered) c.answered = Date.now(); }
   RV.sync(c);
@@ -138,12 +151,20 @@ function lcLangFor(p) {
   return on.indexOf(p.lang) >= 0 ? p.lang : (CONFIG.languages && CONFIG.languages.default) || on[0] || 'en';
 }
 async function lcStart(no, btn, from) {
-  const p = getPolicy(no); if (!p) return;
+  /* RR-220: one press dials once. A second press for the same customer while the server is being asked does
+     nothing; cmd holds the button down meanwhile, and the server still refuses a call already in progress. */
+  const p = getPolicy(no); if (!p || LC.starting[no]) return;
   const interactive = !!(S.live && S.live.simulator && S.ui.playCustomer);
   const lang = lcLangFor(p);
-  const r = await cmd('calls.start', { policyNo: no, lang, ...(interactive ? { interactive: true } : {}) }, { el: btn });
+  LC.starting[no] = true;
+  let r;
+  try {
+    r = await cmd('calls.start', { policyNo: no, lang, ...(interactive ? { interactive: true } : {}) }, { el: btn });
+  } finally {
+    delete LC.starting[no];
+  }
   if (!r.ok) return;
-  const c = lcCall(r.result.callId, no); c.interactive = interactive; c.lang = r.result.lang || lang;
+  const c = lcCall(r.result.callId, no); c.interactive = interactive; c.lang = r.result.lang || lang; c.mine = true; c.accepted = true;
   c.lines.unshift({ who: 'note', text: 'Checks before dialling passed: not on the do-not-call list, inside calling hours, under the call limit' });
   LC.sel = c.id; S.ui.pick = no;
   if (from !== 'call') showTab('call'); else lcPaint();
@@ -173,7 +194,8 @@ async function lcStop(id, btn) {
     try { await api('POST', '/api/live/stop', { callId: id }); }
     catch (e) { if (e.status !== 404) throw e; await api('POST', '/api/cmd/calls.stop', { callId: id }); }
     const c = LC.calls[id]; if (c && lcActive(c)) { c.stage = 'Ending the call'; lcPaint(); }
-  } catch (e) { liveShowError(btn, e.message); if (btn && btn.isConnected) btn.disabled = false; }
+    return true;
+  } catch (e) { liveShowError(btn, e.message); if (btn && btn.isConnected) btn.disabled = false; return false; }
 }
 
 /* ---------- drawing ---------- */
@@ -202,11 +224,11 @@ function lcPaint() {
       '<div class="cl-field cl-f-lang"><span class="cl-lbl" id="clLangLbl">Call language</span><div class="seg" role="group" aria-labelledby="clLangLbl">' + langs.map(l => '<button type="button" data-lang="' + esc(l.code) + '" lang="' + esc(l.code) + '" aria-pressed="' + (lang === l.code) + '"' + (active ? ' disabled' : '') + (liveLangApproved(l.code) ? '' : ' title="Script not approved" aria-label="' + esc(l.name + ', script not approved') + '"') + '>' + esc(l.nativeName) + '</button>').join('') + '</div></div>' +
       (sim ? '<div class="cl-field cl-f-play"><label class="lv-toggle"><input type="checkbox" id="clPlay"' + (S.ui.playCustomer ? ' checked' : '') + (active ? ' disabled' : '') + '> Play the customer yourself</label></div>' : '') +
       RV.toggleHtml(c ? c.lang : lang) +
-    '</div>' + (block && !active ? liveCallBlockNote().replace('<p class="lv-block"', '<p class="lv-block" id="clBlock"') : !active ? liveUnapprovedNote() : '') + lcListHtml() +
+    '</div>' + (block && !active ? liveCallBlockNote().replace('<p class="lv-block"', '<p class="lv-block" id="clBlock"') : !active ? liveUnapprovedNote() : '') + lcListHtml() + '<div id="lcInvite">' + lcInviteHtml() + '</div>' +
     '<div class="cl-grid">' +
       '<section class="card cl-call is-' + st + '" id="clCall" aria-label="Call">' +
         '<div class="cl-stage">' +
-          '<div class="cl-top"><div class="cl-top-l"><span class="cl-status ' + (st === 'ringing' ? 'ringing' : st) + '" id="cstatus">' + (st === 'ended' ? 'Call ended' : st === 'connected' ? (c.voicemail ? 'Voicemail' : c.fromState && !c.lines.length ? 'In progress' : 'Connected') : st === 'ringing' ? (c.status === 'dialling' ? 'Dialling' : 'Ringing') : 'Ready to call') + '</span><span class="cl-stagetxt" id="cstage">' + esc(c ? c.stage : 'Not started') + '</span></div>' +
+          '<div class="cl-top"><div class="cl-top-l"><span class="cl-status ' + (st === 'ringing' ? 'ringing' : st) + '" id="cstatus">' + (st === 'ended' ? 'Call ended' : st === 'connected' ? (c.voicemail ? 'Voicemail' : c.fromState && !c.lines.length ? 'In progress' : 'Connected') : st === 'ringing' ? (c.status === 'dialling' ? 'Dialling' : 'Ringing') : 'Ready to call') + '</span><span class="cl-stagetxt" id="cstage">' + esc(c ? c.stage : 'Not started') + '</span>' + lcRecBadge(c) + '</div>' +
             '<div class="cl-env">' + (CONFIG.callingPaused && CONFIG.callingPaused.on && !active ? '<span class="cl-env-w">All calling is stopped</span>' : '') + (!hoursOk && !active ? (typeof lkBrowser === 'function' && lkBrowser() && S.demo ? '<span title="Demo calls taken in this browser dial nobody, so the calling hours do not stop them; the call record says it was outside the hours.">Outside calling hours (' + esc(clHours()) + '): allowed for demo calls in this browser</span>' : '<span class="cl-env-w" title="' + esc((S.rulesInfo && S.rulesInfo.hoursReason) || '') + '">Outside calling hours, ' + esc(clHours()) + '</span>') : '') + (sim ? '<span>Simulated: nobody is dialled</span>' : '') + '</div></div>' +
           '<div class="cl-mid"><div class="cl-who"><div class="cl-name">' + esc(p.name) + '</div>' +
             '<div class="cl-meta"><span class="mono" title="Number hidden">' + esc(p.phone) + '</span><span>' + esc(p.vehicle) + '</span><span class="mono">' + esc(p.reg) + '</span></div></div>' +
@@ -223,6 +245,7 @@ function lcPaint() {
     '</div>';
   const tr = $('#transcript'); if (tr && nearEnd) tr.scrollTop = tr.scrollHeight;
   if (c) c.painted = c.lines.length;
+  lcRecMount();
   lcWave(c);
   clearInterval(LC.timer);
   if (active) LC.timer = setInterval(() => {
@@ -249,12 +272,122 @@ function lcWave(c) {
   }
   const lbl = $('#clWaveLbl'); if (lbl) lbl.textContent = c && lcActive(c) && c.status === 'connected' && !on ? 'Listening' : '';
 }
+/* ---------- RR-227 recording: on-screen notice while the call runs, replay and download after ---------- */
+/* The notice on the call header, from dialling (before the greeting) until the call ends. Shown only
+   when this server records calls (S.live.recording): with recording off there is no notice. */
+function lcRecBadge(c) {
+  if (!c || !lcActive(c) || !(S.live && S.live.recording)) return '';
+  return '<span class="cl-rec">\u25CF This demo call is recorded</span>';
+}
+/* The recording kept for an ended call, with Listen (replay here) and Download. */
+function lcRecSection(rec) {
+  if (!rec || !rec.recordingRef) return '';
+  return '<section class="cl-sec cl-rec-sec" aria-label="Call recording"><h3>Call recording</h3>' +
+    '<p class="sub2">The mixed audio of this call, as kept on the server. Only people who may see this customer can open it.</p>' +
+    '<div class="cl-rec-a" data-errhost><button type="button" class="btn btn-sm" data-replay="' + esc(rec.id) + '">Listen</button>' +
+    '<button type="button" class="btn btn-sm" data-dlrec="' + esc(rec.id) + '">Download</button></div>' +
+    '<div id="clRecPlay" data-rec="' + esc(rec.id) + '"></div></section>';
+}
+/* The player is kept outside the markup: a re-draw of the screen puts the same element back, so
+   playback goes on; when another call is shown it is stopped and its blob address released. */
+let lcRecAudio = null;
+function lcRecRelease() {
+  if (!lcRecAudio) return;
+  lcRecAudio.el.pause(); URL.revokeObjectURL(lcRecAudio.url); lcRecAudio = null;
+}
+function lcRecMount() {
+  if (!lcRecAudio) return;
+  const host = $('#clRecPlay');
+  if (host && host.dataset.rec === lcRecAudio.id) host.appendChild(lcRecAudio.el); else lcRecRelease();
+}
+async function lcRecFetch(id) {
+  const r = await fetch('/api/calls/' + encodeURIComponent(id) + '/recording', { headers: { 'X-Requested-With': 'fetch' }, credentials: 'same-origin' });
+  if (!r.ok) {
+    let msg = 'The recording is not available.';
+    try { const j = await r.json(); if (j && j.error && j.error.message) msg = j.error.message; } catch (e) { /* keep the fallback */ }
+    throw new Error(msg);
+  }
+  return await r.blob();
+}
+async function lcRecPlay(id, btn) {
+  if (btn) btn.disabled = true;
+  try {
+    const blob = await lcRecFetch(id);
+    const host = $('#clRecPlay');
+    if (!host || host.dataset.rec !== id) return; // another call is on screen by now
+    lcRecRelease();
+    const el = document.createElement('audio'); el.controls = true;
+    lcRecAudio = { id, url: URL.createObjectURL(blob), el };
+    el.src = lcRecAudio.url;
+    host.appendChild(el);
+  } catch (e) { liveShowError(btn, e.message); if (btn && btn.isConnected) btn.disabled = false; }
+}
+async function lcRecDl(id, btn) {
+  if (btn) btn.disabled = true;
+  try {
+    const url = URL.createObjectURL(await lcRecFetch(id));
+    const a = document.createElement('a');
+    a.href = url; a.download = 'call-' + id + '.wav'; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+  } catch (e) { liveShowError(btn, e.message); }
+  if (btn && btn.isConnected) btn.disabled = false;
+}
 function lcListHtml() {
   const all = Object.values(LC.calls).filter(c => lcActive(c) || c.id === LC.sel).sort((a, b) => b.started - a.started);
   if (all.length < 2 && !(all.length === 1 && all[0].id !== LC.sel)) return '<div id="lcList"></div>';
   return '<div id="lcList" class="lc-list" role="group" aria-label="Calls in progress"><span class="lc-list-k">Calls in progress</span>' + all.map(c => '<button type="button" class="lc-item" data-lcsel="' + esc(c.id) + '" aria-pressed="' + (c.id === LC.sel) + '"><span class="pill ' + (lcActive(c) ? 'p-warm' : 'p-neutral') + '">' + (lcActive(c) ? esc(c.stage) : 'Ended') + '</span>' + esc(c.name) + '</button>').join('') + '</div>';
 }
 function lcPaintList() { const l = $('#lcList'); if (l) l.outerHTML = lcListHtml(); }
+
+/* ---------- RR-222 incoming calls: accept or decline ---------- */
+/* Only where the server says calls are simulated and nobody is dialled. A call a carrier places to a customer
+   gets no card, so Decline can never cancel it. Unknown counts as real. */
+function lcSimulated() { return !!(S && S.live && S.live.simulator); }
+/* the server may report a call this screen asked for before it has answered the request */
+function lcAskedHere(c) {
+  if (typeof LIVE === 'undefined') return false;
+  const no = '"policyNo":' + JSON.stringify(c.policyNo);
+  return Object.keys(LIVE.inflight).some(k => k.startsWith('calls.start:') && k.includes(no));
+}
+/* a call that arrived (the schedule, another screen) and is still live, not yet accepted or declined */
+function lcInvited() {
+  if (!lcSimulated()) return [];
+  return Object.values(LC.calls).filter(c => lcActive(c) && !c.mine && !c.accepted && !c.declined && !lcAskedHere(c)).sort((a, b) => b.started - a.started);
+}
+function lcInviteHtml() {
+  const inv = lcInvited();
+  if (!inv.length) return '';
+  return '<div class="cl-invite" role="group" aria-label="Incoming calls">' + inv.map(c =>
+    '<div class="cl-inv" role="alert"><div class="cl-inv-t"><b>Incoming call</b><span>' + esc(c.name) + '</span><span class="cl-inv-s">' + esc(c.stage) + '</span></div>' +
+    '<div class="cl-inv-a" data-errhost><button type="button" class="btn btn-primary" data-invite-accept="' + esc(c.id) + '">Accept</button>' +
+    '<button type="button" class="btn" data-invite-decline="' + esc(c.id) + '">Decline</button></div></div>').join('') + '</div>';
+}
+/* a call that is not the one on screen arrives, moves on or ends: redraw only the cards, and only when they change */
+function lcPaintInvite() {
+  const el = $('#lcInvite'); if (!el) return;
+  const html = lcInviteHtml();
+  if (el.lcDrawn !== html) { el.innerHTML = html; el.lcDrawn = html; }
+}
+/* Accept watches the call here; Decline drops it from this screen, stopping it first while it still rings */
+function lcAccept(id) {
+  const c = LC.calls[id]; if (!c || !lcActive(c)) return;
+  c.accepted = true; c.declined = false; LC.sel = id;
+  if (c.interactive) lcFetchView(id);
+  lcPaint();
+}
+async function lcDecline(id, btn) {
+  const c = LC.calls[id]; if (!c || !lcSimulated()) return;
+  c.declined = true;
+  const stop = lcActive(c) && (c.status === 'dialling' || c.status === 'ringing');
+  const stopped = stop ? lcStop(id, btn) : null;
+  lcPaint();
+  /* the call could not be stopped: it is still ringing, so the card comes back and says so */
+  if (stopped && !(await stopped)) {
+    c.declined = false;
+    lcPaintInvite();
+    toast('The call could not be stopped. It is still ringing.');
+  }
+}
 function lcIdleStage(p, lang) {
   const d = daysLeft(p), n = CONFIG.agentVoiceName;
   return '<div class="cl-plan">' +
@@ -274,7 +407,9 @@ function lcIdle(p, lang) {
       '<li><span class="fig">1</span><span><b>Press Start AI call.</b> ' + esc(n) + ' opens in ' + esc(langName(lang)) + '. Pick the call language before you start.</span></li>' +
       '<li><span class="fig">2</span><span>' + (sim ? '<b>Follow the call here.</b> With Play the customer yourself, you answer as ' + esc(p.first || 'the customer') + ' with the reply buttons or the number keys.' : '<b>Follow the call here</b> as it happens: what ' + esc(n) + ' says and what the customer was heard to say.') + '</span></li>' +
       '<li><span class="fig">3</span><span><b>See the result here</b> when the call ends: the outcome, the next action and who owns it.</span></li>' +
-    '</ol></div>';
+    '</ol>' +
+    /* RR-232: output is level-normalised; a headset keeps it clear */
+    '<p class="sub2">Her voice plays at a fixed level. For the clearest call, use a wired headset and keep speakerphone off.</p></div>';
 }
 function lcTranscript(c) {
   if (!c.lines.length) {
@@ -292,8 +427,27 @@ function lcTranscript(c) {
     if (l.who === 'note') return '<div class="sys' + old + (l.kind ? ' ' + l.kind : '') + '"><span class="cl-note-m">' + esc(l.text) + '</span></div>';
     const agent = l.who === 'agent';
     return '<div class="line ' + (agent ? 'agent' : 'cust') + old + '"><div class="cl-spk"><span class="who">' + esc(agent ? CONFIG.agentVoiceName : first) + '</span><span class="cl-role sr-only">, ' + (agent ? 'AI agent' : 'customer') + '</span>' + (l.at != null ? '<span class="cl-ts num">' + mmss(Math.round(l.at)) + '</span>' : '') + '</div>' +
-      '<div class="cl-body"><span class="txt" lang="' + esc(l.lang || c.lang || 'en') + '">' + esc(l.text) + '</span>' + (!agent && l.heard ? '<span class="intent">Heard as <b>' + esc(l.heard) + '</b></span>' : '') + '</div></div>';
-  }).join('') + (c.status === 'ended' ? '<div class="sys cl-out"><span class="cl-note-m">Call ended' + (c.outcome && OUTCOMES[c.outcome] ? ': ' + esc(OUTCOMES[c.outcome].label) : '') + '</span></div>' : '');
+      '<div class="cl-body"><span class="txt" lang="' + esc(l.lang || c.lang || 'en') + '">' + (agent ? esc(l.text) : lcHeardText(l)) + '</span>' + (!agent && l.heard ? '<span class="intent">Heard as <b>' + esc(l.heard) + '</b></span>' : '') + '</div></div>';
+  }).join('') + (c.partial && c.partial.text ? '<div class="line cust cl-partial"><div class="cl-spk"><span class="who">' + esc(first) + '</span><span class="cl-role sr-only">, customer, live transcript</span></div><div class="cl-body"><span class="txt" lang="' + esc(c.partial.lang || c.lang || 'en') + '">' + esc(c.partial.text) + '</span></div></div>' : '') + (c.status === 'ended' ? '<div class="sys cl-out"><span class="cl-note-m">Call ended' + (c.outcome && OUTCOMES[c.outcome] ? ': ' + esc(OUTCOMES[c.outcome].label) : '') + '</span></div>' : '');
+}
+function lcHeardText(line) {
+  const words = line.text.match(/[\p{L}\p{M}\p{N}]+/gu) || [];
+  const confidence = line.wordConfidence;
+  if (!Array.isArray(confidence) || confidence.length !== words.length || !words.length) return esc(line.text);
+  for (let i = 0; i < words.length; i++) {
+    if (typeof confidence[i]?.text !== 'string' || confidence[i].text.normalize('NFC').toLowerCase() !== words[i].normalize('NFC').toLowerCase()) return esc(line.text);
+  }
+  let html = '', from = 0, wordIndex = 0;
+  const re = /[\p{L}\p{M}\p{N}]+/gu;
+  for (let m = re.exec(line.text); m; m = re.exec(line.text)) {
+    html += esc(line.text.slice(from, m.index));
+    const word = m[0], score = confidence[wordIndex++]?.confidence;
+    html += typeof score === 'number' && Number.isFinite(score) && score >= 0 && score < 0.5
+      ? '<span class="cl-low-recognition" title="Low recognition confidence">' + esc(word) + '</span>'
+      : esc(word);
+    from = m.index + word.length;
+  }
+  return html + esc(line.text.slice(from));
 }
 function lcTrayHtml(c, p) {
   const first = p.first || 'the customer';
@@ -331,7 +485,10 @@ function lcOtherReplies(view, first) {
     '<div class="cl-qs" role="group" aria-label="Other things the customer does"><span class="sub2">Or ' + esc(first) + '</span>' +
       '<button type="button" class="ld-link cl-q" data-qaction="silence">says nothing</button>' +
       '<button type="button" class="ld-link cl-q" data-qaction="unclear">says something unclear</button>' +
-      '<button type="button" class="ld-link cl-q" data-qaction="hangup">hangs up</button></div></div>';
+      '<button type="button" class="ld-link cl-q" data-qaction="hangup">hangs up</button></div>' +
+    '<div class="cl-say"><label for="clSayText">Or type what ' + esc(first) + ' says, instead of speaking</label>' +
+      '<div class="cl-say-row"><input id="clSayText" class="search" type="text" maxlength="500" autocomplete="off" placeholder="in their own words">' +
+      '<button type="button" class="btn btn-sm cl-q" data-qunclear>Send as unclear</button></div></div></div>';
 }
 function lcPaintTray() {
   const t = $('#clTray'); const c = LC.calls[LC.sel]; if (!t || !c) return;
@@ -382,6 +539,7 @@ function lcSide(p, c) {
       '</dl></section>' +
     '<section class="cl-sec cl-gsec"><details class="cl-gd" id="clGd" open><summary><h3>Guardrails</h3><span class="cl-gd-n" id="clGdN">' + (!c ? items.length + ' checks on every call' : c.status === 'ended' ? n('on') + ' passed' + (n('warn') ? ', ' + n('warn') + ' exceptions' : '') + (n('na') ? ', ' + n('na') + ' not needed' : '') : n('on') + ' of ' + items.length + ' done') + '</span></summary>' +
       '<ul class="cl-checks" id="guards">' + items.map(i => '<li class="is-' + i.state + '"><span class="cl-ck" aria-hidden="true"></span><span>' + esc(i.txt) + (i.note ? '<span class="cl-na">' + esc(i.note) + '</span>' : '') + '<span class="sr-only">' + SRW[i.state] + '</span></span></li>').join('') + '</ul></details></section>' +
+    lcRecSection(rec) +
     (rec && rec.messages && rec.messages.length ? '<section class="cl-sec" id="msgs"><h3>Messages sent</h3><div class="cl-msgs" id="msgList"><div class="cl-msghead"><span>From ' + esc(CONFIG.brokerName) + '</span><span class="mono">To ' + esc(p.phone) + '</span></div>' +
       rec.messages.map(m => '<div class="cl-msg"><div class="cl-msg-c"><span class="cl-chan">' + (m.channel === 'sms' ? 'SMS' : 'WhatsApp') + '</span><span>' + esc(TEMPLATES[m.kind] ? TEMPLATES[m.kind].name : '') + '</span></div>' +
         '<div class="bubble cl-bub" lang="' + esc(m.lang || rec.lang) + '">' + msgHtml(m.text) + '</div><div class="cl-msg-m"><span class="num">' + esc(m.time || '') + '</span></div></div>').join('') + liveMsgNote() + '</div></section>' : '');
@@ -418,6 +576,16 @@ document.addEventListener('click', e => {
   if (t.id === 'btnStart') { lcStart(lcPolicyPick(), t, 'call'); return; }
   if (t.dataset.callnext) { LC.sel = null; S.ui.pick = t.dataset.callnext; lcPaint(); return; }
   if (t.id === 'btnStop') { if (LC.sel) lcStop(LC.sel, t); return; }
+  if (t.dataset.replay) { lcRecPlay(t.dataset.replay, t); return; }
+  if (t.dataset.dlrec) { lcRecDl(t.dataset.dlrec, t); return; }
+  if (t.dataset.qunclear !== undefined) {
+    /* RR-229 text test mode: what the customer would have said, typed instead of spoken */
+    const inp = $('#clSayText'); const v = inp ? inp.value.trim().slice(0, 500) : '';
+    if (LC.sel) lcReply(LC.sel, v ? { action: 'unclear', text: v } : { action: 'unclear' }, t);
+    return;
+  }
+  if (t.dataset.inviteAccept) { lcAccept(t.dataset.inviteAccept); return; }
+  if (t.dataset.inviteDecline) { lcDecline(t.dataset.inviteDecline, t); return; }
   if (t.dataset.reply) { if (LC.sel) lcReply(LC.sel, t.dataset.reply, t); return; }
   if (t.dataset.qaction) { if (LC.sel) lcReply(LC.sel, { action: t.dataset.qaction }, t); return; }
   if (t.dataset.qreply) {
@@ -444,6 +612,12 @@ document.addEventListener('change', e => {
   if (e.target.id === 'clSound') { RV.setOn(!!e.target.checked); lcPaint(); const s = $('#clSound'); if (s) s.focus(); }
 });
 document.addEventListener('keydown', e => {
+  /* RR-229: Enter in the typed-customer box sends it, like the Send button; the Enter that only
+     finishes an input-method composition (typing in an Indian language) sends nothing */
+  if (e.key === 'Enter' && !e.isComposing && e.target && e.target.id === 'clSayText') {
+    const b = document.querySelector('[data-qunclear]'); if (b && !b.disabled) { e.preventDefault(); b.click(); }
+    return;
+  }
   if (!S || S.ui.tab !== 'call' || !/^[1-9]$/.test(e.key) || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName || '')) return;
   const b = $$('#opts .opt')[Number(e.key) - 1]; if (b && !b.disabled) { e.preventDefault(); b.click(); }
 });

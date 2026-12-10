@@ -947,7 +947,7 @@ function abConversationRender(a, d, ro) {
   const mins = []; for (let i = 1; i <= 30; i++) if (i <= 10 || i % 5 === 0) mins.push([i, i + (i === 1 ? ' minute' : ' minutes')]);
   return '<div class="ab-grid2">' +
     abCard('Taking turns',
-      abRange('conversation.endPauseMs', c.endPauseMs, { label: 'Wait after the customer stops talking', min: 300, max: 2000, step: 50, int: true, unit: 'ms', hint: 'Longer suits older customers and slow speakers; shorter feels quicker but can cut people off. 700 ms is usual.' }) +
+      abRange('conversation.endPauseMs', c.endPauseMs, { label: 'Wait after the customer stops talking', min: 300, max: 2000, step: 50, int: true, unit: 'ms', hint: 'Longer suits older customers and slow speakers; shorter feels quicker but can cut people off. 600 ms is usual.' }) +
       abToggle('conversation.allowInterrupt', 'Customer can interrupt', c.allowInterrupt, 'Ria stops talking when the customer speaks for as long as set below. Short sounds like "haan" do not count.') +
       (c.allowInterrupt ? abNumber('conversation.interruptMs', c.interruptMs, { label: 'How long the customer must speak', min: 500, max: 1500, step: 50, int: true, suffix: 'ms', hint: '500 to 1,500 ms. 500 ms is usual: a cough or a short sound does not stop her.' }) : '') +
       (prompted

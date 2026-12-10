@@ -189,6 +189,7 @@ describe('holding: "wait", "ek minute", "hold on"', () => {
     expect(back.end).toBeUndefined();
     expect(back.listenMs).toBe(LISTEN_MS);
     expect(keys(d.silence())).toEqual(['silence1']);
+    expect(keys(d.silence())).toEqual(['silence1']);
     expect(d.silence().end).toBeDefined();
   });
 

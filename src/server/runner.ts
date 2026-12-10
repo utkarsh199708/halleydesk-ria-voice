@@ -13,6 +13,8 @@ import { PgStore } from './db/store.js';
 import { istIso } from './db/time.js';
 import { maskPhoneNumbers } from './vault.js';
 import { Touches } from './changes.js';
+import type { OutcomeFact } from '../core/types.outcomes.js';
+import type { OutcomeSink } from './hd-events/outbox.js';
 
 export interface RunnerDeps {
   db: PlatformDb;
@@ -24,6 +26,8 @@ export interface RunnerDeps {
   browserDemo?: boolean;
   /** seals the secrets of API connections (secrets.ts); commands that store one refuse without it */
   secrets?: Ctx['secrets'];
+  /** where the outcome facts a command states are stored (HD_EVENTS=on); absent, commands are given no way to state one */
+  outcomes?: OutcomeSink;
 }
 
 /** what code running inside a command's transaction may use */
@@ -108,12 +112,14 @@ export function createRunner(deps: RunnerDeps): PlatformRunner {
       const rules = await store.rules();
       const audits: { action: string; text: string; policyNo?: string }[] = [];
       const effects: Effect[] = [];
+      const facts: OutcomeFact[] = [];
       const ctx: Ctx = {
         now, actor, store, rules,
         ...(deps.browserDemo ? { browserDemo: true } : {}),
         ...(deps.secrets ? { secrets: deps.secrets } : {}),
         audit: (action, text, policyNo) => { audits.push({ action, text, ...(policyNo ? { policyNo } : {}) }); },
         effect: (e) => { effects.push(e); },
+        ...(deps.outcomes ? { outcome: (f: OutcomeFact) => { facts.push(f); } } : {}),
       };
       const result = await def.run(ctx, parsed.data);
       for (const a of audits) {
@@ -130,6 +136,8 @@ export function createRunner(deps: RunnerDeps): PlatformRunner {
         const stored: Effect = e.type === 'notify' ? { ...e, text: maskPhoneNumbers(e.text) } : e;
         await jobs.enqueue({ kind: 'effect', effect: stored, by: actor }, { runAt: effectRunAt(e, now), key: effectKey(e) });
       }
+      // outcome events ride in this transaction; storing them cannot fail the command (hd-events/outbox.ts)
+      if (deps.outcomes && facts.length) await deps.outcomes.record(db, facts);
       const extra = after ? await after({ db, store, jobs, rules }, result) : undefined;
       const policies = new Set([...audits.map((a) => a.policyNo), ...effects.map((e) => (e as { policyNo?: string }).policyNo)].filter(Boolean));
       return { result, extra, policyNo: policies.size === 1 ? [...policies][0] : undefined };

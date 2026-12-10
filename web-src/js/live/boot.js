@@ -6,6 +6,7 @@ async function liveStart() {
   LIVE.booted = false;
   await liveRefresh();
   siHide();
+  hdBarLoad(); // the Halley Desk top bar: only for a person signed in through the shared sign-in
   LIVE.booted = true;
   /* signed out by the server while typing: the same person gets their open form and their words back */
   const kept = LIVE.kept; LIVE.kept = null;

@@ -281,16 +281,18 @@ describe('what a live call needs beyond the demo', () => {
     expect(d.handle('renew').say[0].key).toBe('rephraseIdentity');
   });
 
-  it('asks once on silence, then ends politely: no answer at the opening, a dropped call later', () => {
+  it('asks twice on silence, then ends politely: no answer at the opening, a dropped call later', () => {
     const a = dlg();
     const t0 = a.start();
     const s1 = a.silence();
     expect(s1.say.map(l => l.text)).toEqual(['Sorry, I can\'t hear you. Are you still there?']);
     expect(ids(s1)).toEqual(ids(t0));
     const s2 = a.silence();
-    expect(keys(s2)).toEqual(['silenceEnd']);
-    expect(s2.end?.outcome).toBe('no_answer_voicemail');
-    const b = dlg(); play(b, ['me', 'go']); b.silence(); expect(b.silence().end?.outcome).toBe('call_failed');
+    expect(keys(s2)).toEqual(['silence1']);
+    const s3 = a.silence();
+    expect(keys(s3)).toEqual(['silenceEnd']);
+    expect(s3.end?.outcome).toBe('no_answer_voicemail');
+    const b = dlg(); play(b, ['me', 'go']); b.silence(); b.silence(); expect(b.silence().end?.outcome).toBe('call_failed');
     const c = dlg(); play(c, ['me']); c.silence(); c.handle('go'); expect(c.silence().end).toBeUndefined();
   });
 

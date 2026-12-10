@@ -135,8 +135,7 @@ notepad .env
 
 In Notepad:
 1. Delete the whole line `SPEECH=offline`.
-2. Add a new line at the end: `SARVAM_API_KEY=` followed by your key, with no spaces and no quotes, for example
-   `SARVAM_API_KEY=sk_abc123...`.
+2. Add a new line at the end: `SARVAM_API_KEY=` followed by your key, with no spaces and no quotes.
 3. Press `Ctrl+S` to save, then close Notepad.
 
 The file then looks like this (your key in place of the dots):

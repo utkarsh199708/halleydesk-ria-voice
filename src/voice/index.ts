@@ -1,5 +1,5 @@
 /* The voice runtime as the rest of the product sees it. */
-export { createNativeVoice, voiceSelfCheck, looksLike1600 } from './runtime/create.js';
+export { createNativeVoice, voiceSelfCheck, looksLike1600, HEADSET_NOTE } from './runtime/create.js';
 export type { NativeVoiceConfig, NativeVoiceDeps, CheckItem, AgentDeps } from './runtime/create.js';
 export { NativeVoiceRuntime, agentTransfer, agentSessionTuning } from './runtime/native.js';
 export type { RuntimeOptions, VoiceEvent } from './runtime/native.js';

@@ -4,7 +4,7 @@
    the server returns. Nothing about money, do not call or consent is changed on
    screen before the server has said yes.
    ===================================================================== */
-const LIVE = { user: null, state: null, sync: null, source: null, refreshTimer: 0, refreshing: null, again: false, inflight: {}, booted: false };
+const LIVE = { user: null, state: null, sync: null, source: null, refreshTimer: 0, refreshing: null, again: false, inflight: {}, booted: false, sso: null };
 
 class ApiError extends Error {
   constructor(status, code, message) { super(message); this.name = 'ApiError'; this.status = status; this.code = code; }
@@ -19,6 +19,9 @@ async function api(method, path, body) {
   try { res = await fetch(path, init); }
   catch (e) { liveOffline(); throw new ApiError(0, 'offline', 'The server cannot be reached. Check the connection and try again.'); }
   if (res.status >= 502 && res.status <= 504) liveOffline(); else liveOnline();
+  /* the server says on every reply whether the Halley Desk shared sign-in is on here ('on'), is the only way in
+     ('only'), or is off (no header) */
+  LIVE.sso = res.headers.get('x-hd-sign-in') || null;
   let data = null;
   try { data = await res.json(); } catch (e) { data = null; }
   if (res.ok && data && data.ok !== false) return data;
@@ -111,16 +114,19 @@ function liveSaveText(text, name) { liveSaveBlob(new Blob([text], { type: 'text/
 /* ---------- Live updates (server-sent events) ---------- */
 function liveConnect() {
   if (LIVE.source) return;
-  const es = new EventSource('/api/events', { withCredentials: true });
+  /* a new EventSource forgets the browser's Last-Event-ID, so the id is passed on to get the missed call events */
+  const resume = LIVE.lastEventId ? '?lastEventId=' + encodeURIComponent(LIVE.lastEventId) : '';
+  const es = new EventSource('/api/events' + resume, { withCredentials: true });
+  const keepId = ev => { if (ev.lastEventId) LIVE.lastEventId = ev.lastEventId; };
   LIVE.source = es;
   es.addEventListener('changed', ev => { let d = null; try { d = JSON.parse(ev.data); } catch (e) { /* no number: catch up anyway */ } liveChanged(d); });
-  es.addEventListener('call', ev => { try { liveCallEvent(JSON.parse(ev.data)); } catch (e) { console.error(e); } });
+  es.addEventListener('call', ev => { keepId(ev); try { liveCallEvent(JSON.parse(ev.data)); } catch (e) { console.error(e); } });
   es.addEventListener('handover', ev => {
     try { const d = JSON.parse(ev.data); if (d && d.text) toast(d.text); } catch (e) { /* ignore a malformed event */ }
     liveSyncSoon();
   });
   es.addEventListener('signed_out', () => { liveDisconnect(); liveSignedOut(); });
-  es.addEventListener('ready', () => { liveOnline(); if (LIVE.booted) liveSyncSoon(); });
+  es.addEventListener('ready', ev => { keepId(ev); liveOnline(); if (LIVE.booted) liveSyncSoon(); });
   es.onerror = () => {
     liveOffline();
     if (es.readyState !== EventSource.CLOSED) return; // the browser reconnects by itself

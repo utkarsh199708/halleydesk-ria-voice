@@ -192,7 +192,7 @@ language. Owner: H2 (page), H3 (event order). Tested by H7 (browser scenario 8).
 ### Holding
 
 **H1. "Wait" gets a hold, not a question.** Ria says "Sure, take your time." (`repWait`), stays quiet and listens
-for about 20 s (`Turn.listenMs` 20000) instead of the usual silence prompt. If nothing comes, "Ready when you are."
+for about 45 s (`Turn.listenMs` 45000) instead of the usual silence prompt. If nothing comes, "Ready when you are."
 (`repWaitBack`), then the normal silence handling. If the customer comes back with an answer, the answer is taken
 directly. Evidence: source 5 (ask before a hold, check in during it). Owner: H5 (flow), H3 (honour the long listen).
 Scenarios: `hold-*`.

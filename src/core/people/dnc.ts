@@ -7,6 +7,8 @@ import type { Lead, Policy } from '../types.js';
 import type { ConsentChange } from '../types.people.js';
 import { dncRule, snapshot } from './common.js';
 import { cancelQueuedCalls } from '../calls/queued.js';
+import { moneyState } from '../calls/book.js';
+import '../types.outcomes.js';
 
 export async function logConsent(ctx: Ctx, p: Policy, text: string, source: string, callId: string | null = null): Promise<ConsentChange> {
   const c: ConsentChange = { id: 'K' + (await ctx.store.nextId('consentChange')), at: istIso(ctx.now), policyNo: p.no, name: p.name, text, source, callId };
@@ -28,6 +30,7 @@ export async function putOnDnc(ctx: Ctx, p: Policy, req: DncRequest): Promise<bo
   // Already on the list by the customer's or a person's word: nothing to add. On the list only because a renewal list
   // said so: the customer's own request is recorded now, so that no later list can lift it.
   if (p.dnc && !p.dncFromList) return false;
+  const renewed = moneyState(p) === 'paid';
   p.dncFromList = false; p.dncListCause = null;
   const at = istIso(ctx.now);
   const ria = ctx.rules.agentName;
@@ -52,6 +55,8 @@ export async function putOnDnc(ctx: Ctx, p: Policy, req: DncRequest): Promise<bo
   }
   ctx.effect({ type: 'cancel_scheduled', policyNo: p.no, reason: 'do not call' });
   await cancelQueuedCalls(ctx, p.no, 'the customer was put on the do-not-call list', p.name);
+  // outcome fact: the journey ends here, unless the renewal was already done
+  if (!renewed) ctx.outcome?.({ event: 'renewal.closed', policyNo: p.no, endDate: p.expiry, at, reason: 'opted_out' });
   await dncSamePhone(ctx, p, req);
   return true;
 }

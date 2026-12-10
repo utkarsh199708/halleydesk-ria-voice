@@ -36,6 +36,21 @@ const build = async (w: Awaited<ReturnType<typeof bookWithCalls>>, actor = ADMIN
   clientState(w.store, await w.store.rules(), actor, NOW, { demo, status });
 
 describe('buildClientState', () => {
+  it('drops the speed-to-lead bonus once the lead is five minutes old, although estimates are kept (RR-221)', async () => {
+    const w = await bookWithCalls();
+    const no = 'HD-MOT-2026-00107';
+    const p = (await w.store.get('policy', no))!;
+    await w.store.put('policy', no, { ...p, addedAt: istIso(NOW.getTime() - 2 * 60_000) });
+    const rules = await w.store.rules();
+    const factorsAt = async (min: number): Promise<string[]> => {
+      const s = await clientState(w.store, rules, ADMIN, new Date(NOW.getTime() + min * 60_000), { demo: false, status: STATUS_NONE });
+      const score = s.policies.find(x => x.no === no)!.score;
+      return score.scored ? score.factors.map(f => f[0]) : [];
+    };
+    expect(await factorsAt(0)).toContain('speed_to_lead');
+    expect(await factorsAt(10)).not.toContain('speed_to_lead');
+  });
+
   it('gives the administrator the whole cycle in the shape the screens read', async () => {
     const w = await bookWithCalls();
     const s = await build(w);

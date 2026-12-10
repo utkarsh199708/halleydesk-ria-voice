@@ -36,6 +36,9 @@ describe('a browser call over LiveKit through the native runtime', () => {
       carrier, voice: new FakeVoice(30, LIVEKIT_AUDIO), stt, nlu: new FakeNlu(), clock,
       createDialogue: (input) => new FakeDialogue({ lang: input.lang }),
       callerId: 'browser', maxConcurrentCalls: 1,
+      // a typed answer reaches the microphone as a synthetic voiced clip: the energy detector hears it, as in the
+      // loopback harness
+      session: { vadBackend: 'energy' },
     });
     const reports: CallReport[] = [];
     const events: VoiceEvent[] = [];

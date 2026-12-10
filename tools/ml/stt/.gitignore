@@ -1,0 +1,8 @@
+# Clip references and transcripts contain private customer/colleague speech.
+clips/
+manifest.csv
+hypotheses.csv
+report.md
+*.wav
+*.ogg
+*.mp3

@@ -9,6 +9,7 @@ import { firstName, handoverWait, waitWords } from './common.js';
 import { seesPolicy } from './permissions.js';
 import { loadTeam } from './roster.js';
 import { backupFor, pickTarget } from './routing.js';
+import '../types.outcomes.js';
 
 export interface RaisedHandover { id: string; target: string }
 
@@ -88,6 +89,10 @@ export const acceptHandover = defineCommand({
     if (call && !call.handler) { call.handler = actor.name; await store.put('call', call.id, call); }
     const secs = Math.max(1, Math.round((now.getTime() - Date.parse(h.raisedAt)) / 1000));
     ctx.audit('handover', 'Accepted the handover for ' + h.name + (h.target !== actor.name ? ' (it was for ' + h.target + ')' : '') + ', ' + secondsWords(secs) + ' after it was raised.', h.policyNo);
+    // outcome fact: a person took the customer over from the call
+    if (h.callId && (actor.role === 'admin' || actor.role === 'desk' || actor.role === 'posp')) {
+      ctx.outcome?.({ event: 'case.person_action', callId: h.callId, at, action: 'takeover', actorRole: actor.role, ref: h.id });
+    }
     return { handover: h };
   },
 });

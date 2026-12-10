@@ -32,11 +32,12 @@ describe('Sarvam pace per tone', () => {
     expect(await sent('shouting')).toEqual(before);
   });
 
-  it('uses only pace: no pitch, loudness or temperature is added for a tone', async () => {
+  it('uses only pace: no pitch or temperature is added for a tone, and loudness stays the voice\'s own', async () => {
+    const neutral = await sent(undefined);
     for (const t of TONES) {
       const b = await sent(t);
       expect(b).not.toHaveProperty('pitch');
-      expect(b).not.toHaveProperty('loudness');
+      expect(b.loudness).toBe(neutral.loudness);
       expect(b).not.toHaveProperty('temperature');
     }
   });

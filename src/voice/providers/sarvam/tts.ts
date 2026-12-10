@@ -5,6 +5,7 @@ import { z } from 'zod';
 import type { LangCode } from '../../../core/kernel.js';
 import type { AudioFormat, Synthesized, SynthRequest, TextToSpeech } from '../../contracts.js';
 import { convertPcm16FromRate } from '../../audio/convert.js';
+import { normalizePcm16 } from '../../audio/pcm.js';
 import { mulawToPcm16 } from '../../audio/mulaw.js';
 import { readWav, WavError } from '../../audio/wav.js';
 import { ProviderError, requestWithRetry } from '../http.js';
@@ -45,13 +46,15 @@ export interface SarvamVoiceOptions extends SarvamCommon {
   perLanguage?: Record<LangCode, Partial<SarvamVoiceSettings>>;
 }
 
-/** the product's voice: Ishita on Bulbul v3 speaks all 11 of Sarvam's languages */
-export const DEFAULT_SARVAM_VOICE: SarvamVoiceSettings = { model: 'bulbul:v3', speaker: 'ishita', pace: 1.0, preprocessing: true };
+/** the product's voice: Ishita on Bulbul v3 speaks all 11 of Sarvam's languages.
+    loudness 1.0 keeps every line at the same provider-side level (RR-232); local peak
+    normalisation in `one` below then evens out what the provider actually returns. */
+export const DEFAULT_SARVAM_VOICE: SarvamVoiceSettings = { model: 'bulbul:v3', speaker: 'ishita', pace: 1.0, loudness: 1.0, preprocessing: true };
 
-/* Bulbul's pace per tone, as a factor on the configured pace. Only `pace` is used: it is the one prosody setting
-   whose effect Sarvam documents (0.8 to 0.9 relaxed, 1.0 default, 1.1 to 1.2 brisk, as for IVR); pitch and loudness
-   are accepted by bulbul:v3 too, but their scale is not described, and a louder or shifted voice on a phone line
-   risks clipping or sounding processed. The factors match the browser's rates (web-src/js/live/voice-human.js):
+/* Bulbul's pace per tone, as a factor on the configured pace. Only `pace` changes with the tone: it is the one
+   prosody setting whose effect Sarvam documents (0.8 to 0.9 relaxed, 1.0 default, 1.1 to 1.2 brisk, as for IVR);
+   pitch and loudness are accepted by bulbul:v3 too, but their scale is not described, and a louder or shifted voice
+   on a phone line risks clipping or sounding processed. Loudness stays at the voice's own level for every tone. The factors match the browser's rates (web-src/js/live/voice-human.js):
    apology and figures slower, greetings a little quicker. */
 export const SARVAM_TONE_PACE: Readonly<Record<LineTone, number>> = {
   neutral: 1, warm: 0.95, apology: 0.92, important: 0.9, question: 1, bright: 1.05,
@@ -177,7 +180,8 @@ export class SarvamVoice implements TextToSpeech {
       }
       const pcm = wav.encoding === 'mulaw' ? mulawToPcm16(wav.data) : wav.data;
       if (pcm.length === 0) throw new ProviderError('Sarvam', 'voice', 'the audio was empty', res.status, 'bad_audio');
-      out.push(convertPcm16FromRate(pcm, wav.sampleRate, format));
+      // peak-normalise each clip so every line plays at the same level (RR-232)
+      out.push(convertPcm16FromRate(normalizePcm16(pcm), wav.sampleRate, format));
     }
     return Buffer.concat(out);
   }

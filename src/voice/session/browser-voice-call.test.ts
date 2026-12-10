@@ -70,6 +70,8 @@ async function ownersCall(o: PageOptions) {
     stt: { name: stt.name, transcribe: (a, f, x) => { sttCalls.push(clock.now()); return stt.transcribe(a, f, x); } },
     createDialogue: (input) => createDialogue(input),
     callerId: 'browser', maxConcurrentCalls: 1,
+    // the microphone's sound here is synthetic: the energy detector hears it, as in the loopback harness
+    session: { vadBackend: 'energy' },
   });
   const reports: CallReport[] = [];
   const events: VoiceEvent[] = [];
@@ -312,6 +314,8 @@ describe('interrupting Ria on a browser call', () => {
       carrier, voice, nlu: new FakeNlu(), clock, callerId: 'browser', maxConcurrentCalls: 1,
       stt: new BrowserHeardStt(carrier.heard, { clock }),
       createDialogue: (input) => new FakeDialogue({ lang: input.lang }),
+      // the customer's sound here is synthetic: the energy detector hears it, as in the loopback harness
+      session: { vadBackend: 'energy' },
     });
     const reports: CallReport[] = [];
     runtime.onFinished(async (r) => { reports.push(r); });
@@ -394,6 +398,8 @@ describe('words drive the turn on a browser call; recorded and browser-spoken li
       carrier, voice, nlu: new FakeNlu(), clock, callerId: 'browser', maxConcurrentCalls: 1,
       stt: { name: stt.name, transcribe: (a, f, x) => { sttCalls.push(clock.now()); return stt.transcribe(a, f, x); } },
       createDialogue: (input) => new FakeDialogue({ lang: input.lang, ...(o.listenMs ? { listenMs: o.listenMs } : {}) }),
+      // the customer's sound here is synthetic: the energy detector hears it, as in the loopback harness
+      session: { vadBackend: 'energy' },
     });
     const reports: CallReport[] = [];
     runtime.onFinished(async (r) => { reports.push(r); });

@@ -68,9 +68,26 @@ describe('a call with an agent\'s settings', () => {
     };
     const usual = await atOfStill(sampleInput());
     const quick = await atOfStill(withAgent(scriptedAgent({ conversation: { silencePromptSec: 3 } })));
-    // the fake script waits 6 s; the agent asks after 3 s
-    expect(usual - quick).toBeGreaterThan(2.5);
-    expect(usual - quick).toBeLessThan(3.5);
+    const slow = await atOfStill(withAgent(scriptedAgent({ conversation: { silencePromptSec: 8 } })));
+    // the fake script waits 6 s, held to the usual 5 s; the agent's own wait is kept, shorter or longer
+    expect(usual - quick).toBeGreaterThan(1.5);
+    expect(usual - quick).toBeLessThan(2.5);
+    expect(slow - usual).toBeGreaterThan(2.5);
+    expect(slow - usual).toBeLessThan(3.5);
+  });
+
+  it('keeps an agent\'s longer wait after the customer stops, even at a yes/no question', async () => {
+    const answeredAfter = async (input: DialogueInput): Promise<number> => {
+      const rig = loopbackRig({ script: { steps: [{ say: 800 }, { silence: true }] }, heard: [{ text: 'yes' }] });
+      await callWith(rig, input);
+      const lines = lineEvents(rig);
+      return lines.find((l) => l.key === 'offer1')!.at - lines.find((l) => l.key === 'open2')!.at;
+    };
+    const usual = await answeredAfter(sampleInput());
+    const patient = await answeredAfter(withAgent(scriptedAgent({ conversation: { endPauseMs: 1_500 } })));
+    // "Am I speaking with ...?" is a yes/no question: 400 ms of quiet ends the answer, the agent's 1.5 s when it asks
+    expect(patient - usual).toBeGreaterThan(1.0);
+    expect(patient - usual).toBeLessThan(1.2);
   });
 
   it('speaks with the agent\'s voice and hears with its speech to text', async () => {

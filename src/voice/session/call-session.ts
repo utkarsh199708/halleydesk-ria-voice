@@ -19,7 +19,8 @@
 
    An utterance with no words (speech to text found none, or only "hmm" and the like) is not an answer: most often it
    is noise, or Ria's own voice heard by a laptop's microphone from its speakers. Ria goes on listening, and the time
-   she waits for an answer runs on as if nothing had been said; it never counts as not understood.
+   she waits for an answer runs on as if nothing had been said; it never counts as not understood. So does a
+   backchannel ("haan", "okay") said over one of her lines.
 
    A far end that speaks some lines itself (FarEndVoice: a browser call with offline speech, a line the voice pack has
    no recording of): the silence the session plays for the line is only an estimate of how long the browser takes to
@@ -42,19 +43,26 @@
    during a line the far end speaks (and the page did not stop her), or while Ria thinks, they wait and are the
    answer once she listens.
 
-   Speaking over a recorded line (LiveKit agents' interruption rules): sound stops Ria only after minBargeInMs of speech
-   (500 ms; the agent's bargeInMs when it is longer), a recognised word from the customer's browser at once. A line of a
-   turn said in full (the opening disclosure) is never stopped. When sound alone stopped her and no words come within
-   falseInterruptionMs (2 s), or what came had no words, the stop was false (a cough, a door): she says the cut line again
-   and the rest of the turn, once per line, instead of going silent. A line the browser speaks and the page stopped
-   (it stops her only for real words) is never resumed.
+   Speaking over a line Ria plays herself: sound stops her only after bargeInMs of speech, and never less than
+   minBargeInMs (500 ms, LiveKit agents' interruption minDuration), while the sound is still going on; a recognised word
+   from the customer's browser stops her at once. A turn said in full (the opening disclosure, a closing) and the lines
+   in nonInterruptibleLineKeys are not stopped: what the customer says during them is handled once the line is over.
+   A queued answer (words, or speech long enough to have stopped her) ends an interruptible turn before its next line,
+   and Ria does not start a line while the customer is talking. The transcript keeps the part of a cut line that was played (an estimate from the playback time).
+   A false interruption, which is a stop followed by no words, a backchannel said over the line, or a short unclear
+   sound, or a stop by sound after which no words come within falseInterruptionMs: Ria goes on with the cut line from
+   where she stopped, after a short bridge ("Sorry, as I was saying…") where there is one for the language, once per
+   line. A line the browser speaks and the page stopped (it stops her only for real words) is never resumed.
+
+   Prompt-aware endpointing: the pause that ends the customer's utterance follows Ria's question (a yes/no answer is
+   short, a number is said in groups). Where words drive the turn the browser's speech to text ends it instead.
 
    Whatever goes wrong, run() resolves with a report that says what happened; it never throws. */
 import type { CallReport, CallUsage, Dialogue, IntentData, LangCode, SpokenLine, Turn } from '../../core/kernel.js';
 import type { CallFlags, CallResult, TranscriptItem } from '../../core/types.js';
 import { istIso } from '../../core/time.js';
-import type { AudioFormat, Heard, LineAudio, NluResult } from '../contracts.js';
-import { convertAudio, durationMs, rmsDb, sameFormat, VAD_DEFAULTS } from '../audio/index.js';
+import type { AudioFormat, Heard, LineAudio, NluResult, SpeechRecognitionStream, SpeechToText, StreamingSpeechToText } from '../contracts.js';
+import { bytesForMs, convertAudio, durationMs, rmsDb, sameFormat, VAD_DEFAULTS } from '../audio/index.js';
 import type { Clock, TimerId } from '../runtime/clock.js';
 import { errorText, silentLog, type VoiceLog } from '../runtime/log.js';
 import { CallEnded, Ender, type EndReason } from './ender.js';
@@ -62,7 +70,9 @@ import { Listener, type Utterance } from './listener.js';
 import { Player, type PlayResult } from './player.js';
 import { noWords } from './no-words.js';
 import { Recorder } from './recorder.js';
+import { endpointPauseForPrompt } from './turn-timing.js';
 import { SESSION_DEFAULTS, type CallSessionOptions, type FarEndVoice, type SessionTuning } from './types.js';
+import { heardWordPrefix, isBackchannel, realWordCount } from './caller-cues.js';
 import { BROWSER_STT_NAME } from '../offline/stt.js';
 import { LISTEN_MS } from '../../core/script/dialogue.js';
 import { clearSwitch, detectSpokenLang, HINDI_FAMILY, sameSpokenLanguage, type LangExpectation } from '../nlu/detect-lang.js';
@@ -71,6 +81,12 @@ import { clearSwitch, detectSpokenLang, HINDI_FAMILY, sameSpokenLanguage, type L
 const REQUEST_HOLD_ANSWERS = 2;
 /** after that, clear answers in a row in another language before she leaves the language the customer asked for */
 const REQUEST_LEAVE_AFTER = 2;
+
+/** words most languages spoken in India borrow ("okay", "hello", "premium") or that say little ("haan", "ji"): on their
+    own they do not show that the customer changed language */
+const BORROWED = new Set(['hello', 'hi', 'hey', 'yes', 'no', 'ok', 'okay', 'thanks', 'thank', 'you', 'sorry', 'please', 'good', 'morning', 'afternoon', 'evening', 'night', 'right', 'the', 'and', 'is', 'are', 'my', 'for', 'to', 'with', 'call', 'insurance', 'renewal', 'policy', 'premium', 'how', 'what', 'where', 'when', 'why', 'this', 'that', 'have', 'would', 'will', 'can', 'haan', 'han', 'nahi', 'nahin', 'nai', 'theek', 'thik', 'accha', 'acha', 'ji', 'arre', 'yaar', 'chalo', 'bas', 'sahi', 'kya', 'matlab', 'hai', 'hain', 'ka', 'ke', 'ko', 'mein', 'me', 'aur', 'toh', 'abhi']);
+/** a language identification score below this is no evidence of a change of language */
+const MIN_LANGUAGE_CONFIDENCE = 0.6;
 
 /** the offline voice says whether it had a recording of the line (LineAudio & { voiced }); other voices say nothing */
 function voicedOf(la: LineAudio): { voiced?: boolean } {
@@ -99,10 +115,33 @@ class LimitReached extends Error {
 interface Fetched { line: SpokenLine; promise: Promise<LineAudio>; prepared: boolean }
 interface Prepared { line: SpokenLine; promise: Promise<LineAudio>; settled: LineAudio | null; used: boolean }
 
-/** a recorded line stopped by sound alone, to be said again if no words come (see the top of the file) */
-interface FalseStop { fetched: Fetched[]; from: number; resumed: Set<number>; deadline: number }
-
 type Waiter = { resolve: (u: Utterance | null) => void; deadline: TimerId | null; expired: boolean };
+
+/** a line Ria played herself and the customer cut, to go on with if it was a false interruption */
+interface InterruptedPlayback {
+  turn: Turn;
+  lineIndex: number;
+  line: SpokenLine;
+  slot?: number;
+  /** the whole line in the stream's format, and where the cut came */
+  audio: Buffer;
+  byteOffset: number;
+  totalMs: number;
+  /** the turn's lines as fetched when it first played: nothing is asked of the voice again */
+  fetched: Fetched[];
+  /** lines of the turn Ria already went on with after a false interruption (once per line) */
+  resumed: Set<number>;
+  /** stopped by sound alone: when no words have come by then (clock ms), the stop was false; null: no time limit */
+  deadline: number | null;
+}
+
+/** how a line in the transcript was cut: by the customer or a machine (with the part played when the session played
+    it), or said again in full after the customer spoke over it (a turn said in full) */
+interface CutLine { source: 'customer' | 'machine' | 'again'; playedMs?: number; totalMs?: number }
+
+const ENGLISH_FALSE_INTERRUPTION_BRIDGE: SpokenLine = {
+  key: 'falseInterruptionBridge', lang: 'en', text: 'Sorry, as I was saying…', speak: 'Sorry, as I was saying…', personal: false,
+};
 
 /** what a prompted dialogue offers besides the kernel's Dialogue (see src/voice/prompted) */
 interface PromptedExtras {
@@ -119,6 +158,11 @@ export class CallSession {
   private listener: Listener;
   private recorder: Recorder | null;
   private d: Dialogue;
+  private realtime: SpeechRecognitionStream | null = null;
+  private countedStreamAudioSec = 0;
+  private streamGap = false;
+  private currentStreamMeta: { eligible: boolean; gap: boolean } | null = null;
+  private utteranceStreamMeta = new WeakMap<Utterance, { eligible: boolean; gap: boolean }>();
 
   private usage: Omit<CallUsage, 'telephonySec'> = { sttSec: 0, ttsChars: 0, ttsCachedChars: 0, llmCalls: 0 };
   private langs = new Set<LangCode>();
@@ -146,20 +190,23 @@ export class CallSession {
   /* turn taking */
   private bargeInNow = false;
   private interrupted = false;
-  /** what stopped the recorded line being played: sound (the voice activity detector) or the customer's words */
+  private currentNonInterruptible = false;
+  private interruptAfterCurrentLine = false;
+  /** what stopped the line being played: sound (the voice activity detector) or the customer's words */
   private stopCause: 'sound' | 'words' | null = null;
-  /** the speech that stops a recorded line (bargeInMs, at least minBargeInMs) */
+  /** the speech that stops a line Ria plays herself (bargeInMs, at least minBargeInMs) */
   private bargeMs: number;
   /** when the customer's side was last loud (only tracked while Ria may be stopped), and a stop by sound waiting for
       the sound to go on: the detector holds "speaking" through its end pause, so a 300 ms cough still counts as
       speaking 500 ms after it began; the stop needs sound that is still going on */
   private lastLoudAt = -Infinity;
   private bargePending = false;
-  /** the last recorded line was stopped by sound alone: said again when no words come (see the top of the file) */
-  private falseStop: FalseStop | null = null;
-  /** the turn to play next goes on from its cut line (a false interruption) */
-  private resumeFrom: FalseStop | null = null;
+  private pendingResume: InterruptedPlayback | null = null;
+  private bridgePending = false;
+  private interruptibleLinesPlayed = 0;
+  private falseBargeIns = 0;
   private queue: Utterance[] = [];
+  private overlappedAgent = new WeakSet<Utterance>();
   private waiter: Waiter | null = null;
   private otherLang: { lang: LangCode; count: number } | null = null;
   /** the Hindi-family language (Hindi or Hinglish) the call last spoke, to go back to it from English */
@@ -168,7 +215,7 @@ export class CallSession {
   private requested: { lang: LangCode; answers: number } | null = null;
   private unclearRun = 0;
   private turns = 0;
-  /** the lines of the turn being answered, in English, for understanding */
+  /** the lines of the turn being answered, in English, for understanding (only what was played of a cut line) */
   private turnEnglish = '';
   private limitTimer: TimerId | null = null;
   private closing: { lang: LangCode; line: SpokenLine; audio: Promise<Buffer | null> } | null = null;
@@ -176,7 +223,7 @@ export class CallSession {
   /* transcript timing: index in dialogue.transcript() -> seconds since answer */
   private times = new Map<number, number>();
   private unplayed = new Set<number>();
-  private cutShort = new Map<number, 'customer' | 'machine' | 'again' | 'resumed'>();
+  private cutShort = new Map<number, CutLine>();
   private seen = 0;
   private lastHeardSec = 0;
 
@@ -200,9 +247,49 @@ export class CallSession {
       onUtterance: (u) => this.onUtterance(u),
       onMachine: (why) => this.onMachine(why),
       onBlip: () => this.onBlip(),
+      onVadBackend: (backend, fallbackReason) => {
+        if (fallbackReason) this.log.warn({ callId: o.callId, backend, reason: fallbackReason }, 'Silero VAD is unavailable; using a fallback detector');
+        else this.log.info({ callId: o.callId, backend }, 'voice-activity detector ready');
+      },
     }, o.frameMs);
     this.langs.add(this.d.lang);
     if (HINDI_FAMILY.has(this.d.lang)) this.hindiUsed = this.d.lang;
+    const streamStt = o.stt as SpeechToText & Partial<Pick<StreamingSpeechToText, 'openStream'>>;
+    if (typeof streamStt.openStream === 'function') {
+      try {
+        this.realtime = streamStt.openStream(o.stream.format, { langHint: this.d.lang, keyterms: o.sttKeyterms, ...(o.langs ? { langs: o.langs } : {}) });
+        this.realtime.onProgress((event) => {
+          if (this.muted || this.ender.reason) return;
+          const timing = { providerAtMs: event.atMs, speechStartedAtMs: event.speechStartedAtMs, at: this.sinceAnswer() };
+          if (event.type === 'speech_start' || event.type === 'speech_end') {
+            this.emit(event.type, timing);
+            if (event.type === 'speech_end' && this.stateNow === 'listening' && !this.streamGap) this.listener.endSpeech();
+          } else if (event.type === 'partial' && this.stateNow === 'listening' && event.text.trim()) {
+            this.emit('partial', { ...timing, text: event.text, lang: event.lang ?? this.d.lang,
+              firstPartialMs: Math.max(0, Math.round(event.atMs - event.speechStartedAtMs)) });
+          } else if (event.type === 'final') {
+            this.emit('stt_final', { ...timing, text: event.heard.text, english: event.heard.english, lang: event.heard.lang ?? this.d.lang,
+              recognitionMs: event.heard.ms, audioSec: event.heard.audioSec });
+          }
+        });
+        this.realtime.onGap((gapMs) => {
+          if (gapMs === 0) {
+            this.streamGap = true;
+            if (this.currentStreamMeta?.eligible) this.currentStreamMeta.gap = true;
+            this.log.warn({ callId: this.o.callId, at: this.sinceAnswer() }, 'speech recognition stream disconnected');
+          } else {
+            this.streamGap = false;
+            this.log.warn({ callId: this.o.callId, gapMs }, 'speech recognition stream reconnected after a gap');
+          }
+        });
+        // a real failure also arrives through onGap; a rejection from a replaced connection must not stick
+        void this.realtime.ready.catch((e: unknown) => {
+          this.log.warn({ callId: this.o.callId, err: errorText(e) }, 'realtime speech recognition is unavailable; utterances will use REST');
+        });
+      } catch (e) {
+        this.log.warn({ callId: this.o.callId, err: errorText(e) }, 'realtime speech recognition could not start; utterances will use REST');
+      }
+    }
     if (o.machineAtAnswer) this.machinePending = true;
     this.farEnd = farEndOf(o.stream);
     // a far end that speaks lines itself is a person's browser: never an answering machine (Ria's own voice from its
@@ -231,7 +318,7 @@ export class CallSession {
     const { stream } = this.o;
     stream.onAudio((f) => this.onFrame(f));
     stream.onClose(() => this.ender.end({ kind: 'stream_closed' }));
-    this.ender.onEnd(() => { this.player.interrupt(); this.wake(null); });
+    this.ender.onEnd(() => { this.player.interrupt(); this.realtime?.close(); this.wake(null); });
     this.limitTimer = this.clock.setTimeout(() => this.ender.end({ kind: 'time_limit' }), this.t.maxCallMs);
     this.emit('state', { state: 'answered' });
     try {
@@ -239,12 +326,14 @@ export class CallSession {
       this.prefetchClosing();
       for (;;) {
         if (this.machinePending && !turn.end) { await this.untilGreetingEnds(); turn = this.toVoicemail(); }
-        const resume = this.resumeFrom;
-        this.resumeFrom = null;
-        await this.playTurn(turn, resume);
+        await this.playTurn(turn);
         if (turn.end) { await this.finish(turn); break; }
         if (this.machinePending) continue;
-        turn = await this.listenAndUnderstand(turn);
+        const next = await this.listenAndUnderstand(turn);
+        // A false interruption resumes the same prompt. It is not a new script turn and must not consume the
+        // session's turn limit.
+        if (!next) continue;
+        turn = next;
         if (++this.turns >= this.t.maxTurns) throw new LimitReached('The call went past ' + this.t.maxTurns + ' turns and was ended.');
         if (this.unclearRun >= this.t.maxUnclearTurns && !turn.end) {
           throw new LimitReached('The customer was not understood ' + this.unclearRun + ' times in a row and the call was ended.');
@@ -259,94 +348,183 @@ export class CallSession {
 
   /* ---------- playing ---------- */
 
-  /** `resume`: the turn was played before and a false interruption cut it; it goes on from the cut line, which is said
-      again (its audio is the one fetched then) */
-  private async playTurn(turn: Turn, resume: FalseStop | null = null): Promise<void> {
-    // closing lines are always said in full
-    this.bargeInNow = this.t.allowBargeIn && turn.bargeIn && !turn.end;
+  /** an interrupted line can only be resumed while its own turn is still the current one */
+  private dropResume(): void {
+    this.pendingResume = null;
+    this.bridgePending = false;
+  }
+
+  /** an answer is waiting that ends an interruptible turn before its next line: words, or speech long enough to have
+      stopped Ria (a shorter sound, most often a cough, is looked at only when she listens) */
+  private answerWaiting(): boolean {
+    return this.queue.some((u) => u.words || u.speechMs >= this.bargeMs);
+  }
+
+  /** an answer is waiting: the rest of the turn is not said (a cut line keeps what was played of it) */
+  private stopBeforeLine(slots: (number | undefined)[], i: number, resume: InterruptedPlayback | null, playedEnglish: string[]): void {
+    this.markUnplayed(slots, i + (resume && i === resume.lineIndex ? 1 : 0));
+    this.turnEnglish = playedEnglish.filter(Boolean).join(' ');
+    this.dropResume();
+  }
+
+  /** the pause that ends the customer's answer to this turn: the question's own (a yes/no answer is short, a number is
+      said in groups), and never less than a longer wait an agent asks for after the customer stops (slow speakers) */
+  private endPauseFor(prompt: string): number {
+    const asked = this.t.endPauseMs > SESSION_DEFAULTS.endPauseMs ? this.t.endPauseMs : 0;
+    return Math.max(endpointPauseForPrompt(prompt, this.t), asked);
+  }
+
+  /** A turn is played from its first line, or, after a false interruption, from where its cut line stopped (the
+      pending resume: the audio is the one fetched then). */
+  private async playTurn(turn: Turn): Promise<void> {
+    if (this.pendingResume && this.pendingResume.turn !== turn) this.dropResume();
+    // the pause that ends the customer's answer follows the question; where words drive the turn the browser ends it
+    if (!this.wordsDrive) this.listener.setEndPauseMs(this.endPauseFor(this.turnEnglish));
+    const resume = this.pendingResume?.turn === turn ? this.pendingResume : null;
     this.interrupted = false;
     this.stopCause = null;
-    this.falseStop = null;
+    this.interruptAfterCurrentLine = false;
+    const fmt = this.o.stream.format;
     const fetched = resume ? resume.fetched : turn.say.map((line) => this.fetch(line));
     if (!resume) this.prepareNext(turn, fetched.map((f) => f.promise));
     const slots = this.lastSlots;
-    const audioOf = (i: number): Promise<LineAudio> => this.ender.race(this.within(fetched[i].promise, this.t.voiceTimeoutMs, 'voice'));
-    /** lines of this turn already said again after the customer spoke over them */
-    const again = new Set<number>();
-    /** recorded lines of this turn already said again after a false interruption */
+    const english = this.englishLinesOf(turn);
+    const playedEnglish = resume ? english.slice(0, resume.lineIndex) : [];
     const resumed = resume ? resume.resumed : new Set<number>();
+    /** lines of this turn the far end said again after the customer spoke over them (a turn said in full) */
+    const again = new Set<number>();
+    // closing lines, the opening and an agent with interruptions off are always said in full
+    const yields = this.t.allowBargeIn && turn.bargeIn && !turn.end;
+    const audioOf = (i: number): Promise<LineAudio> => this.ender.race(this.within(fetched[i].promise, this.t.voiceTimeoutMs, 'voice'));
     if (resume) {
-      const cut = slots[resume.from];
-      if (cut !== undefined) this.cutShort.set(cut, 'resumed');
-      for (let j = resume.from; j < slots.length; j++) { const s = slots[j]; if (s !== undefined) this.unplayed.delete(s); }
+      resumed.add(resume.lineIndex);
+      // the lines after the cut one were marked unsaid when it was cut; they are said now
+      for (let j = resume.lineIndex + 1; j < slots.length; j++) { const s = slots[j]; if (s !== undefined) this.unplayed.delete(s); }
+      if (this.bridgePending) {
+        this.bridgePending = false;
+        await this.speakFalseInterruptionBridge(resume.slot !== undefined ? resume.slot + 1 : this.seen);
+      }
     }
-    for (let i = resume ? resume.from : 0; i < fetched.length;) {
+    for (let i = resume?.lineIndex ?? 0; i < fetched.length;) {
       if (this.interrupted || (this.machinePending && !this.voicemail)) {
         this.markUnplayed(slots, i);
         break;
       }
-      const first = await audioOf(i);
+      // a ready answer takes priority over a new, interruptible line
+      if (yields && this.answerWaiting()) { this.stopBeforeLine(slots, i, resume, playedEnglish); break; }
+      if (!this.wordsDrive && this.listener.speaking) {
+        await this.waitForCallerToFinish();
+        if (yields && this.answerWaiting()) { this.stopBeforeLine(slots, i, resume, playedEnglish); break; }
+      }
+      const resumingThisLine = !!resume && i === resume.lineIndex;
+      const first: LineAudio = resumingThisLine
+        ? { audio: resume.audio.subarray(Math.min(resume.byteOffset, resume.audio.length)), format: fmt, cached: true, chars: 0 }
+        : await audioOf(i);
       /* lines the far end speaks: this one and those right after it go together (see the top of the file); the
          next line's audio is in hand by now on an offline voice, so asking for it here costs nothing */
       const run: { i: number; la: LineAudio }[] = [{ i, la: first }];
-      if (this.farEnd && voicedOf(first).voiced === false) {
+      const spokenThere = !resumingThisLine && this.farEnd && voicedOf(first).voiced === false ? this.farEnd : null;
+      if (spokenThere) {
         for (let j = i + 1; j < fetched.length; j++) {
           const la = await audioOf(j);
           if (voicedOf(la).voiced !== false) break;
           run.push({ i: j, la });
         }
       }
-      const spokenThere = this.farEnd && voicedOf(first).voiced === false ? this.farEnd : null;
-      // the far end's voice cannot be stopped from here: such a line is not interrupted
-      this.bargeInNow = !spokenThere && this.t.allowBargeIn && turn.bargeIn && !turn.end;
+      const { line } = fetched[i];
+      // the far end's voice cannot be stopped from here: the page stops it (see stoppedThere)
+      this.currentNonInterruptible = !spokenThere && (!yields || this.t.nonInterruptibleLineKeys.includes(line.key));
+      this.bargeInNow = !spokenThere && yields && !this.currentNonInterruptible;
+      // speech can begin while a clip or a synthesis request is in flight: checked again before the first frame
+      if (!this.wordsDrive && this.listener.speaking) {
+        await this.waitForCallerToFinish();
+        if (yields && this.answerWaiting()) { this.stopBeforeLine(slots, i, resume, playedEnglish); break; }
+      }
+      if (this.bargeInNow) this.interruptibleLinesPlayed++;
       this.setState('speaking');
       const at = this.sinceAnswer();
       const parts: Buffer[] = [];
       let offsetMs = 0;
       for (const { i: k, la } of run) {
-        // the line said again after a false interruption was counted when it first played
-        const replay = resume !== null && k === resume.from;
-        if (la.cached && !replay) this.usage.ttsCachedChars += la.chars;
-        const audio = this.toStream(la.audio, la.format);
+        if (la.cached) this.usage.ttsCachedChars += la.chars;
+        const audio = resumingThisLine ? la.audio : this.toStream(la.audio, la.format);
         parts.push(audio);
         // a line queued at the far end is timed from when its estimated turn comes
         const lineAt = at + offsetMs / 1000;
-        offsetMs += durationMs(audio.length, this.o.stream.format);
+        offsetMs += durationMs(audio.length, fmt);
+        // a line Ria goes on with keeps the time it started at, and was shown then
+        if (resumingThisLine) continue;
         const slot = slots[k];
-        if (slot !== undefined && !(replay && this.times.has(slot))) this.times.set(slot, lineAt);
-        const { line } = fetched[k];
-        this.emit('line', { key: line.key, lang: line.lang, text: line.text, speak: line.speak, personal: line.personal, at: lineAt, prepared: fetched[k].prepared, ...voicedOf(la) });
+        if (slot !== undefined) this.times.set(slot, lineAt);
+        const l = fetched[k].line;
+        this.emit('line', { key: l.key, lang: l.lang, text: l.text, speak: l.speak, personal: l.personal, at: lineAt, prepared: fetched[k].prepared, ...voicedOf(la) });
       }
       const audio = parts.length === 1 ? parts[0] : Buffer.concat(parts);
-      const r = await this.ender.race(spokenThere ? this.playSpokenThere(audio, spokenThere) : this.player.play(audio, this.o.stream.format));
+      const r = await this.ender.race(spokenThere ? this.playSpokenThere(audio, spokenThere) : this.player.play(audio, fmt));
       const next = run[run.length - 1].i + 1;
       if (r.kind === 'interrupted' && spokenThere) {
-        const goOn = this.stoppedThere(turn, spokenThere, run.map((x) => x.i), slots, again);
-        if (goOn === null) { this.markUnplayed(slots, next); break; }
-        i = goOn;
+        const stop = this.stoppedThere(turn, spokenThere, run.map((x) => x.i), slots, again);
+        for (const x of run) if (x.i < (stop.goOn ?? stop.cut)) playedEnglish.push(english[x.i] ?? fetched[x.i].line.text);
+        if (stop.goOn === null) {
+          this.turnEnglish = playedEnglish.concat(english[stop.cut] ?? fetched[stop.cut].line.text).filter(Boolean).join(' ');
+          this.markUnplayed(slots, next);
+          break;
+        }
+        i = stop.goOn;
         continue;
       }
       if (r.kind === 'interrupted') {
+        // a line Ria plays herself: a run holds only that line
         const slot = slots[i];
-        if (slot !== undefined) this.cutShort.set(slot, this.machinePending ? 'machine' : 'customer');
-        // lines handed to the far end with the one cut short were not said either
-        for (const { i: k } of run.slice(1)) { const s = slots[k]; if (s !== undefined) this.unplayed.add(s); }
-        this.markUnplayed(slots, next);
-        // stopped by sound alone: said again if no words come (see the top of the file), once per line
-        if (!spokenThere && !this.machinePending && this.stopCause === 'sound' && this.t.falseInterruptionMs > 0 && !resumed.has(i) && !this.ender.reason) {
-          this.falseStop = { fetched, from: i, resumed: new Set([...resumed, i]), deadline: this.clock.now() + this.t.falseInterruptionMs };
+        const full = resumingThisLine ? resume.audio : audio;
+        const base = resumingThisLine ? resume.byteOffset : 0;
+        const frameBytes = Math.max(1, bytesForMs(this.o.frameMs, fmt));
+        const byteOffset = Math.min(full.length, Math.floor((base + bytesForMs(r.playedMs, fmt)) / frameBytes) * frameBytes);
+        if (byteOffset >= full.length) {
+          // all of it was played: it counts as said
+          if (slot !== undefined) this.cutShort.delete(slot);
+          this.dropResume();
+          playedEnglish.push(english[i] ?? line.text);
+          this.turnEnglish = playedEnglish.filter(Boolean).join(' ');
+          this.markUnplayed(slots, next);
+          break;
         }
+        const totalMs = durationMs(full.length, fmt);
+        if (slot !== undefined) this.cutShort.set(slot, { source: this.machinePending ? 'machine' : 'customer', playedMs: durationMs(byteOffset, fmt), totalMs });
+        // a stop that turns out to be false goes on from here, once per line (see the top of the file)
+        const mayResume = !this.machinePending && this.t.falseInterruptionMs > 0 && !resumed.has(i) && !this.ender.reason;
+        this.pendingResume = mayResume ? {
+          turn, lineIndex: i, line, ...(slot !== undefined ? { slot } : {}), audio: full, byteOffset, totalMs, fetched, resumed,
+          deadline: this.stopCause === 'sound' ? this.clock.now() + this.t.falseInterruptionMs : null,
+        } : null;
+        this.bridgePending = false;
+        this.turnEnglish = playedEnglish.concat(heardWordPrefix(english[i] ?? line.text, byteOffset / Math.max(1, full.length))).filter(Boolean).join(' ');
+        this.markUnplayed(slots, next);
+        break;
+      }
+      for (const { i: k } of run) playedEnglish.push(english[k] ?? fetched[k].line.text);
+      if (resumingThisLine) {
+        const slot = slots[i];
+        if (slot !== undefined) this.cutShort.delete(slot);
+        this.pendingResume = null;
+      }
+      // the customer spoke during a line that is always finished: their answer is taken now
+      if (this.interruptAfterCurrentLine && yields) {
+        this.markUnplayed(slots, next);
+        this.turnEnglish = playedEnglish.filter(Boolean).join(' ');
         break;
       }
       i = next;
     }
+    if (!this.pendingResume && playedEnglish.length === fetched.length) this.turnEnglish = playedEnglish.filter(Boolean).join(' ');
+    this.currentNonInterruptible = false;
     this.bargeInNow = false;
   }
 
   /** The far end stopped Ria's voice because the customer spoke over her (see the top of the file). `run` holds the
-      turn's indexes of the lines handed over together. Returns null when the turn stops here (barge-in), or the index
-      of the line to go on from in a turn said in full. */
-  private stoppedThere(turn: Turn, far: FarEndVoice, run: number[], slots: (number | undefined)[], again: Set<number>): number | null {
+      turn's indexes of the lines handed over together. `goOn` is null when the turn stops here (barge-in), or the index
+      of the line to go on from in a turn said in full; `cut` is the line that was cut. */
+  private stoppedThere(turn: Turn, far: FarEndVoice, run: number[], slots: (number | undefined)[], again: Set<number>): { goOn: number | null; cut: number } {
     const states = far.recent?.(run.length) ?? [];
     let c = states.findIndex((st) => st === 'cut');
     if (c < 0) c = Math.max(0, states.findIndex((st) => st !== 'done'));
@@ -355,20 +533,20 @@ export class CallSession {
     const full = turn.end || !turn.bargeIn || !this.t.allowBargeIn;
     this.log.info({ callId: this.o.callId, line: c + 1, of: run.length, fullTurn: !!full }, 'the customer spoke over a line the browser was saying');
     if (!full) {
-      if (slot !== undefined) this.cutShort.set(slot, 'customer');
+      if (slot !== undefined) this.cutShort.set(slot, { source: 'customer' });
       for (const x of run.slice(c + 1)) { const s = slots[x]; if (s !== undefined) this.unplayed.add(s); }
       this.interrupted = true;
-      return null;
+      return { goOn: null, cut: k };
     }
     /* a turn said in full: the lines after the cut one are handed over again (the far end dropped them); a cut line of
        the opening carries the AI and recording disclosure, so it is said again, once */
     if (!turn.end && !again.has(k)) {
       again.add(k);
-      if (slot !== undefined) this.cutShort.set(slot, 'again');
-      return k;
+      if (slot !== undefined) this.cutShort.set(slot, { source: 'again' });
+      return { goOn: k, cut: k };
     }
-    if (slot !== undefined && this.cutShort.get(slot) !== 'again') this.cutShort.set(slot, 'customer');
-    return k + 1;
+    if (slot !== undefined && this.cutShort.get(slot)?.source !== 'again') this.cutShort.set(slot, { source: 'customer' });
+    return { goOn: k + 1, cut: k };
   }
 
   /** A line the far end speaks itself (see the top of the file): the silence plays as the estimate, and the far end's
@@ -425,6 +603,43 @@ export class CallSession {
         check();
       });
     });
+  }
+
+  private async waitForCallerToFinish(): Promise<void> {
+    while (this.listener.speaking) {
+      const quiet = new Promise<void>((resolve) => { this.quietWaiter = resolve; });
+      await this.ender.race(Promise.race([quiet, this.delay(this.t.maxUtteranceMs + this.t.endPauseMs + 250)]));
+      this.quietWaiter = null;
+    }
+  }
+
+  /** after: where the bridge goes in the transcript, right after the line it leads back into */
+  private async speakFalseInterruptionBridge(after: number): Promise<void> {
+    const line = this.o.falseInterruptionBridge?.(this.d.lang)
+      ?? (this.d.lang === 'en' ? ENGLISH_FALSE_INTERRUPTION_BRIDGE : undefined);
+    if (!line) return;
+    try {
+      const fetched = this.fetch(line);
+      const la = await this.ender.race(this.within(fetched.promise, this.t.voiceTimeoutMs, 'voice'));
+      const audio = this.toStream(la.audio, la.format);
+      if (!this.wordsDrive && this.listener.speaking) await this.waitForCallerToFinish();
+      if ((!this.wordsDrive && this.listener.speaking) || this.answerWaiting()) return;
+      if (la.cached) this.usage.ttsCachedChars += la.chars;
+      const at = this.sinceAnswer();
+      this.emit('line', { key: line.key, lang: line.lang, text: line.text, speak: line.speak, personal: false, at, prepared: fetched.prepared, ...voicedOf(la) });
+      this.notes.push({ after, item: { t: 'line', who: 'agent', text: line.text, key: line.key, lang: line.lang, at } });
+      this.setState('speaking');
+      this.currentNonInterruptible = true;
+      this.bargeInNow = false;
+      this.interruptAfterCurrentLine = false;
+      const far = this.farEnd && voicedOf(la).voiced === false ? this.farEnd : null;
+      await this.ender.race(far ? this.playSpokenThere(audio, far) : this.player.play(audio, this.o.stream.format));
+    } catch (e) {
+      if (!(e instanceof CallEnded)) this.log.warn({ callId: this.o.callId, err: errorText(e) }, 'the interruption bridge could not be spoken');
+    } finally {
+      this.currentNonInterruptible = false;
+      this.interruptAfterCurrentLine = false;
+    }
   }
 
   private markUnplayed(slots: (number | undefined)[], from: number): void {
@@ -539,96 +754,127 @@ export class CallSession {
 
   /* ---------- listening ---------- */
 
-  private async listenAndUnderstand(turn: Turn): Promise<Turn> {
-    // utterances with no words do not stop this clock (see the top of the file)
+  /** the script's next turn, or null to go on with this one (a false interruption: nothing was answered) */
+  private async listenAndUnderstand(turn: Turn): Promise<Turn | null> {
+    // utterances that are not answers do not stop this clock (see the top of the file)
     const until = this.clock.now() + this.listenFor(turn);
+    let u: Utterance;
     let heard: Heard;
     let words: string;
     for (;;) {
       this.setState('listening');
       // after a stop by sound, words are waited for only until the false interruption's deadline
-      const fs = this.falseStop;
-      const waitUntil = fs ? Math.min(until, fs.deadline) : until;
-      const u = await this.ender.race(this.nextUtterance(Math.max(0, waitUntil - this.clock.now())));
-      if (this.machinePending) { this.falseStop = null; await this.untilGreetingEnds(); return this.toVoicemail(); }
-      if (!u && fs && this.falseStop === fs) return this.resumeAfterFalseStop(turn, 'no words came');
-      if (!u) {
+      const pr = this.pendingResume;
+      const waitUntil = pr?.deadline != null ? Math.min(until, pr.deadline) : until;
+      const next = await this.ender.race(this.nextUtterance(Math.max(0, waitUntil - this.clock.now())));
+      if (this.machinePending) { this.dropResume(); await this.untilGreetingEnds(); return this.toVoicemail(); }
+      if (!next && pr?.deadline != null && this.pendingResume === pr) return this.resumeAfterFalseInterruption(turn, 'no words came');
+      if (!next) {
+        this.dropResume();
         this.lastHeardSec = this.sinceAnswer();
         return this.step(() => this.d.silence());
       }
+      u = next;
       this.setState('thinking');
-      // words that took the turn are on the bus already: speech to text waits for nothing (BrowserHeardStt's `ready`)
-      const opts: Parameters<CallSessionOptions['stt']['transcribe']>[2] & { ready?: boolean } = {
-        langHint: this.d.lang, callId: this.o.callId, spokenAt: u.startedAt, ...(this.o.langs ? { langs: this.o.langs } : {}), ...(u.words ? { ready: true } : {}),
-      };
-      heard = await this.ender.race(this.within(this.o.stt.transcribe(u.audio, u.format, opts), this.t.sttTimeoutMs, 'speech to text'));
-      this.usage.sttSec += heard.audioSec > 0 ? heard.audioSec : durationMs(u.audio.length, u.format) / 1000;
+      heard = await this.transcribe(u);
       // a provider may return only one of the two renderings: either is enough to understand
       words = heard.text.trim() ? heard.text : heard.english.trim() ? heard.english : '';
-      if (!noWords(words)) {
-        this.falseStop = null;
-        this.lastHeardSec = Math.max(0, (u.startedAt - this.o.answeredAt) / 1000);
-        if (this.requested) this.requested.answers++;
-        heard = this.inContext(heard, words);
-        break;
+      const overlapped = this.overlappedAgent.has(u);
+      if (noWords(words)) {
+        // the sound that stopped her had no words: a false interruption
+        if (this.pendingResume && overlapped) return this.resumeAfterFalseInterruption(turn, 'the sound had no words');
+        this.log.info({ callId: this.o.callId, speechMs: u.speechMs, filler: words ? true : false, fromWords: u.words === true }, 'an utterance with no words was not taken as an answer; listening on');
+        continue;
       }
-      this.log.info({ callId: this.o.callId, speechMs: u.speechMs, filler: words ? true : false, fromWords: u.words === true }, 'an utterance with no words was not taken as an answer; listening on');
-      // the sound that stopped her had no words: a false interruption
-      if (this.falseStop) return this.resumeAfterFalseStop(turn, 'the sound had no words');
+      this.lastHeardSec = Math.max(0, (u.startedAt - this.o.answeredAt) / 1000);
+      if (overlapped && (isBackchannel(words) || isBackchannel(heard.english))) {
+        this.emitHeard(heard, words, null, null);
+        if (this.pendingResume) return this.resumeAfterFalseInterruption(turn, 'a backchannel');
+        // acknowledgements while Ria is speaking do not answer the script prompt
+        this.note('A caller backchannel during Ria’s line was ignored.');
+        continue;
+      }
+      break;
     }
-    if (typeof this.d.respond === 'function') { this.followLanguage(heard); return this.respondTo(heard, words); }
+    if (this.requested) this.requested.answers++;
+    heard = this.inContext(heard, words);
+    const tc = heard.transcriptConfidence;
+    const transcriptClear = tc == null || (Number.isFinite(tc) && tc >= this.t.transcriptConfidenceMin);
+    if (typeof this.d.respond === 'function') {
+      this.dropResume();
+      this.followLanguage(heard);
+      return this.respondTo(heard, words, transcriptClear);
+    }
     /* the language the words are in is decided first, so the answer is understood in the language Ria will reply in
        (the call's language after the switch, not before it) */
     const spoken = this.spokenSwitch(heard);
-    let nlu: NluResult | null = null;
-    if (words) {
-      nlu = await this.ender.race(this.within(this.o.nlu.classify({
-        heard, options: turn.expect, lang: spoken[0] ?? this.d.lang, lastLineEnglish: this.turnEnglish,
-      }), this.t.nluTimeoutMs, 'understanding'));
-      if (nlu.source === 'model') this.usage.llmCalls++;
+    const nlu: NluResult = await this.ender.race(this.within(this.o.nlu.classify({
+      heard, options: turn.expect, lang: spoken[0] ?? this.d.lang, lastLineEnglish: this.turnEnglish,
+    }), this.t.nluTimeoutMs, 'understanding'));
+    if (nlu.source === 'model') this.usage.llmCalls++;
+    const option = nlu.intent ? turn.expect.find((x) => x.id === nlu.intent) : undefined;
+    const confident = !!option && nlu.confidence >= this.t.minConfidence && transcriptClear;
+    // a short, unclear sound that stopped Ria is not an answer either (a request for a language is)
+    const realWords = Math.max(realWordCount(words), realWordCount(heard.english));
+    if (this.pendingResume && this.overlappedAgent.has(u) && !nlu.data?.lang && realWords < 2 && nlu.confidence < this.t.minConfidence) {
+      this.emitHeard(heard, words, nlu, null);
+      return this.resumeAfterFalseInterruption(turn, 'a short unclear sound');
     }
+    this.dropResume();
     /* a language the customer asked for ("Hindi mein baat karo") wins over the language the words are in (that
        request is in Hinglish); either way the switch comes before the answer is handled, so the reply is in it */
     const langBefore = this.d.lang;
-    if (nlu?.data?.lang) this.switchLanguage(nlu.data.lang, 'asked');
+    if (nlu.data?.lang) this.switchLanguage(nlu.data.lang, 'asked');
     else for (const l of spoken) if (this.switchLanguage(l, 'spoke')) break;
     // an answer that moved the call into another language is not a miss, even if it is still not understood
     const switched = this.d.lang !== langBefore;
-    const option = nlu?.intent ? turn.expect.find((x) => x.id === nlu!.intent) : undefined;
-    const confident = !!option && nlu!.confidence >= this.t.minConfidence;
-    this.emit('heard', {
-      text: heard.text.trim() ? heard.text : words, english: heard.english, lang: heard.lang ?? null, at: this.lastHeardSec,
-      intent: confident ? option!.id : null, label: confident ? option!.label : null,
-      confidence: nlu?.confidence ?? 0, source: nlu?.source ?? null,
-    });
+    this.emitHeard(heard, words, nlu, confident ? option! : null);
     if (confident) {
       this.unclearRun = 0;
       this.understood = true;
       this.listener.disarmMachineChecks();
-      const data: IntentData = { ...nlu!.data, text: nlu!.data?.text ?? words, confidence: nlu!.data?.confidence ?? nlu!.confidence };
+      const data: IntentData = { ...nlu.data, text: nlu.data?.text ?? words, confidence: nlu.data?.confidence ?? nlu.confidence };
       return this.step(() => this.d.handle(option!.id, data));
     }
     if (!switched) this.unclearRun++;
     return this.step(() => this.d.unclear(words));
   }
 
-  /** A false interruption (see the top of the file): the same turn is played again from its cut line. The script engine
-      is not asked (nothing was said), so the turn's transcript entries stay as they are. */
-  private resumeAfterFalseStop(turn: Turn, why: string): Turn {
-    const fs = this.falseStop!;
-    this.falseStop = null;
-    this.resumeFrom = fs;
-    this.log.info({ callId: this.o.callId, line: fs.from + 1, of: turn.say.length, why }, 'Ria stopped for a sound with no words; she says the cut line again');
-    return turn;
+  private emitHeard(heard: Heard, words: string, nlu: NluResult | null, option: { id: string; label: string } | null): void {
+    this.emit('heard', {
+      text: heard.text.trim() ? heard.text : words, english: heard.english, lang: heard.lang ?? null, at: this.lastHeardSec,
+      intent: option?.id ?? null, label: option?.label ?? null,
+      confidence: nlu?.confidence ?? 0, source: nlu?.source ?? null,
+      transcriptConfidence: heard.transcriptConfidence ?? null,
+      languageConfidence: heard.languageConfidence ?? heard.confidence ?? null,
+      ...(heard.wordConfidence ? { wordConfidence: heard.wordConfidence } : {}),
+    });
+  }
+
+  /** A false interruption (see the top of the file): the same turn goes on from where its cut line stopped, after the
+      bridge line. The script engine is not asked: nothing was answered. */
+  private resumeAfterFalseInterruption(turn: Turn, why: string): null {
+    const pr = this.pendingResume!;
+    pr.deadline = null;
+    this.falseBargeIns++;
+    this.note('A short backchannel or unclear sound was ignored while Ria resumed her line.', pr.slot !== undefined ? pr.slot + 1 : this.seen);
+    this.warnOnFalseBargeInRate();
+    this.bridgePending = true;
+    this.turnEnglish = this.englishOf(turn);
+    this.log.info({ callId: this.o.callId, line: pr.lineIndex + 1, of: turn.say.length, why }, 'Ria stopped for a sound that was not an answer; she goes on with her line');
+    return null;
   }
 
   /** prompted agents: the dialogue answers the words itself (see the top of the file) */
-  private async respondTo(heard: Heard, words: string): Promise<Turn> {
+  private async respondTo(heard: Heard, words: string, transcriptClear: boolean): Promise<Turn> {
     this.emit('heard', {
       text: heard.text.trim() ? heard.text : words, english: heard.english, lang: heard.lang ?? null, at: this.lastHeardSec,
-      intent: words ? 'free' : null, label: null, confidence: words ? 1 : 0, source: words ? 'model' : null,
+      intent: 'free', label: null, confidence: 1, source: 'model',
+      transcriptConfidence: heard.transcriptConfidence ?? null,
+      languageConfidence: heard.languageConfidence ?? heard.confidence ?? null,
     });
-    if (!words) {
+    // words too unsure to act on are asked for again, as on a scripted call
+    if (!transcriptClear) {
       this.unclearRun++;
       return this.step(() => this.d.unclear());
     }
@@ -692,12 +938,48 @@ export class CallSession {
     this.interimPlaying = job;
   }
 
-  /** how long to wait for an answer: the turn's own wait, or the agent's silence setting */
+  /** How long to wait for an answer: on a turn with the usual wait, at most silenceRePromptMs, or the agent's own
+      silence setting; a turn that waits longer than usual (the customer has to think of a time, or asked Ria to wait)
+      keeps its longer wait. */
   private listenFor(turn: Turn): number {
     const agent = this.t.silenceMs;
-    if (agent === undefined || !(agent > 0)) return turn.listenMs;
-    // a turn that waits longer than usual (the customer has to think of a time) keeps its longer wait
-    return turn.listenMs > LISTEN_MS ? Math.max(turn.listenMs, agent) : agent;
+    const usual = agent !== undefined && agent > 0 ? agent : Math.min(turn.listenMs || this.t.silenceRePromptMs, this.t.silenceRePromptMs);
+    return Math.max(1, turn.listenMs > LISTEN_MS ? Math.max(turn.listenMs, usual) : usual);
+  }
+
+  private async transcribe(u: Utterance): Promise<Heard> {
+    const meta = this.utteranceStreamMeta.get(u);
+    let heard: Heard | null = null;
+    let usedRealtime = false;
+    if (this.realtime && meta?.eligible && !meta.gap && !this.streamGap) {
+      try { heard = await this.ender.race(this.realtime.nextFinal(Math.min(this.t.sttTimeoutMs, 1_500))); }
+      catch (e) { this.log.warn({ callId: this.o.callId, err: errorText(e) }, 'realtime speech final failed; using REST'); }
+      usedRealtime = !!heard && (!!heard.text.trim() || !!heard.english.trim());
+    }
+    if (!heard || (!heard.text.trim() && !heard.english.trim())) {
+      if (this.realtime && meta?.eligible) {
+        this.countRealtimeAudio();
+        this.realtime.restart();
+        void this.realtime.ready.catch((e: unknown) => this.log.warn({ callId: this.o.callId, err: errorText(e) }, 'realtime speech recognition reconnect failed'));
+      }
+      // words that took the turn are on the bus already: speech to text waits for nothing (BrowserHeardStt's `ready`)
+      const opts: Parameters<SpeechToText['transcribe']>[2] & { ready?: boolean } = {
+        langHint: this.d.lang, keyterms: this.o.sttKeyterms, callId: this.o.callId, spokenAt: u.startedAt,
+        ...(this.o.langs ? { langs: this.o.langs } : {}), ...(u.words ? { ready: true } : {}),
+      };
+      heard = await this.ender.race(this.within(this.o.stt.transcribe(u.audio, u.format, opts), this.t.sttTimeoutMs, 'speech to text'));
+    }
+    if (this.realtime && usedRealtime) this.countedStreamAudioSec = this.realtime.audioSecSent;
+    this.usage.sttSec += heard.audioSec > 0 ? heard.audioSec : durationMs(u.audio.length, u.format) / 1000;
+    return heard;
+  }
+
+  private warnOnFalseBargeInRate(): void {
+    const rate = this.interruptibleLinesPlayed > 0 ? this.falseBargeIns / this.interruptibleLinesPlayed : 0;
+    if (rate > 0.05) {
+      this.log.warn({ callId: this.o.callId, falseBargeIns: this.falseBargeIns, interruptibleLinesPlayed: this.interruptibleLinesPlayed, rate },
+        'false barge-in rate exceeded 5% in this call');
+    }
   }
 
   /** the next utterance, or null when the customer said nothing within listenMs */
@@ -719,11 +1001,13 @@ export class CallSession {
   private takeQueued(): Utterance {
     const all = this.queue.splice(0);
     if (all.length === 1) return all[0];
-    return {
+    const merged: Utterance = {
       audio: Buffer.concat(all.map((u) => u.audio)), format: all[0].format, startedAt: all[0].startedAt,
       speechMs: all.reduce((s, u) => s + u.speechMs, 0), cut: all.some((u) => u.cut),
       ...(all.some((u) => u.words) ? { words: true } : {}),
     };
+    if (all.some((u) => this.overlappedAgent.has(u))) this.overlappedAgent.add(merged);
+    return merged;
   }
 
   /** The time to answer is up and nobody is talking: silence. When words drive the turn and the customer stopped
@@ -743,12 +1027,13 @@ export class CallSession {
   /** the customer's final words arrived from their browser: their turn (see the top of the file) */
   private onWords(source: 'speech' | 'typed'): void {
     if (this.muted || this.ender.reason || this.voicemail) return;
-    // words while a recorded line plays: the customer spoke over Ria
+    // words while Ria plays a line herself: the customer spoke over her
     if (this.bargeInNow && !this.interrupted) {
       this.interrupted = true;
       this.stopCause = 'words';
+      this.bargePending = false;
       this.player.interrupt();
-    }
+    } else if (this.currentNonInterruptible) this.interruptAfterCurrentLine = true;
     // words already waiting are read with these (speech to text takes everything on the bus)
     if (this.queue.some((u) => u.words)) return;
     const now = this.clock.now();
@@ -756,6 +1041,8 @@ export class CallSession {
     const recent = source === 'speech' && (this.listener.speaking || now - this.soundEndedAt <= 5_000);
     const startedAt = recent ? Math.min(now, Math.max(this.soundStartedAt, now - 15_000)) : now;
     const u: Utterance = { audio: Buffer.alloc(0), format: this.o.stream.format, speechMs: 0, startedAt, cut: false, words: true };
+    // over a line Ria plays herself (not one the far end speaks: the page lets only real words through)
+    if (this.currentNonInterruptible || this.bargeInNow || (this.interrupted && this.stopCause !== null)) this.overlappedAgent.add(u);
     if (this.waiter) this.wake(u);
     else this.queue.push(u);
   }
@@ -773,7 +1060,10 @@ export class CallSession {
     if (this.muted || this.ender.reason) return;
     const watch = this.bargeInNow || this.bargePending;
     if (watch && rmsDb(frame, this.o.stream.format) > (this.t.vadThresholdDb ?? VAD_DEFAULTS.thresholdDb) - 3) this.lastLoudAt = this.clock.now();
+    const wasSpeaking = this.listener.speaking;
     this.listener.push(frame);
+    if (this.stateNow === 'listening') this.realtime?.sendAudio(frame);
+    if (wasSpeaking && !this.listener.speaking) this.realtime?.flushAudio();
     if (this.bargePending) {
       if (!this.listener.speaking) this.bargePending = false;
       else if (this.soundGoingOn()) this.stopForSound();
@@ -789,7 +1079,10 @@ export class CallSession {
   /** speech lasted bargeMs (the detector says so): Ria stops if the sound is still going on, or as soon as it goes on
       again within the same utterance (see lastLoudAt) */
   private onSpeech(): void {
+    this.currentStreamMeta = { eligible: this.stateNow === 'listening', gap: this.streamGap };
     if (this.wordsDrive) this.soundStartedAt = this.clock.now() - this.bargeMs;
+    // where words drive the turn a sound is not an answer (it may be Ria's own voice from the speakers)
+    if (this.currentNonInterruptible) { if (!this.wordsDrive) this.interruptAfterCurrentLine = true; return; }
     if (!this.bargeInNow || this.interrupted) return;
     if (this.soundGoingOn()) this.stopForSound();
     else this.bargePending = true;
@@ -807,10 +1100,14 @@ export class CallSession {
     this.bargePending = false;
     if (this.wordsDrive) {
       // the sound is not the answer, the words are (see the top of the file)
+      this.currentStreamMeta = null;
       this.soundStartedAt = u.startedAt;
       this.soundEnded();
       return;
     }
+    if (this.player.playing || this.currentNonInterruptible || this.bargeInNow || this.interrupted) this.overlappedAgent.add(u);
+    if (this.currentStreamMeta) this.utteranceStreamMeta.set(u, this.currentStreamMeta);
+    this.currentStreamMeta = null; // never carried to a later utterance too short to confirm
     if (this.waiter) this.wake(u);
     else this.queue.push(u);
   }
@@ -818,6 +1115,13 @@ export class CallSession {
   private onBlip(): void {
     this.bargePending = false;
     if (this.wordsDrive) { this.soundEnded(); return; }
+    // Local VAD discarded this too-short sound. Drop any corresponding server-side final so it
+    // cannot be paired with the next accepted utterance.
+    if (this.stateNow !== 'listening') { if (this.waiter?.expired) this.wake(null); return; } // nothing was streamed
+    this.currentStreamMeta = null;
+    this.countRealtimeAudio();
+    this.realtime?.restart();
+    if (this.realtime) void this.realtime.ready.catch((e: unknown) => this.log.warn({ callId: this.o.callId, err: errorText(e) }, 'realtime speech recognition reconnect failed after a discarded blip'));
     if (this.waiter?.expired) this.wake(null);
   }
 
@@ -830,6 +1134,7 @@ export class CallSession {
     if (this.understood || this.voicemail || this.dialogueEnded || this.ender.reason) return;
     this.log.info({ callId: this.o.callId, why }, 'answering machine detected');
     this.machinePending = true;
+    this.pendingResume = null;
     this.player.interrupt();
     this.wake(null);
   }
@@ -872,6 +1177,9 @@ export class CallSession {
     if (!said || sameSpokenLanguage(said, cur)) { this.otherLang = null; return []; }
     const targets = HINDI_FAMILY.has(said) ? this.hindiTargets() : [said];
     if (!targets.length) { this.otherLang = null; return []; }
+    // a language the provider is unsure of, or only words the call's languages borrow from each other ("okay",
+    // "premium", "haan"): no step towards a switch, and the count starts again
+    if (!this.showsLanguage(heard)) { this.otherLang = null; return []; }
     // too little to go on (a Hinglish speaker's "yes, correct"): neither a step towards a switch nor away from one
     if (!clearSwitch(cur, said, heard.text.trim() || heard.english, this.expectation())) return [];
     const key = targets[0];
@@ -883,6 +1191,15 @@ export class CallSession {
       return this.otherLang.count >= Math.max(REQUEST_LEAVE_AFTER, this.t.langSwitchAfter) ? targets : [];
     }
     return this.otherLang.count >= this.t.langSwitchAfter ? targets : [];
+  }
+
+  /** the words are evidence of the language the provider names: it is sure enough of it, and they are not only words
+      any of the call's languages uses */
+  private showsLanguage(heard: Heard): boolean {
+    const confidence = heard.languageConfidence ?? heard.confidence;
+    if (confidence !== undefined && (!Number.isFinite(confidence) || confidence < MIN_LANGUAGE_CONFIDENCE)) return false;
+    const sample = (heard.text || heard.english).normalize('NFC').toLowerCase();
+    return (sample.match(/[\p{L}\p{M}\p{N}]+/gu) ?? []).some((w) => !BORROWED.has(w));
   }
 
   /** English is expected when the call is in English or the customer asked for it */
@@ -931,6 +1248,7 @@ export class CallSession {
     else if (this.requested && !sameSpokenLanguage(this.requested.lang, lang)) this.requested = null;
     this.langs.add(lang);
     if (HINDI_FAMILY.has(lang)) this.hindiUsed = lang;
+    this.realtime?.setLanguage?.(lang);
     this.emit('state', { state: 'language', lang, why });
     this.prefetchClosing();
     return true;
@@ -1063,22 +1381,26 @@ export class CallSession {
 
   /** the turn's lines in English: the engine renders them with its English pack when it can */
   private englishOf(turn: Turn): string {
+    return this.englishLinesOf(turn).filter(Boolean).join(' ');
+  }
+
+  private englishLinesOf(turn: Turn): string[] {
     const render = (this.d as Dialogue & { englishLines?: () => SpokenLine[] }).englishLines;
     if (typeof render === 'function') {
       try {
         const lines = render.call(this.d);
-        if (Array.isArray(lines) && lines.length === turn.say.length) return lines.map((l) => l.text).join(' ');
+        if (Array.isArray(lines) && lines.length === turn.say.length) return lines.map((l) => l.text);
       } catch (e) {
         this.log.warn({ callId: this.o.callId, err: errorText(e) }, 'the English wording of the turn could not be read');
       }
     }
     // without it, only lines that are English already can be passed as English
-    return turn.say.length && turn.say.every((l) => l.lang === 'en') ? turn.say.map((l) => l.text).join(' ') : '';
+    return turn.say.length && turn.say.every((l) => l.lang === 'en') ? turn.say.map((l) => l.text) : turn.say.map(() => '');
   }
 
   private notes: { after: number; item: TranscriptItem }[] = [];
-  private note(text: string): void {
-    this.notes.push({ after: this.seen, item: { t: 'note', text, kind: 'warn', at: this.sinceAnswer() } });
+  private note(text: string, after = this.seen): void {
+    this.notes.push({ after, item: { t: 'note', text, kind: 'warn', at: this.sinceAnswer() } });
   }
 
   private finalTranscript(): TranscriptItem[] {
@@ -1090,15 +1412,18 @@ export class CallSession {
       pushNotes(i);
       if (this.unplayed.has(i)) return;
       const at = this.times.get(i);
-      out.push(at === undefined ? { ...it } : { ...it, at: Math.round(at * 10) / 10 });
       const cut = this.cutShort.get(i);
+      // the part played is known for a line the session played; a line the far end said is kept whole
+      const played = cut && cut.source !== 'again' && cut.playedMs !== undefined && cut.totalMs !== undefined ? cut.playedMs / Math.max(1, cut.totalMs) : null;
+      const text = played !== null && it.t === 'line' && it.who === 'agent' ? heardWordPrefix(it.text, played) : it.text;
+      if (played === null || text) out.push({ ...it, text, ...(at === undefined ? {} : { at: Math.round(at * 10) / 10 }) });
       if (cut) {
         out.push({
           t: 'note', kind: 'warn', at: Math.round((at ?? 0) * 10) / 10,
-          text: cut === 'machine' ? 'An answering machine picked up, so Ria stopped this line and left the voicemail message.'
-            : cut === 'again' ? 'The customer spoke over Ria during this line, so she said it again.'
-              : cut === 'resumed' ? 'A sound stopped Ria during this line and no words followed, so she said it again.'
-              : 'The customer spoke over Ria, so the rest of this line was not said.',
+          text: cut.source === 'machine' ? 'An answering machine picked up, so Ria stopped this line and left the voicemail message.'
+            : cut.source === 'again' ? 'The customer spoke over Ria during this line, so she said it again.'
+              : played !== null ? 'The customer spoke over Ria; the transcript keeps a word-prefix estimate from playback time because exact word alignment is unavailable.'
+                : 'The customer spoke over Ria, so the rest of this line was not said.',
         });
       }
     });
@@ -1112,6 +1437,8 @@ export class CallSession {
     this.wordsOff?.();
     this.wordsOff = null;
     this.listener.close();
+    this.countRealtimeAudio(); // audio streamed after the last final is billed too
+    this.realtime?.close();
     const endedAt = this.clock.now();
     let result: CallResult | undefined;
     let flags: CallFlags | undefined;
@@ -1152,13 +1479,24 @@ export class CallSession {
 
   private sinceAnswer(): number { return Math.max(0, (this.clock.now() - this.o.answeredAt) / 1000); }
 
+  private countRealtimeAudio(): void {
+    if (!this.realtime) return;
+    const sentSec = this.realtime.audioSecSent;
+    this.usage.sttSec += Math.max(0, sentSec - this.countedStreamAudioSec);
+    this.countedStreamAudioSec = sentSec;
+  }
+
   private setState(state: string): void {
     if (state === this.stateNow) return;
     this.stateNow = state;
+    if (state === 'speaking') this.realtime?.discard?.();
     this.emit('state', { state });
+    if (state === 'listening' && this.realtime) {
+      void this.realtime.ready.catch((e: unknown) => this.log.warn({ callId: this.o.callId, err: errorText(e) }, 'realtime speech recognition connection is not ready'));
+    }
   }
 
-  private emit(type: 'line' | 'heard' | 'state', data: Record<string, unknown>): void {
+  private emit(type: 'line' | 'heard' | 'partial' | 'speech_start' | 'speech_end' | 'stt_final' | 'state', data: Record<string, unknown>): void {
     try { this.o.onEvent?.(type, data); } catch (e) { this.log.warn({ callId: this.o.callId, err: errorText(e) }, 'event listener failed'); }
   }
 
