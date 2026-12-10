@@ -18,7 +18,7 @@ const PW = 'correct horse battery';
 
 export interface AppWorld { w: World; app: FastifyInstance; dir: string; vault: PhoneVault; cookie: { admin: string; desk: string } }
 
-export async function appWorld(o: { vault?: (v: PhoneVault) => PhoneVault; world?: WorldOptions; before?: (w: World) => Promise<void> } = {}): Promise<AppWorld> {
+export async function appWorld(o: { vault?: (v: PhoneVault) => PhoneVault; world?: WorldOptions; before?: (w: World) => Promise<void>; appConfig?: Parameters<typeof testConfig>[0] } = {}): Promise<AppWorld> {
   const dir = await mkdtemp(join(tmpdir(), 'hd-app-'));
   const w = await world({ ...o.world, config: { dataDir: dir, ...o.world?.config } });
   await o.before?.(w);
@@ -29,9 +29,9 @@ export async function appWorld(o: { vault?: (v: PhoneVault) => PhoneVault; world
   await w.db.query('UPDATE users SET must_change_password = false');
   const vault = createVault(w.db, TEST_KEY);
   const app = await createApp({
-    config: testConfig({ dataDir: dir }), db: w.db, runner: w.runner, vault: o.vault ? o.vault(vault) : vault, bus: w.bus, auth,
+    config: testConfig({ dataDir: dir, ...o.appConfig }), db: w.db, runner: w.runner, vault: o.vault ? o.vault(vault) : vault, bus: w.bus, auth,
     composition: { commands, exportsByName, buildClientState, buildClientDelta, mayAct },
-    logger: createLogger('error', { write: () => {} }), webRoot: '/nonexistent', now: w.clock.now,
+    logger: createLogger('error', { write: (s: string) => { if (process.env.DBG) console.log(s); } }), webRoot: '/nonexistent', now: w.clock.now,
   });
   const cookie = { admin: '', desk: '' };
   for (const who of ['admin', 'desk'] as const) {
