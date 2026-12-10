@@ -4,6 +4,7 @@
    know it. Customer replies avoid the speaker's gender for the same reason. The customer's name is followed by
    ਜੀ. Insurer, broker and brand names stay in Latin letters, as in the Tamil pack. */
 import { LINE_KEYS, MESSAGE_KEYS, REPLY_KEYS, type LangPack } from './pack.js';
+import { CONV_LINES_EN, CONV_REPLIES_EN, HUMAN_LINES_EN, HUMAN_REPLIES_EN } from './en.js';
 import { grp } from '../format.js';
 import { diffDays, istDate } from '../time.js';
 
@@ -91,6 +92,21 @@ export const pa: LangPack = {
     silence1: 'ਮਾਫ਼ ਕਰਨਾ, ਮੈਨੂੰ ਤੁਹਾਡੀ ਆਵਾਜ਼ ਨਹੀਂ ਆ ਰਹੀ। ਕੀ ਤੁਸੀਂ ਲਾਈਨ ਤੇ ਹੋ?',
     silenceEnd: 'ਮੈਨੂੰ ਹਾਲੇ ਵੀ ਤੁਹਾਡੀ ਆਵਾਜ਼ ਨਹੀਂ ਆ ਰਹੀ, ਇਸ ਲਈ ਮੈਂ ਬਾਅਦ ਵਿੱਚ ਦੁਬਾਰਾ ਕਾਲ ਕਰਾਂਗੀ। ਧੰਨਵਾਦ। ਸਤ ਸ੍ਰੀ ਅਕਾਲ।',
     endEarly: 'ਮਾਫ਼ ਕਰਨਾ, ਮੈਨੂੰ ਇਹ ਕਾਲ ਹੁਣੇ ਖ਼ਤਮ ਕਰਨੀ ਪੈ ਰਹੀ ਹੈ। ਅਸੀਂ ਤੁਹਾਨੂੰ ਦੁਬਾਰਾ ਕਾਲ ਕਰਾਂਗੇ। ਧੰਨਵਾਦ।',
+    switched: 'ਜੀ, ਬਿਲਕੁਲ, ਪੰਜਾਬੀ ਵਿੱਚ ਗੱਲ ਕਰਦੇ ਹਾਂ।',
+    rephraseIdentity: 'ਮਾਫ਼ ਕਰਨਾ, ਕਿਰਪਾ ਕਰਕੇ ਇੱਕ ਵਾਰ ਫਿਰ ਦੱਸੋ? ਕੀ ਮੇਰੀ ਗੱਲ {{customer}} ਨਾਲ ਹੋ ਰਹੀ ਹੈ?',
+    rephraseYesNo: 'ਮਾਫ਼ ਕਰਨਾ, ਕਿਰਪਾ ਕਰਕੇ ਇੱਕ ਵਾਰ ਫਿਰ ਦੱਸੋ?',
+    rephraseRenew: 'ਮਾਫ਼ ਕਰਨਾ, ਕਿਰਪਾ ਕਰਕੇ ਇੱਕ ਵਾਰ ਫਿਰ ਦੱਸੋ?',
+    rephraseChannel: 'ਮਾਫ਼ ਕਰਨਾ, ਕਿਰਪਾ ਕਰਕੇ ਇੱਕ ਵਾਰ ਫਿਰ ਦੱਸੋ?',
+    rephraseTime: 'ਮਾਫ਼ ਕਰਨਾ, ਕਿਰਪਾ ਕਰਕੇ ਇੱਕ ਵਾਰ ਫਿਰ ਦੱਸੋ?',
+    rephraseQuote: 'ਮਾਫ਼ ਕਰਨਾ, ਕਿਰਪਾ ਕਰਕੇ ਇੱਕ ਵਾਰ ਫਿਰ ਦੱਸੋ?',
+    choicesYesNo: 'ਮਾਫ਼ ਕਰਨਾ, ਕਿਰਪਾ ਕਰਕੇ ਇੱਕ ਵਾਰ ਫਿਰ ਦੱਸੋ?',
+    choicesChannel: 'ਮਾਫ਼ ਕਰਨਾ, ਕਿਰਪਾ ਕਰਕੇ ਇੱਕ ਵਾਰ ਫਿਰ ਦੱਸੋ?',
+    choicesTime: 'ਮਾਫ਼ ਕਰਨਾ, ਕਿਰਪਾ ਕਰਕੇ ਇੱਕ ਵਾਰ ਫਿਰ ਦੱਸੋ?',
+    choicesQuote: 'ਮਾਫ਼ ਕਰਨਾ, ਕਿਰਪਾ ਕਰਕੇ ਇੱਕ ਵਾਰ ਫਿਰ ਦੱਸੋ?',
+    choicesSkip: 'ਮਾਫ਼ ਕਰਨਾ, ਕਿਰਪਾ ਕਰਕੇ ਇੱਕ ਵਾਰ ਫਿਰ ਦੱਸੋ?',
+    /* not translated yet: the English wording, listed as unreviewed */
+    ...CONV_LINES_EN,
+    ...HUMAN_LINES_EN,
   },
   replies: {
     me: { says: 'ਹਾਂ ਜੀ, ਮੈਂ ਹੀ ਹਾਂ।' },
@@ -130,6 +146,8 @@ export const pa: LangPack = {
     expsame: { says: 'ਅਗਲੇ ਸਾਲ {{date}} ਦੇ ਆਸ-ਪਾਸ ਖ਼ਤਮ ਹੋਵੇਗੀ।' },
     expskip: { says: 'ਪੱਕਾ ਪਤਾ ਨਹੀਂ।' },
     lang: { says: '{{language}} ਵਿੱਚ ਗੱਲ ਕਰ ਸਕਦੇ ਹਾਂ?' },
+    ...CONV_REPLIES_EN,
+    ...HUMAN_REPLIES_EN,
   },
   messages: {
     payment: 'ਸਤ ਸ੍ਰੀ ਅਕਾਲ {{customer_name}}, ਇਹ ਸੁਨੇਹਾ {{broker_name}} ਵੱਲੋਂ ਹੈ। ਤੁਹਾਡੀ {{vehicle}} ਗੱਡੀ (ਨੰਬਰ ਦੇ ਆਖ਼ਰੀ ਅੰਕ {{registration_last4}}) ਦਾ ਇੰਸ਼ੋਰੈਂਸ ਰੀਨਿਊ ਕਰਨ ਲਈ: {{insurer}}, ਪ੍ਰੀਮੀਅਮ ₹{{premium}}। ਅਸੀਂ ਕਾਲ ਜਾਂ ਚੈਟ ਤੇ ਕਦੇ ਵੀ ਕਾਰਡ ਦੀ ਜਾਣਕਾਰੀ, OTP ਜਾਂ ਪਾਸਵਰਡ ਨਹੀਂ ਮੰਗਦੇ। ਤੁਹਾਡਾ ਸੁਰੱਖਿਅਤ ਲਿੰਕ: {{payment_link}}',

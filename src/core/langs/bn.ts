@@ -5,6 +5,7 @@
    (-র or -এর) depends on how a name the pack never sees ends.
    Ria's name in Bengali script is রিয়া; it comes from rules.agentNameByLang.bn. */
 import { LINE_KEYS, MESSAGE_KEYS, REPLY_KEYS, type LangPack } from './pack.js';
+import { CONV_LINES_EN, CONV_REPLIES_EN, HUMAN_LINES_EN, HUMAN_REPLIES_EN } from './en.js';
 import { grp } from '../format.js';
 import { diffDays, istDate } from '../time.js';
 
@@ -85,6 +86,21 @@ export const bn: LangPack = {
     silence1: 'দুঃখিত, আমি আপনার কথা শুনতে পাচ্ছি না। আপনি কি লাইনে আছেন?',
     silenceEnd: 'এখনও আপনার কথা শুনতে পাচ্ছি না, তাই পরে আবার ফোন করব। ধন্যবাদ। নমস্কার।',
     endEarly: 'দুঃখিত, এই কলটি এখনই শেষ করতে হচ্ছে। আমরা আবার আপনাকে ফোন করব। ধন্যবাদ।',
+    switched: 'হ্যাঁ, নিশ্চয়ই, বাংলায় কথা বলি।',
+    rephraseIdentity: 'দুঃখিত, আর একবার বলবেন? আপনি কি {{customer}} বলছেন?',
+    rephraseYesNo: 'দুঃখিত, আর একবার বলবেন?',
+    rephraseRenew: 'দুঃখিত, আর একবার বলবেন?',
+    rephraseChannel: 'দুঃখিত, আর একবার বলবেন?',
+    rephraseTime: 'দুঃখিত, আর একবার বলবেন?',
+    rephraseQuote: 'দুঃখিত, আর একবার বলবেন?',
+    choicesYesNo: 'দুঃখিত, আর একবার বলবেন?',
+    choicesChannel: 'দুঃখিত, আর একবার বলবেন?',
+    choicesTime: 'দুঃখিত, আর একবার বলবেন?',
+    choicesQuote: 'দুঃখিত, আর একবার বলবেন?',
+    choicesSkip: 'দুঃখিত, আর একবার বলবেন?',
+    /* not translated yet: the English wording, listed as unreviewed */
+    ...CONV_LINES_EN,
+    ...HUMAN_LINES_EN,
   },
   replies: {
     me: { says: 'হ্যাঁ, বলছি।' },
@@ -124,6 +140,8 @@ export const bn: LangPack = {
     expsame: { says: 'সামনের বছর {{date}} পর্যন্ত।' },
     expskip: { says: 'ঠিক জানি না।' },
     lang: { says: '{{language}} ভাষায় কথা বলা যাবে?' },
+    ...CONV_REPLIES_EN,
+    ...HUMAN_REPLIES_EN,
   },
   messages: {
     payment: 'নমস্কার {{customer_name}}, {{broker_name}} থেকে জানাচ্ছি। আপনার {{vehicle}} (নম্বরের শেষে {{registration_last4}}) ইনস্যুরেন্স রিনিউ করার নিরাপদ লিংক: {{payment_link}}। {{insurer}}, প্রিমিয়াম ₹{{premium}}। আমরা কখনও কল বা চ্যাটে কার্ডের তথ্য, OTP বা পাসওয়ার্ড চাই না।',

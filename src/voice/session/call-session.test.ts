@@ -120,7 +120,7 @@ describe('a whole call over the loopback carrier', () => {
     expect(r.transcript.find((t) => t.who === 'cust')?.intent).toBe('me');
   });
 
-  it('follows the customer into another language after two utterances in it', async () => {
+  it('follows the customer into another language after one utterance in it', async () => {
     const rig = loopbackRig({
       script: { steps: [{ say: 800 }, { say: 900 }, { say: 700 }] },
       heard: [
@@ -131,19 +131,22 @@ describe('a whole call over the loopback carrier', () => {
     });
     const r = await rig.call();
     const d = rig.dialogues[0] as unknown as { calls: string[] };
-    // one utterance is not enough; the second switches before it is handled
-    expect(d.calls.indexOf('setLang:ta')).toBeGreaterThan(d.calls.indexOf('handle:me'));
-    expect(d.calls.indexOf('setLang:ta')).toBeLessThan(d.calls.indexOf('handle:renew'));
+    // the first Tamil answer switches before it is handled, so Ria's reply to it is in Tamil
+    expect(d.calls.indexOf('setLang:ta')).toBeLessThan(d.calls.indexOf('handle:me'));
+    expect(d.calls.filter((c) => c.startsWith('setLang'))).toEqual(['setLang:ta']);
     expect(r.langsUsed).toEqual(['en', 'ta']);
     expect(r.transcript.find((t) => t.key === 'renew1')?.lang).toBe('ta');
-    expect(rig.stt.received.map((x) => x.langHint)).toEqual(['en', 'en', 'ta']);
+    expect(rig.stt.received.map((x) => x.langHint)).toEqual(['en', 'ta', 'ta']);
+    expect(rig.events.filter((e) => e.type === 'state' && (e.data as { state: string }).state === 'language').map((e) => e.data))
+      .toEqual([{ state: 'language', lang: 'ta', why: 'spoke' }]);
   });
 
-  it('switches when the customer asks for a language that has a pack, and stays when none exists', async () => {
+  it('switches when the customer asks for a language of the call, and not to one the call does not have', async () => {
     const rig = loopbackRig({ script: { steps: [{ say: 800 }, { say: 800 }, { say: 800 }] }, heard: [{ text: 'switch to fr' }, { text: 'switch to hi' }, { text: 'yes' }], dialogue: { langs: ['en', 'hi'] } });
     const r = await rig.call();
     const d = rig.dialogues[0] as unknown as { calls: string[] };
-    expect(d.calls).toContain('setLang:fr');
+    // French is not one of the call's languages (DialogueInput.langs): the script engine is not even asked
+    expect(d.calls).not.toContain('setLang:fr');
     expect(d.calls).toContain('setLang:hi');
     expect(r.langsUsed).toEqual(['en', 'hi']);
   });
@@ -347,11 +350,38 @@ describe('what understanding is given', () => {
     expect(r.result?.outcome).toBe('renewal_agreed');
   });
 
-  it('still treats a reply with no words at all as unclear without asking understanding', async () => {
-    const rig = loopbackRig({ script: { steps: [{ say: 600 }, { say: 600 }] }, heard: [{ text: '', english: '' }, { text: '', english: ' ' }] });
+  it('does not take a reply with no words, or only "hmm", as an answer: Ria listens on, and the silence that follows is a silence', async () => {
+    const rig = loopbackRig({ script: { steps: [{ say: 600 }, { say: 600 }, { say: 600 }] }, heard: [{ text: '', english: '' }, { text: '', english: ' ' }, { text: 'hmm...', english: 'umm' }] });
     const r = await rig.call();
     expect(rig.nlu.inputs).toHaveLength(0);
-    expect(r.result?.outcome).toBe('human_followup_needed');
+    const calls = (rig.dialogues[0] as unknown as { calls: string[] }).calls;
+    expect(calls).not.toContain('unclear');
+    expect(calls).toContain('silence');
+    expect(rig.events.filter((e) => e.type === 'heard')).toHaveLength(0);
+    expect(r.transcript.some((t) => t.t === 'line' && t.who === 'cust')).toBe(false);
+  });
+
+  it('the wait for an answer runs on through utterances with no words', async () => {
+    // three wordless sounds 1.2 s apart inside the 6 s wait, then nothing: Ria checks the customer is there 6 s after
+    // she began to listen, not 6 s after the last sound (the usual 5 s cap on a turn's wait is lifted to keep the
+    // fake script's 6 s)
+    const fmt = PHONE_AUDIO;
+    const sounds = Buffer.concat([speechClip(600, fmt), silence(1_200, fmt), speechClip(600, fmt), silence(1_200, fmt), speechClip(600, fmt)]);
+    const rig = loopbackRig({
+      script: { steps: [{ say: sounds, afterMs: 500 }, { silence: true }, { silence: true }] }, heard: [{ text: '' }, { text: '' }, { text: '' }],
+      runtime: { session: { silenceRePromptMs: 6_000 } },
+    });
+    let listenAt = -1;
+    let stillAt = -1;
+    rig.runtime.onEvent((e) => {
+      if (listenAt < 0 && e.type === 'state' && (e.data as { state: string }).state === 'listening') listenAt = rig.clock.now();
+      if (stillAt < 0 && e.type === 'line' && (e.data as { key: string }).key === 'still') stillAt = rig.clock.now();
+    });
+    await rig.call();
+    expect(rig.stt.received).toHaveLength(3);
+    expect((rig.dialogues[0] as unknown as { calls: string[] }).calls.slice(0, 2)).toEqual(['start', 'silence']);
+    expect(stillAt - listenAt).toBeGreaterThanOrEqual(6_000);
+    expect(stillAt - listenAt).toBeLessThan(6_500);
   });
 });
 

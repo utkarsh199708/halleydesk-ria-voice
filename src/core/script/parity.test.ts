@@ -11,6 +11,14 @@ import { defaultRules, type DialogueInput } from '../types.js';
 import { buildSlots, istMoment } from '../time.js';
 import { samplePolicies } from '../sample/index.js';
 import { createDialogue } from './index.js';
+import { isSideIntent } from './intents.js';
+import { HUMAN_LINE_KEYS } from '../langs/en.js';
+import { getPack } from '../langs/index.js';
+
+/* Lines new in the product on the demo's own paths (the check before closing as not interested, the closings that
+   say the next step) are not demo lines; the demo lines they replace on those paths are listed here. */
+const NEW_KEYS: ReadonlySet<string> = new Set(HUMAN_LINE_KEYS);
+const REPLACED = (lang: string): Set<string> => new Set([getPack(lang).lines.notInt, getPack(lang).lines.laterClose]);
 
 const WORK = '/home/claude/ssg/premium/tools/voice/.work';
 const DAY = '2026-11-22';
@@ -41,13 +49,16 @@ function walk(inp: DialogueInput, out: Set<string>): number {
   let calls = 0;
   const run = (path: string[]): void => {
     const d = createDialogue(inp); calls++;
+    const keep = (t: Turn): void => t.say.forEach(l => { if (!NEW_KEYS.has(l.key)) out.add(l.speak); });
     let t: Turn = d.start();
-    t.say.forEach(l => out.add(l.speak));
-    for (const id of path) { t = d.handle(id); t.say.forEach(l => out.add(l.speak)); }
+    keep(t);
+    for (const id of path) { t = d.handle(id); keep(t); }
     if (t.end || path.length >= 12) return;
     for (const o of t.expect) {
       if (o.id === 'time' || o.id.startsWith('lang:')) continue;
       if (o.id === 'no' && t.expect.some(x => x.id === 'right')) continue;
+      // FAQ and soft objections are new in the product (the demo has none) and come back to the same question
+      if (isSideIntent(o.id)) continue;
       run([...path, o.id]);
     }
   };
@@ -74,11 +85,12 @@ describe.runIf(haveFiles)('parity with the demo', () => {
       const demo = demoLines(lang);
       const minePat = new Set([...mine].map(s => pattern(lang, s)));
       const exactMissing: string[] = [], patternMissing: string[] = [];
+      const replaced = REPLACED(lang);
       let exact = 0, byPattern = 0;
       const reachedNotExact: string[] = [];
       for (const l of demo) {
         const clock = pattern(lang, l.text) !== l.text;
-        if (mine.has(l.text)) { exact++; continue; }
+        if (mine.has(l.text) || replaced.has(l.text)) { exact++; continue; }
         if (clock && minePat.has(pattern(lang, l.text))) {
           byPattern++;
           if (!l.from.startsWith('expected')) reachedNotExact.push(l.from + ' | ' + l.text);

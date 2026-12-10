@@ -96,6 +96,9 @@ class LoopbackStream implements MediaStream {
   /** the customer has taken their turn since Ria last started talking */
   private turnTaken = true;
   private pendingTimer: TimerId | null = null;
+  /** an interruption is due or being said: Ria's next line of the same turn does not open a new turn for the
+      customer (they are already taking it); her reply after the interruption does */
+  private interrupting = false;
   /** clock time the next frame is due: frames are timed from the start, so late timers do not add up */
   private nextFrameAt: number;
   closed = false;
@@ -194,12 +197,15 @@ class LoopbackStream implements MediaStream {
   private clip(c: number | Buffer): Buffer { return typeof c === 'number' ? speechClip(c, this.format) : c; }
 
   private onRiaStarts(): void {
+    if (this.interrupting && (this.pendingTimer !== null || this.speaking)) return;
+    this.interrupting = false;
     this.turnTaken = false;
     const s = this.steps[0];
     if (!s) return;
     if ('sayDuring' in s) {
       this.steps.shift();
       this.turnTaken = true;
+      this.interrupting = true;
       this.later(s.afterMs, () => this.startSpeaking(this.clip(s.sayDuring)));
     } else if ('hangup' in s && s.duringLine) {
       this.steps.shift();

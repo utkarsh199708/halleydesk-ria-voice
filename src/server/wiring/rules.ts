@@ -24,6 +24,6 @@ export function approvalLine(rules: Pick<Rules, 'languages'>, demo: boolean): { 
     return { part: 'Script approval', ok: true, detail: 'Required. Ria dials nobody and sends no message in a language until an administrator approves its script on the Script and consent screen.' };
   }
   return demo
-    ? { part: 'Script approval', ok: true, detail: 'Not required in demo mode: calls are simulated.' }
+    ? { part: 'Script approval', ok: true, detail: 'Not required in demo mode: nobody is dialled.' }
     : { part: 'Script approval', ok: false, detail: 'Switched off on the Rules screen: simulated calls and messages use draft scripts. Real calls still need an approved script.' };
 }

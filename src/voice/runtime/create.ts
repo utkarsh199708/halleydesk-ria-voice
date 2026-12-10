@@ -10,7 +10,7 @@ import type { LoopbackScript } from '../telephony/loopback.js';
 import type { FetchFn } from '../telephony/types.js';
 import { realClock, type Clock } from './clock.js';
 import type { VoiceLog } from './log.js';
-import { NativeVoiceRuntime } from './native.js';
+import { NativeVoiceRuntime, type RuntimeOptions } from './native.js';
 
 export interface NativeVoiceConfig {
   carrier: CarrierName;
@@ -32,7 +32,10 @@ export interface NativeVoiceConfig {
   session?: Partial<SessionTuning>;
 }
 
-export interface NativeVoiceDeps {
+/** per-agent parts (see RuntimeOptions): the agent's voice and speech to text, and what prompted agents need */
+export type AgentDeps = Pick<RuntimeOptions, 'voiceFor' | 'sttFor' | 'loadConnections' | 'chatFor' | 'toolRunner'>;
+
+export interface NativeVoiceDeps extends AgentDeps {
   voice: Voice;
   stt: SpeechToText;
   nlu: Nlu;
@@ -72,6 +75,11 @@ export function createNativeVoice(config: NativeVoiceConfig, deps: NativeVoiceDe
     ...(config.recordCalls && deps.saveRecording ? { saveRecording: deps.saveRecording } : {}),
     ...(deps.closingLine ? { closingLine: deps.closingLine } : {}),
     ...(deps.log ? { log: deps.log } : {}),
+    ...(deps.voiceFor ? { voiceFor: deps.voiceFor } : {}),
+    ...(deps.sttFor ? { sttFor: deps.sttFor } : {}),
+    ...(deps.loadConnections ? { loadConnections: deps.loadConnections } : {}),
+    ...(deps.chatFor ? { chatFor: deps.chatFor } : {}),
+    ...(deps.toolRunner ? { toolRunner: deps.toolRunner } : {}),
   });
   return { runtime, http: runtime.http, close: () => runtime.close() };
 }

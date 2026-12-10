@@ -13,9 +13,10 @@ const quoted = new RegExp(`\\b(${NAME})["']?\\s*[=:]\\s*(["'\`])(?![$<{])[^\\s"'
 const bare = new RegExp(`\\b(${NAME})(?:=|:[ \\t]+)(?![$<{"'\`])[^\\s"'\`]{8,}`);
 const code = /\.(?:[cm]?[jt]sx?)$/;
 const privateKey = /BEGIN [A-Z0-9 ]*PRIVATE KEY/;
-/* made-up values the tests under test/hd-events use. Exact strings only: no file or folder is exempt. */
+/* made-up values: those the tests under test/hd-events use, and the sample team's password of the demo run on one's
+   own computer (docs/RUN-DEMO-WINDOWS.md). Exact strings only: no file or folder is exempt. */
 const fixtures = ['throwaway-collector-credential-for-tests-0001', 'throwaway-hash-secret-for-tests-only-0002',
-  'only-twenty-nine-characters-x', 'too-short-to-hide-anything'];
+  'only-twenty-nine-characters-x', 'too-short-to-hide-anything', 'DemoPass12345'];
 
 const files = execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).split('\0').filter(Boolean);
 const found = [];

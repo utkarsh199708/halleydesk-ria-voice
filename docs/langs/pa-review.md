@@ -50,10 +50,11 @@ Ria must still: say she is an AI assistant, say the call may be recorded, never 
 | `wrongNum` | ਤਕਲੀਫ਼ ਲਈ ਮਾਫ਼ੀ ਚਾਹੁੰਦੀ ਹਾਂ। ਧੰਨਵਾਦ। | I apologise for the trouble. Thank you. _(Wrong number, closing)_ |  |
 | `voicemail` | ਸਤ ਸ੍ਰੀ ਅਕਾਲ ਜੀ, ਮੈਂ {{agent}} ਹਾਂ, {{broker}} ਦੀ AI ਅਸਿਸਟੈਂਟ। ਮੈਂ ਗੱਡੀ ਦੇ ਇੰਸ਼ੋਰੈਂਸ ਰੀਨਿਊਅਲ ਬਾਰੇ ਕਾਲ ਕਰ ਰਹੀ ਹਾਂ। ਕਿਰਪਾ ਕਰਕੇ ਸਾਨੂੰ ਇਸੇ ਨੰਬਰ ਤੇ ਵਾਪਸ ਕਾਲ ਕਰੋ। ਧੰਨਵਾਦ। | Sat Sri Akal ji, I am {{agent}}, the AI assistant of {{broker}}. I am calling about a vehicle insurance renewal. Please call us back on this same number. Thank you. _(Voicemail message, no policy detail)_ |  |
 | `unclear1` | ਮਾਫ਼ ਕਰਨਾ, ਕਿਰਪਾ ਕਰਕੇ ਇੱਕ ਵਾਰ ਫਿਰ ਦੱਸੋ? | Sorry, please tell me once more? _(Did not understand: asks once more)_ |  |
-| `unclear2` | ਮਾਫ਼ ਕਰਨਾ, ਮੈਨੂੰ ਠੀਕ ਤਰ੍ਹਾਂ ਸਮਝ ਨਹੀਂ ਆ ਰਿਹਾ। ਮੈਂ ਤੁਹਾਨੂੰ ਕਿਸੇ ਵਿਅਕਤੀ ਨਾਲ ਜੋੜ ਦਿੰਦੀ ਹਾਂ। | Sorry, I am not understanding properly. I will connect you to a person. _(Did not understand twice: connects to a person)_ |  |
+| `unclear2` | ਮਾਫ਼ ਕਰਨਾ, ਮੈਨੂੰ ਠੀਕ ਤਰ੍ਹਾਂ ਸਮਝ ਨਹੀਂ ਆ ਰਿਹਾ। ਮੈਂ ਤੁਹਾਨੂੰ ਕਿਸੇ ਵਿਅਕਤੀ ਨਾਲ ਜੋੜ ਦਿੰਦੀ ਹਾਂ। | Sorry, I am not understanding properly. I will connect you to a person. _(Did not understand three times in a row: connects to a person)_ |  |
 | `silence1` | ਮਾਫ਼ ਕਰਨਾ, ਮੈਨੂੰ ਤੁਹਾਡੀ ਆਵਾਜ਼ ਨਹੀਂ ਆ ਰਹੀ। ਕੀ ਤੁਸੀਂ ਲਾਈਨ ਤੇ ਹੋ? | Sorry, I cannot hear your voice. Are you on the line? _(Heard nothing: asks whether the customer is there)_ |  |
 | `silenceEnd` | ਮੈਨੂੰ ਹਾਲੇ ਵੀ ਤੁਹਾਡੀ ਆਵਾਜ਼ ਨਹੀਂ ਆ ਰਹੀ, ਇਸ ਲਈ ਮੈਂ ਬਾਅਦ ਵਿੱਚ ਦੁਬਾਰਾ ਕਾਲ ਕਰਾਂਗੀ। ਧੰਨਵਾਦ। ਸਤ ਸ੍ਰੀ ਅਕਾਲ। | I still cannot hear your voice, so I will call again later. Thank you. Goodbye. _(Heard nothing again: will call later, closing)_ |  |
 
+| `switched` | ਜੀ, ਬਿਲਕੁਲ, ਪੰਜਾਬੀ ਵਿੱਚ ਗੱਲ ਕਰਦੇ ਹਾਂ। | Yes, of course, let us talk in Punjabi. _(Said once after Ria follows the customer into another language; new, not yet reviewed)_ |  |
 ## What the customer says (the simulator plays these)
 
 | Key | Wording | Back-translation | Correction |

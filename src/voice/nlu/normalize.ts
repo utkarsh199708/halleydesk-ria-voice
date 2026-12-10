@@ -1,5 +1,5 @@
 /* Turning what the customer said into comparable tokens. */
-import { CONTRACTIONS, FILLERS, LANGUAGE_NAMES, NATIVE_WORDS, NUMBER_WORDS, PATTERNS, PHRASES, STOPWORDS, WORDS } from './lexicon.js';
+import { CONTRACTIONS, DEVANAGARI_ENGLISH, DEVANAGARI_WORDS, FILLERS, LANGUAGE_NAMES, NATIVE_WORDS, NUMBER_WORDS, PATTERNS, PHRASES, STOPWORDS, WORDS } from './lexicon.js';
 
 export interface Tokens {
   /** lower-cased English with contractions expanded and punctuation removed */
@@ -13,6 +13,64 @@ export interface Tokens {
 const PHRASE_RES: Array<[RegExp, string]> = PHRASES.map(([p, r]) => [new RegExp('(?<![a-z#])' + p.replace(/ /g, '\\s+') + '(?![a-z])', 'g'), ' ' + r + ' ']);
 /** a bare "one" is a number only after these words (otherwise "the cheaper one" would read as option 1) */
 const ONE_AFTER = new Set(['option', 'number', 'plan', 'quote', 'choice', 'slot', 'no', 'insurer']);
+
+/** a Devanagari word as the table is keyed: no nukta, chandrabindu read as anusvara */
+function devaKey(w: string): string {
+  return w.normalize('NFD').replace(/\u093C/g, '').replace(/\u0901/g, '\u0902').normalize('NFC');
+}
+/* English words in Devanagari ("यस", "प्लीज़") are read as the English words; where a spelling is in both tables the
+   Hindi reading wins (the English table leaves such words out anyway) */
+const DEVA_EN = new Map<string, string>(Object.entries(DEVANAGARI_ENGLISH).map(([k, v]) => [devaKey(k), v]));
+const DEVA = new Map<string, string>([...DEVA_EN, ...Object.entries(DEVANAGARI_WORDS).map(([k, v]) => [devaKey(k), v] as [string, string])]);
+const DEVA_DIGITS = '०१२३४५६७८९';
+export const HAS_DEVANAGARI = /[\u0900-\u097F]/u;
+
+/** Hindi in Devanagari with the words of a renewal call in Roman letters, so the Hinglish phrases and words read it;
+    other words, Roman words and punctuation stay as they were */
+/* A few Tamil-script words a customer says at the identity and callback questions, read through the Roman spellings
+   the rules already know ("அவங்க வீட்டில் இல்லை" -> "avanga veettil illai", "ஆறு மணிக்கு மேல" -> "6 baje ke baad") */
+const TAMIL_WORDS: Readonly<Record<string, string>> = {
+  'அவங்க': 'avanga', 'அவர்': 'avar', 'அவள்': 'aval', 'வீட்டில்': 'veettil', 'வீட்ல': 'veetla', 'வீட்டுல': 'veetla', 'இல்லை': 'illai', 'இல்ல': 'illa',
+  'இல்லைங்க': 'illainga', 'வெளியே': 'veliye', 'வெளியில': 'veliye', 'சாயங்காலம்': 'saayangalam', 'சாயந்திரம்': 'saayangalam', 'மாலை': 'maalai',
+  'காலை': 'morning', 'காலையில': 'morning', 'காலையில்': 'morning', 'மதியம்': 'afternoon', 'நாளைக்கு': 'tomorrow', 'நாளை': 'tomorrow', 'இன்னைக்கு': 'today',
+  'ஒன்று': '1', 'ஒரு': '1', 'இரண்டு': '2', 'ரெண்டு': '2', 'மூணு': '3', 'மூன்று': '3', 'நாலு': '4', 'நான்கு': '4', 'அஞ்சு': '5', 'ஐந்து': '5',
+  'ஆறு': '6', 'ஏழு': '7', 'எட்டு': '8', 'ஒன்பது': '9', 'பத்து': '10', 'மணிக்கு': 'baje', 'மணி': 'baje', 'மேல': 'ke baad', 'மேல்': 'ke baad',
+  'அப்புறம்': 'later', 'பிறகு': 'later', 'கூப்பிடுங்க': 'call', 'கால்': 'call', 'பண்ணுங்க': 'karo',
+};
+const HAS_TAMIL = /[\u0B80-\u0BFF]/u;
+function romanizeTamil(text: string): string {
+  if (!HAS_TAMIL.test(text)) return text;
+  return text.normalize('NFC').replace(/[\u0B80-\u0BFF]+/gu, (w) => TAMIL_WORDS[w] ?? w);
+}
+
+export function romanizeHindi(text: string): string {
+  text = romanizeTamil(text);
+  if (!HAS_DEVANAGARI.test(text)) return text;
+  return text.normalize('NFC')
+    .replace(/[०-९]/gu, (d) => String(DEVA_DIGITS.indexOf(d)))
+    .replace(/[\u0900-\u097F]+/gu, (w) => {
+      const k = devaKey(w.replace(/[।॥]/gu, ''));
+      const r = DEVA.get(k);
+      return r === undefined ? w : w.replace(/[^।॥]+/u, r);
+    });
+}
+
+/** The text with its Devanagari words read as English when every Devanagari word in it is an English word
+    written in Devanagari ("यस आई एम स्पीकिंग" -> "yes i am speaking"); null when any of them is not (Hindi), or
+    there is no Devanagari. Roman words are kept as they are. */
+export function devanagariEnglish(text: string): string | null {
+  const t = String(text ?? '').normalize('NFC');
+  if (!HAS_DEVANAGARI.test(t)) return null;
+  let all = true;
+  const out = t.replace(/[\u0900-\u097F]+/gu, (w) => {
+    const bare = w.replace(/[।॥]/gu, '');
+    if (!bare) return w;
+    const r = DEVA_EN.get(devaKey(bare));
+    if (r === undefined) { all = false; return w; }
+    return w.replace(/[^।॥]+/u, r);
+  });
+  return all ? out : null;
+}
 
 export function stem(w: string): string {
   if (w.length > 5 && w.endsWith('ing')) return w.slice(0, -3);

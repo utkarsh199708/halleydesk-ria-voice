@@ -6,6 +6,7 @@
    by কোম্পানী and its case ending rather than an ending joined to a name the pack never sees.
    Ria's name in Assamese script is ৰিয়া; it comes from rules.agentNameByLang.as. */
 import { LINE_KEYS, MESSAGE_KEYS, REPLY_KEYS, type LangPack } from './pack.js';
+import { CONV_LINES_EN, CONV_REPLIES_EN, HUMAN_LINES_EN, HUMAN_REPLIES_EN } from './en.js';
 import { grp } from '../format.js';
 import { diffDays, istDate } from '../time.js';
 
@@ -86,6 +87,21 @@ export const as: LangPack = {
     silence1: 'দুঃখিত, মই আপোনাৰ মাত শুনা পোৱা নাই। আপুনি লাইনত আছেনে?',
     silenceEnd: 'এতিয়াও আপোনাৰ মাত শুনা পোৱা নাই, সেয়ে পিছত আকৌ ফোন কৰিম। ধন্যবাদ। নমস্কাৰ।',
     endEarly: 'দুখিত, এই কলটো এতিয়াই শেষ কৰিব লগা হৈছে। আমি আপোনাক আকৌ ফোন কৰিম। ধন্যবাদ।',
+    switched: 'হয়, নিশ্চয়, অসমীয়াত কথা পাতোঁ।',
+    rephraseIdentity: 'দুঃখিত, আকৌ এবাৰ ক’ব পাৰিবনে? আপুনি {{customer}} কৈছে নেকি?',
+    rephraseYesNo: 'দুঃখিত, আকৌ এবাৰ ক’ব পাৰিবনে?',
+    rephraseRenew: 'দুঃখিত, আকৌ এবাৰ ক’ব পাৰিবনে?',
+    rephraseChannel: 'দুঃখিত, আকৌ এবাৰ ক’ব পাৰিবনে?',
+    rephraseTime: 'দুঃখিত, আকৌ এবাৰ ক’ব পাৰিবনে?',
+    rephraseQuote: 'দুঃখিত, আকৌ এবাৰ ক’ব পাৰিবনে?',
+    choicesYesNo: 'দুঃখিত, আকৌ এবাৰ ক’ব পাৰিবনে?',
+    choicesChannel: 'দুঃখিত, আকৌ এবাৰ ক’ব পাৰিবনে?',
+    choicesTime: 'দুঃখিত, আকৌ এবাৰ ক’ব পাৰিবনে?',
+    choicesQuote: 'দুঃখিত, আকৌ এবাৰ ক’ব পাৰিবনে?',
+    choicesSkip: 'দুঃখিত, আকৌ এবাৰ ক’ব পাৰিবনে?',
+    /* not translated yet: the English wording, listed as unreviewed */
+    ...CONV_LINES_EN,
+    ...HUMAN_LINES_EN,
   },
   replies: {
     me: { says: 'হয়, মই কৈছোঁ।' },
@@ -125,6 +141,8 @@ export const as: LangPack = {
     expsame: { says: 'অহা বছৰৰ {{date}} লৈকে।' },
     expskip: { says: 'ঠিক নাজানোঁ।' },
     lang: { says: '{{language}} ভাষাত কথা পাতিব পাৰিনে?' },
+    ...CONV_REPLIES_EN,
+    ...HUMAN_REPLIES_EN,
   },
   messages: {
     payment: 'নমস্কাৰ {{customer_name}}, এইটো {{broker_name}} কোম্পানীৰ বাৰ্তা। আপোনাৰ {{vehicle}} (নম্বৰৰ শেষত {{registration_last4}}) বীমা ৰিনিউ কৰিবলৈ সুৰক্ষিত লিংক: {{payment_link}}। {{insurer}}, প্ৰিমিয়াম ₹{{premium}}। আমি কেতিয়াও কল বা চেটত কাৰ্ডৰ বিৱৰণ, OTP বা পাছৱৰ্ড নিবিচাৰোঁ।',

@@ -48,7 +48,19 @@ export interface Heard {
 export interface SpeechToText {
   readonly name: string;
   /** one complete utterance in, words out. The session cuts utterances with its own voice-activity detection. */
-  transcribe(audio: Buffer, format: AudioFormat, opts: { langHint?: LangCode; keyterms?: string[] }): Promise<Heard>;
+  transcribe(audio: Buffer, format: AudioFormat, opts: {
+    /** the language the call is in now */
+    langHint?: LangCode;
+    /** domain words to bias recognition, scoped to this call (never customer data: see runtime/native.ts sttKeyterms) */
+    keyterms?: string[];
+    /** the call the utterance belongs to */
+    callId?: string;
+    /** the languages enabled for the call, to tell which one the customer spoke (Hindi or Hinglish) */
+    langs?: LangCode[];
+    /** when the customer began the utterance, on the session's clock (ms): an utterance heard while Ria could not
+        be interrupted is transcribed only after her line, long after it was said */
+    spokenAt?: number;
+  }): Promise<Heard>;
 }
 
 /** A call-scoped recognizer which accepts short audio chunks and yields partial and phrase-final text. */
@@ -81,7 +93,8 @@ export type SpeechStreamProgress =
 
 /** Optional streaming extension; REST-only providers continue to use transcribe(). */
 export interface StreamingSpeechToText extends SpeechToText {
-  openStream(format: AudioFormat, opts: { langHint?: LangCode; keyterms?: string[] }): SpeechRecognitionStream;
+  /** langs: the languages enabled for the call, as for transcribe() */
+  openStream(format: AudioFormat, opts: { langHint?: LangCode; keyterms?: string[]; langs?: LangCode[] }): SpeechRecognitionStream;
 }
 
 /* ---------- Voice (text to speech) ---------- */

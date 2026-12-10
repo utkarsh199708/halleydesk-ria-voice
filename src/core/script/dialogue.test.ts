@@ -7,6 +7,7 @@ import { LINES } from '../langs/index.js';
 import { grp } from '../format.js';
 import { walkDialogue } from '../testing/walk.js';
 import { createDialogue, type ScriptDialogue } from './index.js';
+import { isSideIntent } from './intents.js';
 
 const now = istMoment('2026-11-22', 10 * 60 + 30); // Sunday 10:30 AM India time
 const rules = defaultRules();
@@ -26,6 +27,8 @@ function play(d: ScriptDialogue, path: string[]): Turn {
   return t;
 }
 const ids = (t: Turn): string[] => t.expect.map(o => o.id);
+/** the point's own answers and the global ones, without the FAQ and soft objections on offer at every point (see conversation.test.ts) */
+const mainIds = (t: Turn): string[] => ids(t).filter(id => !isSideIntent(id));
 const keys = (t: Turn): string[] => t.say.map(l => l.key);
 const DETAIL = new Set(Object.entries(LINES).filter(([, v]) => v.detail).map(([k]) => k).concat(['offer2']));
 
@@ -39,7 +42,7 @@ describe('the opening', () => {
     expect(t.say[0].personal).toBe(false);
     expect(t.say[1].personal).toBe(true);
     expect(t.bargeIn).toBe(false);
-    expect(ids(t)).toEqual(['me', 'family', 'wrongnum', 'robot', 'human', 'dnc', 'lang:ta']);
+    expect(mainIds(t)).toEqual(['me', 'family', 'wrongnum', 'robot', 'human', 'dnc', 'lang:ta']);
     expect(d.flags()).toMatchObject({ dnc: true, window: true, ai: true, rec: true, id: false, nopay: true });
   });
 
@@ -76,7 +79,8 @@ describe('the opening', () => {
 });
 
 describe('every outcome can be reached', () => {
-  const PATHS: Record<Exclude<CallOutcomeCode, 'no_answer_voicemail' | 'call_failed'>, string[]> = {
+  // support_resolved belongs to prompted agents (src/voice/prompted), never to the approved script
+  const PATHS: Record<Exclude<CallOutcomeCode, 'no_answer_voicemail' | 'call_failed' | 'support_resolved'>, string[]> = {
     renewal_agreed: ['me', 'go', 'renew', 'wa'],
     alternative_quote_chosen: ['me', 'go', 'price', 'q1', 'ok'],
     callback_requested: ['me', 'busy', 'slot0', 'right'],
@@ -85,7 +89,7 @@ describe('every outcome can be reached', () => {
     person_unavailable: ['family', 'eve'],
     already_renewed_elsewhere: ['me', 'go', 'elsewhere', 'insA', 'expsame'],
     vehicle_sold: ['me', 'go', 'sold', 'yes'],
-    not_interested: ['me', 'go', 'notint'],
+    not_interested: ['me', 'go', 'notint', 'right'],
     wrong_person: ['wrongnum'],
     do_not_call_requested: ['me', 'go', 'dnc'],
   };
@@ -104,7 +108,7 @@ describe('every outcome can be reached', () => {
     const h = dlg(); h.start(); h.hangup(); expect(h.result().outcome).toBe('call_failed');
     const reached = new Set([...Object.keys(PATHS), 'no_answer_voicemail', 'call_failed']);
     // 'paid' belongs to a lead; 'stopped_by_team' is decided by the server when a person pressed stop (calls/outcomes.ts)
-    expect(Object.keys(OUTCOMES).filter(o => o !== 'paid' && o !== 'stopped_by_team' && !reached.has(o))).toEqual([]);
+    expect(Object.keys(OUTCOMES).filter(o => o !== 'paid' && o !== 'stopped_by_team' && o !== 'support_resolved' && !reached.has(o))).toEqual([]);
   });
 
   it('carries what each outcome needs in the result', () => {
@@ -197,7 +201,7 @@ describe('the rules that are not settings', () => {
     const d = dlg();
     const t = play(d, ['me', 'go', 'renew', 'card']);
     expect(keys(t)).toEqual(['cardStop']);
-    expect(ids(t)).toEqual(['wa', 'sms', 'human', 'dnc', 'lang:ta']);
+    expect(mainIds(t)).toEqual(['wa', 'sms', 'human', 'dnc', 'lang:ta']);
     expect(d.flags().cardRefused).toBe(true);
     expect(d.transcript().some(x => x.text === 'Guardrail: payment details refused on call. Link only.')).toBe(true);
     d.handle('wa');
@@ -237,20 +241,26 @@ describe('the rules that are not settings', () => {
     const p = { ...P('HD-MOT-2026-00101'), quotes: [] };
     const t = play(dlg({ policy: p }), ['me', 'go', 'price']);
     expect(keys(t)).toEqual(['discount']);
-    expect(ids(t)).toEqual(['yes', 'no', 'human', 'dnc', 'lang:ta']);
+    expect(mainIds(t)).toEqual(['yes', 'no', 'human', 'dnc', 'lang:ta']);
   });
 });
 
 describe('what a live call needs beyond the demo', () => {
-  it('asks once more when it does not understand, then hands over to a person', () => {
+  /* Changed deliberately (fix round "never give up early"): a live call used to hand over after two answers it did
+     not understand. Now, like a person, Ria asks again in simpler words naming the choices, then with the choices
+     alone, and hands over only on the third miss in a row at the same point. */
+  it('asks again in simpler words, then with the choices alone, and hands over on the third miss', () => {
     const d = dlg();
     const t0 = play(d, ['me', 'go']);
     const t1 = d.unclear('blah');
-    expect(t1.say.map(l => l.text)).toEqual(['Sorry, could you say that again?']);
+    expect(t1.say.map(l => l.text)).toEqual(['Sorry, I didn\'t quite get that. Shall I renew it for you? Just say yes or no.']);
     expect(ids(t1)).toEqual(ids(t0));
     const t2 = d.unclear();
-    expect(t2.say.map(l => l.text)).toEqual(['Sorry, I\'m not catching that. Let me connect you to a person.']);
-    expect(t2.end).toEqual({ outcome: 'transferred_to_human', hangup: 'transfer' });
+    expect(t2.say.map(l => l.text)).toEqual(['Yes, or no?']);
+    expect(ids(t2)).toEqual(ids(t0));
+    const t3 = d.unclear();
+    expect(t3.say.map(l => l.text)).toEqual(['Sorry, I\'m not catching that. Let me connect you to a person.']);
+    expect(t3.end).toEqual({ outcome: 'transferred_to_human', hangup: 'transfer' });
     expect(d.result()).toMatchObject({ handover: 'unclear', humanAsked: false });
     expect(d.transcript().some(x => x.who === 'cust' && x.text === 'blah' && x.heard === 'Not understood')).toBe(true);
   });
@@ -260,14 +270,15 @@ describe('what a live call needs beyond the demo', () => {
     d.start();
     d.unclear();
     d.handle('me');
-    expect(d.unclear().say[0].key).toBe('unclear1');
+    expect(d.unclear().say[0].key).toBe('rephraseYesNo');
+    expect(d.unclear().say[0].key).toBe('choicesYesNo');
     expect(d.unclear().end?.outcome).toBe('transferred_to_human');
   });
 
   it('treats an answer that is not on offer as not understood', () => {
     const d = dlg();
     d.start();
-    expect(d.handle('renew').say[0].key).toBe('unclear1');
+    expect(d.handle('renew').say[0].key).toBe('rephraseIdentity');
   });
 
   it('asks twice on silence, then ends politely: no answer at the opening, a dropped call later', () => {
@@ -317,8 +328,10 @@ describe('what a live call needs beyond the demo', () => {
     const t0 = play(d, ['me', 'go']);
     const t1 = d.handle('lang:ta');
     expect(d.lang).toBe('ta');
-    expect(keys(t1)).toEqual(keys(t0));
-    expect(t1.say[1].text).toBe('புதுப்பிக்க வேண்டிய பிரீமியம் 24,690 ரூபாய். உங்கள் நோ-கிளைம் போனஸ் 20 சதவீதம் இதில் தொடர்கிறது. இப்போது புதுப்பிக்கலாமா?');
+    // a short bridge in the new language, then the same question again
+    expect(keys(t1)).toEqual(['switched', ...keys(t0)]);
+    expect(t1.say[0].text).toBe('சரி, தமிழிலேயே பேசலாம்.');
+    expect(t1.say[2].text).toBe('புதுப்பிக்க வேண்டிய பிரீமியம் 24,690 ரூபாய். உங்கள் நோ-கிளைம் போனஸ் 20 சதவீதம் இதில் தொடர்கிறது. இப்போது புதுப்பிக்கலாமா?');
     expect(ids(t1)).toEqual(ids(t0).map(x => (x === 'lang:ta' ? 'lang:en' : x)));
     const t2 = d.handle('renew');
     expect(t2.say[0].lang).toBe('ta');
@@ -336,7 +349,7 @@ describe('what a live call needs beyond the demo', () => {
     const t = one.start();
     expect(ids(t).some(x => x.startsWith('lang:'))).toBe(false);
     expect(one.setLang('ta')).toBe(false);
-    expect(one.handle('lang', { lang: 'ta' }).say[0].key).toBe('unclear1');
+    expect(one.handle('lang', { lang: 'ta' }).say[0].key).toBe('rephraseIdentity');
   });
 
   it('falls back to the default language when the customer\'s has no pack', () => {
@@ -353,7 +366,7 @@ describe('what a live call needs beyond the demo', () => {
     const t = d.handle('time', { time: '17:00', text: 'Call me at five' });
     expect(t.say[0].text).toBe('So I\'ll call you today at 5:00 PM. Is that right?');
     const e = dlg(); play(e, ['me', 'busy']);
-    expect(e.handle('time', { time: '20:30' }).say[0].key).toBe('unclear1');
+    expect(e.handle('time', { time: '20:30' }).say[0].key).toBe('rephraseTime');
     const f = dlg(); play(f, ['family']);
     f.handle('time', { time: '2026-11-24T11:30:00+05:30' });
     expect(f.result().slot).toMatchObject({ en: 'Tue 24 Nov, 11:30 AM', day: 2 });
@@ -369,8 +382,13 @@ describe('what a live call needs beyond the demo', () => {
   });
 
   it('gives every answer an English hint and examples for the understanding layer', () => {
+    // the same option comes back at many turns: each distinct one is checked once (keeps the walk fast)
+    const seen = new Set<string>();
     walkDialogue(inp(), t => {
       for (const o of t.expect) {
+        const sig = JSON.stringify(o);
+        if (seen.has(sig)) continue;
+        seen.add(sig);
         expect(o.hint.length).toBeGreaterThan(5);
         expect(o.examples.length).toBeGreaterThanOrEqual(2);
         expect(o.label).not.toMatch(/\{\{/);
@@ -407,5 +425,55 @@ describe('what a live call needs beyond the demo', () => {
     const d = dlg(); d.start();
     expect(() => d.result()).toThrow(/not ended/);
     expect(() => dlg().handle('me')).toThrow(/not started/);
+  });
+});
+
+describe('asking again before handing over (rephrase, then the choices alone, then a person)', () => {
+  const asks = (d: ScriptDialogue): string[] => [d.unclear('?'), d.unclear('?'), d.unclear('?')].map(t => t.say.map(l => l.key).join('+') + (t.end ? ':end' : ''));
+  it('names the choices of each kind of question', () => {
+    const cases: Array<[string[], string[]]> = [
+      [[], ['rephraseIdentity', 'choicesYesNo', 'unclear2:end']],
+      [['me'], ['rephraseYesNo', 'choicesYesNo', 'unclear2:end']],
+      [['me', 'go'], ['rephraseRenew', 'choicesYesNo', 'unclear2:end']],
+      [['me', 'go', 'renew'], ['rephraseChannel', 'choicesChannel', 'unclear2:end']],
+      [['me', 'go', 'price'], ['rephraseQuote', 'choicesQuote', 'unclear2:end']],
+      [['me', 'busy'], ['rephraseTime', 'choicesTime', 'unclear2:end']],
+      [['family'], ['rephraseTime', 'choicesTime', 'unclear2:end']],
+      [['me', 'go', 'elsewhere'], ['unclear1', 'choicesSkip', 'unclear2:end']],
+    ];
+    for (const [path, want] of cases) {
+      const d = dlg(); d.start(); for (const id of path) d.handle(id);
+      expect(asks(d), path.join(',')).toEqual(want);
+    }
+  });
+
+  it('says them in the call\'s language: Hinglish, Hindi and English wording', () => {
+    const say = (lang: string): string[] => {
+      const d = dlg({ lang, langs: ['en', 'hi', 'hg'] }); d.start(); d.handle('me'); d.handle('go');
+      return [d.unclear('?'), d.unclear('?')].map(t => t.say[0].text);
+    };
+    expect(say('en')).toEqual(['Sorry, I didn\'t quite get that. Shall I renew it for you? Just say yes or no.', 'Yes, or no?']);
+    expect(say('hg')).toEqual(['Sorry, baat theek se samajh nahi aayi. Policy renew kar doon? Bas haan ya nahi bol dijiye.', 'Haan, ya nahi?']);
+    expect(say('hi')).toEqual(['माफ़ कीजिए, बात ठीक से समझ नहीं आई। पॉलिसी रिन्यू कर दूँ? बस हाँ या ना बोल दीजिए।', 'हाँ, या ना?']);
+  });
+
+  it('an answer on which the customer changed language is not a miss: the rephrase in the new language, after the bridge', () => {
+    const d = dlg({ langs: ['en', 'hg'] }); d.start(); d.handle('me');
+    d.setLang('hg', 'spoke');
+    expect(d.unclear('kya bola').say.map(l => l.key)).toEqual(['switched', 'rephraseYesNo']);
+    // three real misses still to come before the handover; the line is not said twice in a row
+    expect(d.unclear('?').say.map(l => l.key)).toEqual(['choicesYesNo']);
+    expect(d.unclear('?').say.map(l => l.key)).toEqual(['unclear1']);
+    const t = d.unclear('?');
+    expect(t.say.map(l => l.key)).toEqual(['unclear2']);
+    expect(t.end?.outcome).toBe('transferred_to_human');
+  });
+
+  it('a request for a person is honoured at once, even after misses', () => {
+    const d = dlg(); d.start(); d.handle('me');
+    d.unclear('?'); d.unclear('?');
+    const t = d.handle('human');
+    expect(t.say.map(l => l.key)).toEqual(['human1']);
+    expect(d.result()).toMatchObject({ handover: 'asked', humanAsked: true });
   });
 });

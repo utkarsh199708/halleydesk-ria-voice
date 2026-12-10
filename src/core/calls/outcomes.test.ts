@@ -333,3 +333,52 @@ describe('a call a member of staff stopped', () => {
     expect((await applyReport(t.ctx, r)).outcome).toBe('callback_requested');
   });
 });
+
+describe('a support call a prompted agent resolved', () => {
+  it('records the call and changes nothing about the renewal: no lead, the policy keeps its status, no message, no task, no handover', async () => {
+    const { ctx, store, effects, audits } = await setup({ status: 'Reminder sent' });
+    const rep = report(NO, AT, { result: result('support_resolved', { identityConfirmed: false }) });
+    await started(store, rep.callId);
+    const out = await applyReport(ctx, rep);
+    const p = (await store.get('policy', NO))!;
+    expect(p.status).toBe('Reminder sent');
+    expect(p.leadId).toBeNull();
+    expect(p.closed).toBeNull();
+    expect(p.callbackAt).toBeNull();
+    expect(out.leadId).toBeNull();
+    expect(await store.list('lead')).toEqual([]);
+    // the renewal reminders go on as planned (a schedule_call may be there); nothing is sent and nobody is told
+    expect(effects.filter(e => e.type !== 'schedule_call')).toEqual([]);
+    expect(raised).toEqual([]);
+    const c = (await store.get('call', rep.callId))!;
+    expect(c).toMatchObject({ outcome: 'support_resolved', connected: true, messages: [] });
+    expect(c.summary).toBe('Ria answered what the customer called about. No message sent and no task made.');
+    expect(c.next).toBe('Nothing to do. The renewal reminders go on as planned.');
+    expect(audits.length).toBeGreaterThan(0);
+  });
+
+  it('leaves an open lead as it was and adds the call to its history', async () => {
+    const { ctx, store } = await setup();
+    const first = report(NO, AT, { result: result('callback_requested', { slot: tomorrow11 }) });
+    await started(store, first.callId);
+    const { leadId } = await applyReport(ctx, first);
+    const before = (await store.get('lead', leadId!))!;
+    const statusBefore = (await store.get('policy', NO))!.status;
+    const second = report(NO, '2026-11-02T11:30:00+05:30', { result: result('support_resolved') });
+    await started(store, second.callId);
+    await applyReport(ctx, second);
+    const after = (await store.get('lead', leadId!))!;
+    expect(after).toMatchObject({ outcome: before.outcome, temp: before.temp, summary: before.summary, next: before.next });
+    expect(after.history!.at(-1)).toMatchObject({ outcome: 'support_resolved' });
+    expect((await store.get('policy', NO))!.status).toBe(statusBefore);
+    expect((await store.get('call', second.callId))!.summary).toMatch(/The lead is unchanged: a support call does not change the renewal\.$/);
+  });
+
+  it('neither uses up nor ends a renewal reminder', () => {
+    const p = policy({ expiry: '2026-11-17' });
+    const support = pastCall(NO, '2026-11-02T10:00:00+05:30', 'support_resolved');
+    const withSupport = planNext(p, null, [support], (makeCtx({ now }).ctx).rules, now);
+    const without = planNext(p, null, [], (makeCtx({ now }).ctx).rules, now);
+    expect(withSupport).toEqual(without);
+  });
+});

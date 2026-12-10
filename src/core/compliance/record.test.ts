@@ -6,6 +6,8 @@ import { complianceSummary } from './summary.js';
 import { defaultStatus } from './status.js';
 import { addNote, dncAdd, raiseComplaint, updateComplaint } from '../people/leads.js';
 import { ADMIN, ARUN, DEEPA, VASANTH, callFor, code, exec, leadFor, world } from '../people/fixtures.js';
+import { hasPack } from '../langs/index.js';
+import { defaultRules } from '../types.js';
 
 async function setup() {
   const w0 = world();
@@ -94,7 +96,7 @@ describe('complaints and incidents', () => {
     const { w } = await setup();
     const s = await complianceSummary(w.store, w.rules, DEEPA);
     expect(s).toEqual({
-      script: { approved: 0, languages: 2, words: 'Draft until your compliance lead approves' },
+      script: { approved: 0, languages: defaultRules().languages.enabled.filter(hasPack).length, words: 'Draft until your compliance lead approves' },
       checks: { exceptions: 0, calls: 1 },
       consent: { dnc: 1, gap: 11 },
       incidents: { all: 1, open: 1 },

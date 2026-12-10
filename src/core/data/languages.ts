@@ -3,10 +3,12 @@
    enabled list in Rules, which the caller passes in. */
 import type { LangCode } from '../kernel.js';
 
-/** ISO 639-1 code to the names a list may use for it (English name, short forms, own script). */
+/** ISO 639-1 code to the names a list may use for it (English name, short forms, own script). Hinglish has no
+    ISO code; 'hg' is unassigned and is the product's code for it. */
 const NAMES: Record<string, string[]> = {
   en: ['english', 'eng'],
   hi: ['hindi', 'hin', 'हिन्दी', 'हिंदी'],
+  hg: ['hinglish', 'hindi english', 'hindi-english', 'hing', 'hinglish (hindi + english)'],
   ta: ['tamil', 'tam', 'தமிழ்', 'தமிழ'],
   te: ['telugu', 'tel', 'తెలుగు'],
   kn: ['kannada', 'kan', 'ಕನ್ನಡ'],

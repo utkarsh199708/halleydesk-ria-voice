@@ -123,6 +123,26 @@ describe('RR-228 microphone and speaker picker', () => {
     expect(readFileSync(new URL('../../web-src/js/call.js', import.meta.url), 'utf8')).toContain('RV.devicesHtml()');
   });
 
+  it('gives the choices to a call taken in this browser: its voice follows the speaker, the call opens the microphone', async () => {
+    const s = screen({ devices: DEVS });
+    s.run('RV.devicesHtml()');
+    await s.tick();
+    expect(s.run('RV.chosenMic()')).toBeNull();
+    s.run('var sinks = []; var callVoice = { setSinkId(id) { sinks.push(id); return Promise.resolve(); } }; RV.useSpeaker(callVoice); RV.useSpeaker(callVoice);');
+    s.fire('change', { target: { id: 'dvSpk', value: 's1' } });
+    s.fire('change', { target: { id: 'dvMic', value: 'm1' } });
+    expect(s.run('RV.chosenMic()')).toBe('m1');
+    // the speaker unplugged during the call: her voice goes back to the default speaker
+    await s.replug([{ deviceId: 'm1', kind: 'audioinput', label: 'Desk microphone' }]);
+    expect(JSON.parse(s.run('JSON.stringify(sinks)') as string)).toEqual(['', '', 's1', '']);
+  });
+
+  it('is what a call taken in this browser over LiveKit uses', () => {
+    const lk = readFileSync(new URL('../../web-src/js/live/livekit.js', import.meta.url), 'utf8');
+    expect(lk).toContain('RV.useSpeaker(audio)');
+    expect(lk).toContain('RV.chosenMic()');
+  });
+
   it('is absent where the browser has no device list', () => {
     const { run } = screen({ noMedia: true });
     expect(run('RV.devicesHtml()')).toBe('');

@@ -51,6 +51,7 @@ Ria must, in every language: say she is an AI assistant in her first line; say t
 | lines.unclear2 | দুঃখিত, মই ঠিকমতে বুজি পোৱা নাই। মই আপোনাক আমাৰ টীমৰ এজন মানুহৰ লগত সংযোগ কৰি দিছোঁ। | Sorry, I have not understood properly. I am connecting you with a person from our team. |  |
 | lines.silence1 | দুঃখিত, মই আপোনাৰ মাত শুনা পোৱা নাই। আপুনি লাইনত আছেনে? | Sorry, I cannot hear your voice. Are you on the line? |  |
 | lines.silenceEnd | এতিয়াও আপোনাৰ মাত শুনা পোৱা নাই, সেয়ে পিছত আকৌ ফোন কৰিম। ধন্যবাদ। নমস্কাৰ। | I still cannot hear your voice, so I will call again later. Thank you. Goodbye. |  |
+| lines.switched | হয়, নিশ্চয়, অসমীয়াত কথা পাতোঁ। | Yes, of course, let us talk in Assamese. _(Said once after Ria follows the customer into another language; new, not yet reviewed)_ |  |
 | replies.me | হয়, মই কৈছোঁ। | Yes, I am speaking. |  |
 | replies.family | তেওঁ এতিয়া ঘৰত নাই। মই ঘৰৰ মানুহ কৈছোঁ। | He/she is not at home now. I am a family member, speaking. |  |
 | replies.wrongnum | ছৰি, এইটো ভুল নম্বৰ। | Sorry, this is the wrong number. |  |

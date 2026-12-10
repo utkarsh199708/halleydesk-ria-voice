@@ -230,7 +230,7 @@ function lcPaint() {
       '<section class="card cl-call is-' + st + '" id="clCall" aria-label="Call">' +
         '<div class="cl-stage">' +
           '<div class="cl-top"><div class="cl-top-l"><span class="cl-status ' + (st === 'ringing' ? 'ringing' : st) + '" id="cstatus">' + (st === 'ended' ? 'Call ended' : st === 'connected' ? (c.voicemail ? 'Voicemail' : c.fromState && !c.lines.length ? 'In progress' : 'Connected') : st === 'ringing' ? (c.status === 'dialling' ? 'Dialling' : 'Ringing') : 'Ready to call') + '</span><span class="cl-stagetxt" id="cstage">' + esc(c ? c.stage : 'Not started') + '</span>' + lcRecBadge(c) + '</div>' +
-            '<div class="cl-env">' + (CONFIG.callingPaused && CONFIG.callingPaused.on && !active ? '<span class="cl-env-w">All calling is stopped</span>' : '') + (!hoursOk && !active ? '<span class="cl-env-w" title="' + esc((S.rulesInfo && S.rulesInfo.hoursReason) || '') + '">Outside calling hours, ' + esc(clHours()) + '</span>' : '') + (sim ? '<span>Simulated: nobody is dialled</span>' : '') + '</div></div>' +
+            '<div class="cl-env">' + (CONFIG.callingPaused && CONFIG.callingPaused.on && !active ? '<span class="cl-env-w">All calling is stopped</span>' : '') + (!hoursOk && !active ? (typeof lkBrowser === 'function' && lkBrowser() && S.demo ? '<span title="Demo calls taken in this browser dial nobody, so the calling hours do not stop them; the call record says it was outside the hours.">Outside calling hours (' + esc(clHours()) + '): allowed for demo calls in this browser</span>' : '<span class="cl-env-w" title="' + esc((S.rulesInfo && S.rulesInfo.hoursReason) || '') + '">Outside calling hours, ' + esc(clHours()) + '</span>') : '') + (sim ? '<span>Simulated: nobody is dialled</span>' : '') + '</div></div>' +
           '<div class="cl-mid"><div class="cl-who"><div class="cl-name">' + esc(p.name) + '</div>' +
             '<div class="cl-meta"><span class="mono" title="Number hidden">' + esc(p.phone) + '</span><span>' + esc(p.vehicle) + '</span><span class="mono">' + esc(p.reg) + '</span></div></div>' +
             '<div class="cl-timer fig" id="ctimer" aria-label="Call time">' + lcTimer(c) + '</div></div>' +
@@ -454,7 +454,9 @@ function lcTrayHtml(c, p) {
   const first = p.first || 'the customer';
   if (!c) return '<div class="cl-tray-h"><div class="cl-tray-t"><b>' + (S.live && S.live.simulator && S.ui.playCustomer ? 'You play ' + esc(first) : esc(CONFIG.agentVoiceName) + ' talks to ' + esc(first)) + '</b><span class="cl-keys" id="clKeys">' + (S.live && S.live.simulator && S.ui.playCustomer ? 'Replies appear once ' + esc(first) + ' picks up' : 'The call shows here as it happens') + '</span></div></div><div class="opts cl-opts" id="opts" role="group" aria-label="Customer replies"></div>';
   const active = lcActive(c), view = LC.views[c.id];
-  const opts = c.interactive && active && view && view.expect ? view.expect.filter(o => o.takes !== 'time') : [];
+  /* the customer's questions and soft objections are on offer at almost every point; the reply buttons keep to the
+     answers of the question asked */
+  const opts = c.interactive && active && view && view.expect ? view.expect.filter(o => o.takes !== 'time' && !/^faq_/.test(o.id) && ['think', 'ask_family', 'salary', 'lastdate', 'dealer', 'agent'].indexOf(o.id) < 0) : [];
   const keys = opts.length ? 'Press <kbd>1</kbd>' + (opts.length > 1 ? ' to <kbd>' + Math.min(9, opts.length) + '</kbd>' : '') + ' or click' : c.interactive && active ? (c.status === 'connected' ? esc(CONFIG.agentVoiceName) + ' is talking. Replies appear as soon as she asks something.' : 'Replies appear once ' + esc(first) + ' picks up.') : active ? 'The call shows here as it happens' : '';
   return '<div class="cl-tray-h"><div class="cl-tray-t"><b>' + (c.interactive ? 'You play ' + esc(first) : esc(CONFIG.agentVoiceName) + ' talks to ' + esc(first)) + '</b><span class="cl-keys" id="clKeys">' + keys + '</span></div>' +
     '<div class="cl-tray-a" data-errhost>' + (active ? '<button type="button" class="btn btn-sm btn-danger" id="btnStop">Stop the call</button>' : '') + '</div></div>' +
@@ -501,12 +503,13 @@ function lcGuards(c) {
   const rec = c && c.status === 'ended' ? (S.calls || []).find(r => r.id === c.id) : null;
   if (rec && rec.checks) {
     const W = { dnc: 'Do-not-call list checked before dialling', hours: 'Dialled inside calling hours', ai: 'Says she is an AI in the first sentence', rec: 'Recording disclosed before any personal detail', id: 'Identity confirmed before policy details', card: 'No card, OTP or password taken; payment by link only' };
-    return Object.keys(W).map(k => { const m = rec.checks[k]; const s = m.s === 'ok' ? 'on' : m.s === 'bad' ? 'warn' : 'na'; return { state: s, txt: W[k], note: m.s === 'ok' ? '' : m.w }; });
+    return Object.keys(W).map(k => { const m = rec.checks[k]; const s = m.s === 'ok' ? 'on' : m.s === 'bad' ? 'warn' : 'na'; return { state: s, txt: k === 'hours' && m.s === 'bad' ? 'Started outside calling hours' : W[k], note: m.s === 'ok' ? '' : m.w }; });
   }
   const f = c ? c.flags : {}, started = !!c, wait = 'wait';
   return [
     { state: started ? 'on' : wait, txt: 'Do-not-call list checked before dialling' },
-    { state: started ? 'on' : wait, txt: started ? 'Dialled inside calling hours' : 'Dials only inside calling hours, ' + clHours() },
+    c && c.outsideHours ? { state: 'warn', txt: 'Started outside calling hours', note: 'Allowed for a demo call in this browser: nobody is dialled' }
+      : { state: started ? 'on' : wait, txt: started ? 'Dialled inside calling hours' : 'Dials only inside calling hours, ' + clHours() },
     { state: f.ai ? 'on' : wait, txt: c && c.voicemail ? 'Said she is an AI assistant in the voicemail' : 'Says she is an AI in the first sentence' },
     { state: f.rec ? 'on' : wait, txt: 'Recording disclosed before any personal detail' },
     { state: f.id ? 'on' : wait, txt: 'Identity confirmed before policy details' },

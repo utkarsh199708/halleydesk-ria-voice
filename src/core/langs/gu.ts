@@ -4,6 +4,7 @@
    the name. Customer replies avoid the speaker's gender, because the simulator plays them for any customer.
    Insurer, broker and brand names stay in Latin letters, as in the Tamil pack. */
 import { LINE_KEYS, MESSAGE_KEYS, REPLY_KEYS, type LangPack } from './pack.js';
+import { CONV_LINES_EN, CONV_REPLIES_EN, HUMAN_LINES_EN, HUMAN_REPLIES_EN } from './en.js';
 import type { Policy } from '../types.js';
 import { grp } from '../format.js';
 import { diffDays, istDate } from '../time.js';
@@ -102,6 +103,21 @@ export const gu: LangPack = {
     silence1: 'માફ કરશો, મને આપનો અવાજ સંભળાતો નથી. શું આપ લાઇન પર છો?',
     silenceEnd: 'મને હજુ પણ આપનો અવાજ સંભળાતો નથી, એટલે હું પછી ફરી કૉલ કરીશ. આભાર. આવજો.',
     endEarly: 'માફ કરશો, મારે આ કૉલ હમણાં જ પૂરો કરવો પડશે. અમે આપને ફરી કૉલ કરીશું. આભાર.',
+    switched: 'હા, ચોક્કસ, ગુજરાતીમાં વાત કરીએ.',
+    rephraseIdentity: 'માફ કરશો, ફરી એક વાર કહેશો? શું હું {{customer}} સાથે વાત કરી રહી છું?',
+    rephraseYesNo: 'માફ કરશો, ફરી એક વાર કહેશો?',
+    rephraseRenew: 'માફ કરશો, ફરી એક વાર કહેશો?',
+    rephraseChannel: 'માફ કરશો, ફરી એક વાર કહેશો?',
+    rephraseTime: 'માફ કરશો, ફરી એક વાર કહેશો?',
+    rephraseQuote: 'માફ કરશો, ફરી એક વાર કહેશો?',
+    choicesYesNo: 'માફ કરશો, ફરી એક વાર કહેશો?',
+    choicesChannel: 'માફ કરશો, ફરી એક વાર કહેશો?',
+    choicesTime: 'માફ કરશો, ફરી એક વાર કહેશો?',
+    choicesQuote: 'માફ કરશો, ફરી એક વાર કહેશો?',
+    choicesSkip: 'માફ કરશો, ફરી એક વાર કહેશો?',
+    /* not translated yet: the English wording, listed as unreviewed */
+    ...CONV_LINES_EN,
+    ...HUMAN_LINES_EN,
   },
   replies: {
     me: { says: 'હા, હું જ બોલું છું.' },
@@ -141,6 +157,8 @@ export const gu: LangPack = {
     expsame: { says: 'આવતા વર્ષે {{date}}ની આસપાસ પૂરી થશે.' },
     expskip: { says: 'પાકી ખબર નથી.' },
     lang: { says: 'આપણે {{language}}માં વાત કરી શકીએ?' },
+    ...CONV_REPLIES_EN,
+    ...HUMAN_REPLIES_EN,
   },
   messages: {
     payment: 'નમસ્તે {{customer_name}}, આ સંદેશ {{broker_name}} તરફથી છે. આપની {{vehicle}} ગાડીનો (નંબરના છેલ્લા અંક {{registration_last4}}) વીમો રિન્યૂ કરવા માટે: {{insurer}}, પ્રીમિયમ ₹{{premium}}. અમે કૉલ કે ચેટ પર ક્યારેય કાર્ડની વિગતો, OTP કે પાસવર્ડ માંગતા નથી. આપની સુરક્ષિત લિંક: {{payment_link}}',

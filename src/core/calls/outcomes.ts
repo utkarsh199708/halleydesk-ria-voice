@@ -29,6 +29,9 @@ const AGREED = new Set<OutcomeCode>(['renewal_agreed', 'alternative_quote_chosen
 const CLOSING = new Set<OutcomeCode>(['not_interested', 'already_renewed_elsewhere', 'vehicle_sold', 'wrong_person', 'do_not_call_requested']);
 /** the call ended without the customer deciding anything */
 const NON_OUTCOME = new Set<OutcomeCode>(['call_failed', 'no_answer_voicemail', 'stopped_by_team']);
+/** a support call (a prompted agent dealt with the customer's question): the call is recorded with the policy and
+    nothing about the renewal changes: no lead is made or changed, the policy keeps its status, no message, no task */
+const RECORD_ONLY = new Set<OutcomeCode>(['support_resolved']);
 const UNANSWERED_STATUS = new Set<CallReport['status']>(['no_answer', 'busy', 'voicemail']);
 
 /* ---------- The report as it crosses the boundary from the voice runtime ---------- */
@@ -36,7 +39,7 @@ const iso = z.string().max(40).refine(s => Number.isFinite(Date.parse(s)), 'not 
 const QuoteSchema = z.object({ id: z.string().max(16), ins: z.string().max(32), premium: z.number().int().nonnegative(), cover: z.string().max(200), hl: z.string().max(300) }).passthrough();
 const SlotSchema = z.object({ at: iso, date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), day: z.number().int(), h: z.number().int().min(0).max(23), m: z.number().int().min(0).max(59), en: z.string().max(80) });
 const OutcomeSchema = z.enum(['renewal_agreed', 'alternative_quote_chosen', 'callback_requested', 'human_followup_needed', 'transferred_to_human',
-  'person_unavailable', 'already_renewed_elsewhere', 'vehicle_sold', 'not_interested', 'wrong_person', 'do_not_call_requested', 'no_answer_voicemail', 'call_failed']);
+  'person_unavailable', 'already_renewed_elsewhere', 'vehicle_sold', 'not_interested', 'wrong_person', 'do_not_call_requested', 'no_answer_voicemail', 'call_failed', 'support_resolved']);
 const ResultSchema = z.object({
   outcome: OutcomeSchema,
   stage: z.string().max(40),
@@ -146,7 +149,7 @@ export function summaryText(o: OutcomeCode, w: Wording): string {
       return 'Said the price was high and asked for a discount' + (p.quotes && p.quotes.length > 1 ? ' after hearing two other quotes' : '') + '. ' + w.ria +
         ' did not offer a discount or any figure outside the call data. Advisor callback booked ' + (sl || 'within 1 working day') + '.';
     case 'transferred_to_human':
-      return (r?.handover === 'unclear' ? w.ria + ' could not understand the answers twice and offered a person' : 'Asked to speak to a person') + (r?.objection ? ' after saying the price was high' : '') +
+      return (r?.handover === 'unclear' ? w.ria + ' could not understand the answers three times in a row and offered a person' : 'Asked to speak to a person') + (r?.objection ? ' after saying the price was high' : '') +
         '. Handover offered to ' + (w.handover?.to ?? 'the team') + ' with the identity check, policy details and what was said so far.';
     case 'person_unavailable':
       return 'A family member answered. No policy details shared. Asked ' + w.ria + ' to call ' + (sl || 'later') + '.';
@@ -179,6 +182,8 @@ export function summaryText(o: OutcomeCode, w: Wording): string {
         (st && st !== 'CALL_ENDED' && STAGE_LABELS[st] ? ' at the "' + STAGE_LABELS[st].toLowerCase() + '" stage' : w.status === 'failed' ? ' before it was answered' : '') +
         '. No message sent. ' + w.ria + ' tries again at the next attempt.';
     }
+    case 'support_resolved':
+      return w.ria + ' answered what the customer called about. No message sent and no task made.';
     default:
       return '';
   }
@@ -216,6 +221,8 @@ export function nextText(o: OutcomeCode, w: Wording): string {
       return w.ria + ' tries again: up to ' + w.maxAttempts + (w.maxAttempts === 1 ? ' attempt' : ' attempts') + ' per reminder, at least ' + w.retryGapHours + ' hours apart.';
     case 'call_failed': case 'stopped_by_team':
       return w.ria + ' tries again inside calling hours.';
+    case 'support_resolved':
+      return 'Nothing to do. The renewal reminders go on as planned.';
     default:
       return '';
   }
@@ -300,10 +307,11 @@ export async function applyReport(ctx: Ctx, report: CallReport): Promise<ApplyRe
   let keep = '';
   if (dncBefore) keep = 'the customer is on the do-not-call list';
   else if (paidAlready) keep = 'the renewal is already paid';
+  else if (RECORD_ONLY.has(o)) keep = 'a support call does not change the renewal';
   else if (NON_OUTCOME.has(o) && lead && lead.temp !== 'warm') keep = 'a call that ends without an answer does not change it';
   else if (wasOpen && lead && !AGREED.has(o) && !CLOSING.has(o)) keep = 'payment link ' + p.link!.id + ' is still open';
   else if (cbRetry && lead) keep = 'the promised callback is tried once more ' + CALLBACK_RETRY_MIN + ' minutes later';
-  if (keep && !lead) keep = '';
+  if (keep && !lead && !RECORD_ONLY.has(o)) keep = '';
 
   /* the record of this call, filled in below */
   const rec: CallRecord = {
@@ -313,6 +321,7 @@ export async function applyReport(ctx: Ctx, report: CallReport): Promise<ApplyRe
     flags: (report.flags as CallFlags | undefined) ?? null, messages: [], log: maskTranscript(report.transcript as TranscriptItem[]),
     ...(r ? { result: r } : {}), usage: report.usage, ...(report.recordingRef ? { recordingRef: report.recordingRef } : {}),
     handoverTo: null, handler: null, reason: start?.reason ?? 'manual', startedBy: start?.by ?? '', status: report.status,
+    ...(start?.agentId ? { agentId: start.agentId, ...(start.agentVersion !== undefined ? { agentVersion: start.agentVersion } : {}) } : {}),
     ...(report.failure ? { failure: maskNumbersIn(report.failure).slice(0, 500) } : {}),
   };
 
@@ -403,10 +412,13 @@ export async function applyReport(ctx: Ctx, report: CallReport): Promise<ApplyRe
     rec.temp = lead.temp;
     rec.summary = summary + ' The lead is unchanged: ' + keep + '.';
     rec.next = lead.next;
+  } else if (keep) {
+    /* a support call to a customer without a lead: the call record is all there is */
+    rec.summary = summary; rec.next = next;
   } else {
     /* an unanswered callback attempt with its retry still to come leaves the callback as it is */
     if (!cbRetry) {
-      p.status = meta.status;
+      if (meta.status) p.status = meta.status;
       p.callbackAt = o === 'callback_requested' || o === 'person_unavailable' || o === 'human_followup_needed' ? r?.slot ?? null : null;
       p.closed = closedWords(o);
     }
