@@ -11,12 +11,15 @@
 import type { LangCode } from '../../core/kernel.js';
 import { englishSpeech } from './en.js';
 import { tamilSpeech } from './ta.js';
+import { hinglishSpeech } from './hi.js';
 
-export { numberToWordsEn, digitsEn, englishSpeech } from './en.js';
+export { numberToWordsEn, digitsEn, englishSpeech, ordinalEn, yearEn } from './en.js';
+export { numberToWordsHi, digitsHi, spokenTimeHi, hinglishSpeech } from './hi.js';
 export { numberToWordsTa, digitsTa, tamilSpeech, adjectival } from './ta.js';
 
 /** languages whose numbers are spelled out here rather than by the provider */
 export const SPELLED_HERE: readonly string[] = ['en', 'ta'];
+/** Hindi in Roman script is also spelled out here (RR-278); Devanagari Hindi is not */
 
 /** strip what a voice would read aloud: phoneme links, tags, unknown [[...]] markers, emphasis marks */
 export function stripMarkup(s: string): string {
@@ -52,6 +55,8 @@ export function speechText(speak: string, lang: LangCode): string {
   let out: string;
   if (b === 'en') out = englishSpeech(clean);
   else if (b === 'ta') out = tamilSpeech(spacedDigits(clean));
+  // Hindi written in Roman script (Hinglish) is spelled out here; Devanagari is left to the provider
+  else if (b === 'hi' && !/[\u0900-\u097F]/.test(clean)) out = hinglishSpeech(clean);
   else out = spacedDigits(clean);
   return stripMarkup(out);
 }

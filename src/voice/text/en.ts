@@ -50,12 +50,48 @@ export function digitsEn(s: string): string {
 
 const num = (s: string) => Number(s.replace(/,/g, ''));
 
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const ORDINAL_IRREGULAR: Record<string, string> = { one: 'first', two: 'second', three: 'third', five: 'fifth', eight: 'eighth', nine: 'ninth', twelve: 'twelfth' };
+
+/** 1 -> first, 12 -> twelfth, 21 -> twenty-first, 30 -> thirtieth */
+export function ordinalEn(n: number): string {
+  const words = numberToWordsEn(n);
+  const m = /^(.*?)([a-z]+)$/.exec(words);
+  if (!m) return words;
+  const last = m[2];
+  const ord = ORDINAL_IRREGULAR[last] ?? (last.endsWith('y') ? last.slice(0, -1) + 'ieth' : last + 'th');
+  return m[1] + ord;
+}
+
+/** 2026 -> twenty twenty-six, 2005 -> two thousand five, 2000 -> two thousand */
+export function yearEn(y: number): string {
+  if (y >= 2000 && y < 2010) return y === 2000 ? 'two thousand' : 'two thousand ' + ONES[y - 2000];
+  const hi = Math.floor(y / 100), lo = y % 100;
+  if (y < 1100 || y > 2999) return numberToWordsEn(y);
+  return under100(hi) + (lo === 0 ? ' hundred' : lo < 10 ? ' oh ' + ONES[lo] : ' ' + under100(lo));
+}
+
+function dateEn(d: number, mo: number, y?: number): string | undefined {
+  const month = MONTHS[mo - 1];
+  if (!month || d < 1 || d > 31) return undefined;
+  return ordinalEn(d) + ' of ' + month + (y ? ' ' + yearEn(y) : '');
+}
+
+const spell = (s: string) => [...s].filter(c => /\d/.test(c)).map(c => ONES[Number(c)]).join(' ');
+
 export function englishSpeech(raw: string): string {
   let t = raw;
   t = t.replace(/\[\[d:([^\]]+)\]\]/g, (_, d: string) => digitsEn(d));
+  // phone numbers before amounts and plain numbers: +91 98765 43210, 98765-43210, 9876543210
+  t = t.replace(/(\+91[\s-]?)?(?<![\d,])[6-9]\d{4}[\s-]?\d{5}(?!\d)/g, (m: string, cc?: string) => (cc ? 'plus nine one ' : '') + spell(m.replace(/^\+91/, '')));
+  t = t.replace(/(?<!\d)(\d{1,2})[/-](\d{1,2})[/-](\d{4})(?!\d)/g, (m: string, d: string, mo: string, y: string) => dateEn(Number(d), Number(mo), Number(y)) ?? m);
+  t = t.replace(new RegExp(String.raw`(?<!\d)(\d{1,2})(?:st|nd|rd|th)?\s(${MONTHS.join('|')})(?:\s(\d{4}))?(?!\d)`, 'g'),
+    (m: string, d: string, mo: string, y?: string) => dateEn(Number(d), MONTHS.indexOf(mo) + 1, y ? Number(y) : undefined) ?? m);
   t = t.replace(/₹\s?([\d,]+)/g, (_, a: string) => numberToWordsEn(num(a)) + ' rupees');
   t = t.replace(/\b(\d{1,2}):(\d{2})\s?(AM|PM|am|pm)\b/g, (_, h: string, m: string, ap: string) => spokenTime(h, m, ap));
+  t = t.replace(/(\d+)\.(\d+)\s?%/g, (_, a: string, b: string) => numberToWordsEn(Number(a)) + ' point ' + spell(b) + ' percent');
   t = t.replace(/(\d+)\s?%/g, '$1 percent');
+  t = t.replace(/(?<![\d,])(\d+)\.(\d+)(?!\d)/g, (_, a: string, b: string) => numberToWordsEn(Number(a)) + ' point ' + spell(b));
   t = t.replace(/\b\d[\d,]*\b/g, m => numberToWordsEn(num(m)));
   t = t.replace(/\bMr\.(?=\s)/g, 'Mister');
   t = t.replace(/\bMrs\.(?=\s)/g, 'Missus');
