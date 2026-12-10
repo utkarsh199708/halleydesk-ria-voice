@@ -169,9 +169,11 @@ export class CallSession {
           }
         });
         // a real failure also arrives through onGap; a rejection from a replaced connection must not stick
-        void this.realtime.ready.catch((e: unknown) => {
-          this.log.warn({ callId: this.o.callId, err: errorText(e) }, 'realtime speech recognition is unavailable; utterances will use REST');
-        });
+        void this.realtime.ready.then(
+          () => this.log.info({ callId: this.o.callId, atMs: Math.round(this.sinceAnswer() * 1000) }, 'realtime speech recognition connection open'),
+          (e: unknown) => {
+            this.log.warn({ callId: this.o.callId, err: errorText(e) }, 'realtime speech recognition is unavailable; utterances will use REST');
+          });
       } catch (e) {
         this.log.warn({ callId: this.o.callId, err: errorText(e) }, 'realtime speech recognition could not start; utterances will use REST');
       }
@@ -302,6 +304,7 @@ export class CallSession {
       }
       const r = await this.ender.race(this.player.play(audio, this.o.stream.format));
       if (r.kind === 'interrupted') {
+        this.emit('barge_in', { key: line.key, playedMs: r.playedMs, at: this.sinceAnswer() });
         const base = resumingThisLine ? resume.byteOffset : 0;
         const frameBytes = Math.max(1, bytesForMs(this.o.frameMs, this.o.stream.format));
         const byteOffset = Math.min(fullAudio.length, Math.floor((base + bytesForMs(r.playedMs, this.o.stream.format)) / frameBytes) * frameBytes);
@@ -323,6 +326,7 @@ export class CallSession {
         this.markUnplayed(slots, i + 1);
         break;
       }
+      this.emit('audio_played', { key: line.key, at: this.sinceAnswer() });
       playedEnglish.push(english[i] ?? line.text);
       if (resumingThisLine) {
         if (slot !== undefined) this.cutShort.delete(slot);
@@ -528,6 +532,7 @@ export class CallSession {
     // a provider may return only one of the two renderings: either is enough to understand
     const words = heard.text.trim() ? heard.text : heard.english.trim() ? heard.english : '';
     let nlu: NluResult | null = null;
+    const nluStartedAt = this.clock.now();
     if (words) {
       nlu = await this.ender.race(this.within(this.o.nlu.classify({
         heard, options: turn.expect, lang: this.d.lang, lastLineEnglish: this.turnEnglish,
@@ -544,6 +549,7 @@ export class CallSession {
       text: heard.text, english: heard.english, lang: heard.lang ?? null, at: this.lastHeardSec,
       intent: confident ? option!.id : null, label: confident ? option!.label : null,
       confidence: nlu?.confidence ?? 0, source: nlu?.source ?? null,
+      nluMs: words ? Math.max(0, this.clock.now() - nluStartedAt) : 0,
       transcriptConfidence: transcriptConfidence ?? null,
       languageConfidence: heard.languageConfidence ?? heard.confidence ?? null,
       ...(heard.wordConfidence ? { wordConfidence: heard.wordConfidence } : {}),
@@ -981,7 +987,7 @@ export class CallSession {
     }
   }
 
-  private emit(type: 'line' | 'heard' | 'partial' | 'speech_start' | 'speech_end' | 'stt_final' | 'state', data: Record<string, unknown>): void {
+  private emit(type: 'line' | 'heard' | 'partial' | 'speech_start' | 'speech_end' | 'stt_final' | 'barge_in' | 'audio_played' | 'state', data: Record<string, unknown>): void {
     try { this.o.onEvent?.(type, data); } catch (e) { this.log.warn({ callId: this.o.callId, err: errorText(e) }, 'event listener failed'); }
   }
 
