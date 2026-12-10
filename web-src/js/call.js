@@ -224,6 +224,7 @@ function lcPaint() {
       '<div class="cl-field cl-f-lang"><span class="cl-lbl" id="clLangLbl">Call language</span><div class="seg" role="group" aria-labelledby="clLangLbl">' + langs.map(l => '<button type="button" data-lang="' + esc(l.code) + '" lang="' + esc(l.code) + '" aria-pressed="' + (lang === l.code) + '"' + (active ? ' disabled' : '') + (liveLangApproved(l.code) ? '' : ' title="Script not approved" aria-label="' + esc(l.name + ', script not approved') + '"') + '>' + esc(l.nativeName) + '</button>').join('') + '</div></div>' +
       (sim ? '<div class="cl-field cl-f-play"><label class="lv-toggle"><input type="checkbox" id="clPlay"' + (S.ui.playCustomer ? ' checked' : '') + (active ? ' disabled' : '') + '> Play the customer yourself</label></div>' : '') +
       RV.toggleHtml(c ? c.lang : lang) +
+      (typeof RV.devicesHtml === 'function' ? RV.devicesHtml() : '') +
     '</div>' + (block && !active ? liveCallBlockNote().replace('<p class="lv-block"', '<p class="lv-block" id="clBlock"') : !active ? liveUnapprovedNote() : '') + lcListHtml() + '<div id="lcInvite">' + lcInviteHtml() + '</div>' +
     '<div class="cl-grid">' +
       '<section class="card cl-call is-' + st + '" id="clCall" aria-label="Call">' +

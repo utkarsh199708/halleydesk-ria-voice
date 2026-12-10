@@ -7,15 +7,13 @@ import type { AppConfig } from '../contracts.js';
 export interface BrowserCallPolicy {
   /** where browsers reach LiveKit (ws://, wss://, http:// or https://); its address is added to connect-src */
   livekitUrl?: string;
-  /** the page may ask for the microphone (a person takes the AI call in their own browser) */
-  microphone?: boolean;
 }
 
 /** the browser-call allowances for this configuration: only when calls go to a browser over LiveKit */
 export function browserCallPolicy(config: AppConfig): BrowserCallPolicy {
   const v = config.voice;
   if (v.mode !== 'native' || v.carrier !== 'livekit' || !v.livekit || v.livekit.mode !== 'browser') return {};
-  return { livekitUrl: v.livekit.publicUrl, microphone: true };
+  return { livekitUrl: v.livekit.publicUrl };
 }
 
 /* LiveKit's client opens a WebSocket for signalling and, when that fails, asks the same server over http(s) why;
@@ -66,8 +64,9 @@ export function securityHeaders(https: boolean, o: HeaderOptions = {}): Record<s
     'referrer-policy': 'no-referrer',
     'cross-origin-opener-policy': 'same-origin',
     'cross-origin-resource-policy': 'same-origin',
-    // the microphone only for this site's own pages, and only when a person takes calls in the browser
-    'permissions-policy': 'camera=(), microphone=' + (o.microphone ? '(self)' : '()') + ', geolocation=(), payment=(), usb=()',
+    // the microphone for this site's own pages only, on every server: the call screen's microphone check needs it,
+    // and so does a call taken in the browser
+    'permissions-policy': 'camera=(), microphone=(self), geolocation=(), payment=(), usb=()',
     ...(https ? { 'strict-transport-security': 'max-age=31536000; includeSubDomains' } : {}),
   };
 }

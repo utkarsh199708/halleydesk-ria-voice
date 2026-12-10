@@ -55,8 +55,8 @@ export async function createApp(given: AppDeps): Promise<FastifyInstance> {
   const sharedSignIn = deps.hd ? (deps.hd.sso.only ? 'only' : 'on') : undefined;
   const now = deps.now ?? (() => new Date());
   const https = config.publicUrl.startsWith('https:');
-  /* calls taken in the browser over LiveKit open the CSP to that server and the microphone; with the shared sign-in on,
-     "Sign out" in the top bar leads on to the identity service (form-action) */
+  /* calls taken in the browser over LiveKit open the CSP to that server; with the shared sign-in on, "Sign out" in the
+     top bar leads on to the identity service (form-action) */
   const headers = securityHeaders(https, { ...browserCallPolicy(config), ...(deps.hd ? { formAction: [deps.hd.sso.issuerOrigin] } : {}) });
   const origins = allowedOrigins(config.publicUrl, config.env, config.port);
   const cookieName = sessionCookieName(config.publicUrl);

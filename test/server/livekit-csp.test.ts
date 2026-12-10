@@ -1,6 +1,6 @@
 /* The page's Content-Security-Policy and Permissions-Policy when calls are taken in the browser over LiveKit:
-   the LiveKit address (and only it) is added to connect-src, the microphone is allowed for this site only, and
-   everything else stays as strict as without LiveKit. */
+   the LiveKit address (and only it) is added to connect-src, the microphone stays allowed for this site only (as on
+   every server, for the call screen's microphone check), and everything else stays as strict as without LiveKit. */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { createAuth } from '../../src/server/auth/index.js';
@@ -40,7 +40,7 @@ describe('the LiveKit address in the Content-Security-Policy', () => {
 
   it('puts it in connect-src only, and leaves every other directive as it was', () => {
     const plain = contentSecurityPolicy(true);
-    const lk = contentSecurityPolicy(true, { livekitUrl: 'wss://lk.example.in', microphone: true });
+    const lk = contentSecurityPolicy(true, { livekitUrl: 'wss://lk.example.in' });
     expect(directive(lk, 'connect-src')).toBe("connect-src 'self' wss://lk.example.in https://lk.example.in");
     expect(directive(plain, 'connect-src')).toBe("connect-src 'self'");
     const others = (csp: string) => csp.split('; ').filter((d) => !d.startsWith('connect-src '));
@@ -49,10 +49,11 @@ describe('the LiveKit address in the Content-Security-Policy', () => {
     expect(directive(lk, 'worker-src')).toBe("worker-src 'self'");
   });
 
-  it('allows the microphone for this site only when calls are taken in the browser', () => {
-    expect(securityHeaders(false)['permissions-policy']).toContain('microphone=()');
-    const lk = securityHeaders(false, { livekitUrl: 'ws://127.0.0.1:7880', microphone: true });
-    expect(lk['permissions-policy']).toContain('microphone=(self)');
+  it('allows the microphone for this site only, with or without calls taken in the browser, and never the camera', () => {
+    // every server: the call screen's microphone check (RR-228) asks for it there
+    expect(securityHeaders(false)['permissions-policy']).toContain('microphone=(self)');
+    const lk = securityHeaders(false, { livekitUrl: 'ws://127.0.0.1:7880' });
+    expect(lk['permissions-policy']).toBe(securityHeaders(false)['permissions-policy']);
     expect(lk['permissions-policy']).toContain('camera=()');
   });
 
@@ -60,7 +61,7 @@ describe('the LiveKit address in the Content-Security-Policy', () => {
     expect(browserCallPolicy(testConfig())).toEqual({});
     expect(browserCallPolicy(testConfig({ voice: livekitVoice('sip') }))).toEqual({});
     expect(browserCallPolicy(testConfig({ voice: { ...livekitVoice('browser'), mode: 'simulated' } }))).toEqual({});
-    expect(browserCallPolicy(testConfig({ voice: livekitVoice('browser') }))).toEqual({ livekitUrl: 'wss://lk.example.in', microphone: true });
+    expect(browserCallPolicy(testConfig({ voice: livekitVoice('browser') }))).toEqual({ livekitUrl: 'wss://lk.example.in' });
   });
 });
 
