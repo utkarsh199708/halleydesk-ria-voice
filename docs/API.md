@@ -68,6 +68,14 @@ Anyone. Ends the session and clears the cookie. Reply `{ ok: true }`.
 ### `GET /api/me`
 Signed in. Reply `{ ok, user }` as above.
 
+### Signing in with Halley Desk (off by default)
+`GET /auth/hd/login`, `GET /auth/hd/callback`, `POST /auth/hd/backchannel-logout` and
+`GET /auth/hd/logout` exist only with `HD_SSO=on`; otherwise they answer `404`. While it is
+on, replies under `/api/` carry the header `x-hd-sign-in: on` (or `only`), the `user` of a
+session that came through Halley Desk has `"sso": true`, and with `HD_SSO_ONLY=on`
+`POST /api/login` answers `403` with the code `shared_sign_in_only`. Everything else is in
+`docs/halley-desk-sign-in.md`.
+
 ### `POST /api/password`
 Signed in. Body `{ "current": string, "next": string }`. The new password needs at least 10
 characters, may not be one character repeated or the email address. Other sessions of the
@@ -298,7 +306,8 @@ section 6 and section 7.
 | `POST /api/payments/confirmations` | Administrator | The insurer's confirmations file: CSV body (`Content-Type: text/csv`) or `{ "csv": "..." }`, up to 5,000 rows. Reply `{ ok, result: { rows, confirmed, already, rejected, rejectsCsv } }`. |
 | `POST /api/live/stop` | Signed in, customers they may see | `{ "callId": "..." }`: `calls.stop` as the person, then the voice runtime ends the call. The call is recorded as `stopped_by_team` ("Stopped by your team", policy status "Call stopped"), with the person's name in its summary and its own Activity entry; it is never counted as the customer hanging up. An outcome the call reached before the stop stands. |
 | `GET /api/live/<callId>` | Signed in, customers they may see; simulated calls only | The call a person plays: `{ ok, view }` with Ria's last lines (`say`), the answers to choose from (`expect`), `ended`, `outcome` and the transcript. |
-| `POST /api/live/reply` | Signed in, customers they may see; simulated calls only | `{ callId, reply }` with an id from `expect` (and `slotIndex`, `quoteIndex`, `time` or `text` when it carries one; `time` is `18:30`, a full time, or the customer's own words such as `tomorrow after six`, read by the same understanding layer as a real call), or `{ callId, action: "silence" \| "unclear" \| "hangup" \| "voicemail" }`, or `{ callId, lang }`. Answers with the new view. |
+| `POST /api/live/reply` | Signed in, customers they may see; simulated calls only | `{ callId, reply }` with an id from `expect` (and `slotIndex`, `quoteIndex`, `time` or `text` when it carries one; `time` is `18:30`, a full time, or the customer's own words such as `tomorrow after six`, read by the same understanding layer as a real call), or `{ callId, action: "silence" \| "unclear" \| "hangup" \| "voicemail" }` (with `text` for what the customer said, typed instead of spoken), or `{ callId, lang }`. Answers with the new view. |
+| `GET /api/calls/<callId>/recording` | Signed in, customers they may see | The mixed WAV the server kept for the call (`audio/wav`, downloaded as `call-<callId>.wav`), for replay and download on the Live call screen. `404` when the call has no recording (recording off, or the file aged out); every download is written to the Activity log. |
 | `/voice/<carrier>/...` | The carrier (public) | Every method, and WebSocket upgrades for the call audio, passed to the voice runtime when `VOICE_MODE=native`; otherwise `404`. Status callbacks are checked by the carrier's signature, or, for Exotel (which does not sign), by a secret in the address. See docs/TELEPHONY.md. |
 
 ## Health

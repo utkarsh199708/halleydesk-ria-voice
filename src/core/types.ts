@@ -103,6 +103,18 @@ export interface MoneyRules {
   /** monthly pilot fee in rupees */
   pilotFee?: number | null;
 }
+/** The fact sheet: what Ria may claim about the broker (RR-217). Edited on the
+    Rules screen by an administrator; empty until someone fills it in. */
+export interface Facts {
+  /** the company as Ria names it, e.g. licence and line of business */
+  company: string;
+  /** which plans and insurers are offered */
+  plans: string;
+  /** offer terms: prices, discounts, payment by link only */
+  offerTerms: string;
+  /** what Ria must never promise */
+  neverPromise: string;
+}
 export interface Rules {
   brokerName: string;
   /** Ria's name as written on screens */
@@ -128,8 +140,13 @@ export interface Rules {
   handoverWaitSecs: number;
   /** share of the list in the comparison group (0 to 100) */
   holdoutPct: number;
+  /** Outcome events only (HD_EVENTS=on): when an administrator first chose the share (India time). From then on the
+      share is final for every policy loaded, even at 0%. Never written with outcome events off. */
+  holdoutSetAt?: string | null;
   /** the broker's own figures; empty until someone enters them */
   money: MoneyRules;
+  /** the fact sheet; empty until an administrator fills it in on the Rules screen */
+  facts: Facts;
   /** which languages Ria may speak. With `requireApproval`, a language is used on a call or in a message only while
       its script is approved at the current version (Script screen); a missing value counts as true. */
   languages: { enabled: LangCode[]; default: LangCode; requireApproval?: boolean };
@@ -170,6 +187,7 @@ export function defaultRules(): Rules {
     handoverWaitSecs: 60,
     holdoutPct: 0,
     money: {},
+    facts: { company: '', plans: '', offerTerms: '', neverPromise: '' },
     languages: { enabled: ['en', 'ta'], default: 'en', requireApproval: false },
     callingPaused: false,
     callingPausedReason: '',
@@ -294,6 +312,11 @@ export interface Policy {
   links: PaymentLink[];
   /** in the comparison group */
   holdout: boolean;
+  /** Outcome events only (HD_EVENTS=on): this renewal's group as reported to Halley Desk. `group` is null while the
+      assignment waits to become final: until an administrator first chooses the comparison group's share, or Ria
+      first starts a call to the customer (calls/holdout.ts). Once set it stays for this end date, whatever the share
+      becomes. Never written with outcome events off. */
+  assignment?: { endDate: string; group: 'ria' | 'holdout' | null };
   counted: { reached: boolean; positive: boolean; link: boolean };
 }
 
@@ -461,12 +484,16 @@ export interface CallResult {
   identityConfirmed: boolean;
   /** the alternative quote the customer chose */
   quote: Quote | null;
+  /** true after the customer confirms the read-back of a selected alternative quote */
+  quoteConfirmed?: boolean;
   /** premium agreed on the call (renewal or chosen quote) */
   agreedPremium: number | null;
   /** insurer key of the agreed premium */
   agreedInsurer: string | null;
   /** callback or retry time agreed */
   slot: CallbackSlot | null;
+  /** true only after the customer confirms the callback time Ria read back */
+  slotConfirmed?: boolean;
   /** channel for the payment link */
   channel: Channel | null;
   doNotCall: boolean;

@@ -33,7 +33,14 @@ export interface Heard {
   english: string;
   /** detected language, when the provider reports it */
   lang?: LangCode;
+  /** confidence in the transcript text; separate from the provider's language identification score */
+  transcriptConfidence?: number;
+  /** confidence that the detected language is correct */
+  languageConfidence?: number;
+  /** legacy language confidence alias retained for existing providers */
   confidence?: number;
+  /** optional per-token recognition confidence for the live transcript; providers may omit it */
+  wordConfidence?: Array<{ text: string; confidence?: number }>;
   /** seconds of audio sent for this utterance (what is billed) */
   audioSec: number;
   ms: number;
@@ -41,7 +48,40 @@ export interface Heard {
 export interface SpeechToText {
   readonly name: string;
   /** one complete utterance in, words out. The session cuts utterances with its own voice-activity detection. */
-  transcribe(audio: Buffer, format: AudioFormat, opts: { langHint?: LangCode }): Promise<Heard>;
+  transcribe(audio: Buffer, format: AudioFormat, opts: { langHint?: LangCode; keyterms?: string[] }): Promise<Heard>;
+}
+
+/** A call-scoped recognizer which accepts short audio chunks and yields partial and phrase-final text. */
+export interface SpeechRecognitionStream {
+  /** Resolves when the provider is ready, or rejects when the initial connection fails. */
+  readonly ready: Promise<void>;
+  /** Cumulative seconds billed to this stream, across all recognition modes. */
+  readonly audioSecSent: number;
+  sendAudio(frame: Buffer): void;
+  /** send the final sub-100 ms chunk after local VAD has found the utterance boundary */
+  flushAudio(): void;
+  /** The next completed phrase, or null if no final arrived before the deadline. */
+  nextFinal(timeoutMs: number): Promise<Heard | null>;
+  onPartial(cb: (partial: { text: string; lang?: LangCode; atMs: number; speechStartedAtMs: number }) => void): void;
+  onProgress(cb: (event: SpeechStreamProgress) => void): void;
+  onGap(cb: (gapMs: number) => void): void;
+  setLanguage?(lang: LangCode): void;
+  /** Forget finals not yet read; they belong to a turn that is over. The connection stays. */
+  discard?(): void;
+  /** Drop out-of-date results and establish a fresh connection for the next phrase. */
+  restart(): void;
+  close(): void;
+}
+
+/** Timing markers from server VAD and transcription, measured on the provider connection's monotonic clock. */
+export type SpeechStreamProgress =
+  | { type: 'speech_start' | 'speech_end'; atMs: number; speechStartedAtMs: number }
+  | { type: 'partial'; atMs: number; speechStartedAtMs: number; text: string; lang?: LangCode }
+  | { type: 'final'; atMs: number; speechStartedAtMs: number; heard: Heard };
+
+/** Optional streaming extension; REST-only providers continue to use transcribe(). */
+export interface StreamingSpeechToText extends SpeechToText {
+  openStream(format: AudioFormat, opts: { langHint?: LangCode; keyterms?: string[] }): SpeechRecognitionStream;
 }
 
 /* ---------- Voice (text to speech) ---------- */

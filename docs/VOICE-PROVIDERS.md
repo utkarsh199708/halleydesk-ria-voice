@@ -47,7 +47,7 @@ All three: the key is passed in by the server (nothing in `src/voice` reads the 
 - That `speech_sample_rate: 8000` with `output_audio_codec: "wav"` returns 8 kHz 16-bit PCM WAV. The code reads whatever WAV comes back (any rate, PCM or mu-law, unknown data length) and converts, so a different rate costs a resample, not a failure.
 - What `output_audio_codec: "mulaw"` returns (raw bytes or a WAV container). Not used for that reason; WAV is the measured shape. Sarvam's IVR guide recommends mu-law at 8 kHz for phone legs, so switching later would save one local conversion.
 - How characters are counted for billing (code points or UTF-16 units; they differ for some scripts). `Synthesized.chars` counts code points.
-- Latency. Nothing was measured at phone quality here (no key in this workspace). The demo's recording run (193 English lines, Bulbul v3, 24 kHz, one at a time with a 0.25 s pause) took 661 s, about 3.2 s a line including the pause; that is an upper figure for long lines, not a phone-call measurement. Sarvam's IVR guide quotes about 70 ms processing for streaming speech to text. `tools/voice-smoke.ts` prints the time of each call.
+- Streaming STT latency at phone quality. First partial within 300 ms and final p50 under 250 ms are targets only; no representative phone clips or live credentials were available to measure them. The earlier demo recording run (193 English lines, Bulbul v3, 24 kHz, one at a time with a 0.25 s pause) took 661 s, about 3.2 s a line including the pause; this is not a phone-call measurement. `tools/voice-smoke.ts` prints per-request time but does not calculate streaming percentiles.
 - How well Saaras detects the language of very short replies ("aama", "haan") with `language_code=unknown`. If detection is poor, set `language: 'hint'` on `SarvamSpeechToText` (sends the call's language; Ria then follows a switch only when asked by name).
 - Whether Hindi and the other languages read `[[d:2291]]` (sent as "2 2 9 1"), `₹16,600` and clock times correctly with `enable_preprocessing`. English and Tamil are spelled out here (section 4); every other language needs a `tools/voice-verify.ts` pass first.
 
@@ -65,12 +65,13 @@ Every language: phoneme links (`[Priya](/pɹˈijə/)`, read aloud as words on 22
 
 ## 5. Choices made and why
 
-- Speech to text output `both` by default: one `translate` request (English for understanding, and the detected language) plus one `transcribe` request in parallel (the customer's own words for the transcript). It bills the utterance twice (about Rs 0.016 for a two-second reply) and adds no wait. `output: 'english'` halves the cost and shows English in the transcript. On an English call only one request is sent. `Heard.audioSec` reports the seconds billed, so a doubled request is counted twice.
-- Phone audio is sent as 8 kHz WAV (Saaras is tuned for 8 kHz; 16 kHz is an option, `uploadRate`).
+- Native calls use Sarvam's realtime WebSocket, `stream_type=fast`, 100 ms audio chunks and server VAD. Customer audio is sent only while Ria is listening. Each phrase final is joined from an English translation stream and a transcript stream when `output: 'both'`; English calls use one stream. Hindi transcript finals use `mode=translit` for Roman Hinglish. Interim Hindi text is mechanically romanized for display, then replaced by Sarvam's final transliteration.
+- A disconnected or late realtime stream is logged per call. The current utterance is sent through the REST path, then realtime STT reconnects for the next phrase. No late partial or final is reused across that gap.
+- Each call passes a bounded keyterm list of fixed domain words only: the broker's name, Ria's names and the insurers the broker works with (capped at 50 terms of 64 characters). No customer data is included, because the realtime endpoint takes keyterms in its WebSocket query string. The lead's name is therefore not boosted.
+- REST fallback audio is sent as 8 kHz WAV (Saaras is tuned for 8 kHz; 16 kHz is an option, `uploadRate`). `Heard.audioSec` reports the seconds billed, including each active recognition stream.
 - Voice audio is asked for at the rate the caller needs (8 kHz for a phone line) as WAV and converted to mu-law locally.
 - One voice for every language: Ishita on `bulbul:v3`, pace 1.0, provider default temperature. Per-language overrides are configuration; `voiceId(lang)` includes model, speaker, pace, preprocessing and language, so a change re-synthesizes instead of serving old audio.
 - Language model: `sarvam-105b-conversations`, temperature 0, 80 tokens, used only when the rules are unsure (section 6).
-- REST, not streaming, in version 1: an utterance is cut by the session's own voice-activity detector and sent whole. Streaming would save roughly one round trip per turn and is the next step if turn latency on real calls is too long.
 
 ## 6. Understanding (`createNlu`)
 

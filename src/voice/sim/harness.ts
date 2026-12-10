@@ -42,6 +42,8 @@ export function loopbackRig(o: RigOptions) {
     },
     callerId: '1600123456', maxConcurrentCalls: 3, transferTo: '+911140000000',
     ...o.runtime,
+    // the loopback caller is synthetic tones, which a speech model rightly ignores
+    session: { vadBackend: 'energy', ...o.runtime?.session },
   });
   const reports: CallReport[] = [];
   const events: VoiceEvent[] = [];

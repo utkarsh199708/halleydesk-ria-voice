@@ -10,7 +10,7 @@ describe('configuration', () => {
   it('starts a development server with a data key and nothing else', () => {
     const c = loadConfig({ DATA_KEY: KEY });
     expect(c).toMatchObject({ env: 'development', port: 8080, publicUrl: 'http://localhost:8080', dataDir: './data', demo: false });
-    expect(c.voice).toMatchObject({ mode: 'simulated', ttsModel: 'bulbul:v3', ttsSpeaker: 'ishita', maxConcurrentCalls: 2 });
+    expect(c.voice).toMatchObject({ mode: 'simulated', ttsModel: 'bulbul:v3', ttsSpeaker: 'ishita', maxConcurrentCalls: 3 });
     expect(c.messaging).toEqual({ whatsapp: 'log', sms: 'log', meta: undefined, smsHttp: undefined });
   });
 
@@ -59,6 +59,13 @@ describe('configuration', () => {
     expect(r.config.voice.carrierAccount).toEqual({ sid: 'AC1', authToken: 'tok' });
     expect(typeof r.trustProxy).toBe('function');
     expect(loadConfigWithNotes({ DATA_KEY: KEY, TRUST_PROXY: '10.0.0.1, 10.0.0.2' }).trustProxy).toEqual(['10.0.0.1', '10.0.0.2']);
+  });
+
+  it('reminds the operator about the vendor-training opt-out in native mode (RR-219)', () => {
+    const sim = loadConfigWithNotes({ DATA_KEY: KEY });
+    expect(sim.notes.join(' ')).not.toMatch(/Vendor training/);
+    const native = loadConfigWithNotes({ DATA_KEY: KEY, VOICE_MODE: 'native', CARRIER: 'loopback', SARVAM_API_KEY: 'sk-test' });
+    expect(native.notes.join(' ')).toMatch(/Vendor training: audio and text sent to Sarvam may be kept under their policies/);
   });
 
   it('has no default for any secret', () => {

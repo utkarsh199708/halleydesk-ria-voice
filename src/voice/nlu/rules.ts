@@ -4,7 +4,7 @@
 import type { IntentData, IntentOption, NluInput } from '../contracts.js';
 import { tokenize, weight, type Tokens } from './normalize.js';
 import { DEFAULT_OVERRIDE_IDS, detectOverride, optionForOverride, overrideOfOption, type OverrideKind } from './overrides.js';
-import { parseAmounts, parseLanguage, parseOrdinal, parsePriceChoice, parseTime, resolveTime, timeFit, type TimeRef } from './values.js';
+import { CORRECTION, parseAmounts, parseLanguage, parseOrdinal, parsePriceChoice, parseTime, resolveTime, timeFit, type TimeRef } from './values.js';
 
 export type Polarity = 'yes' | 'no' | null;
 
@@ -116,12 +116,20 @@ export function classifyByRules(input: NluInput, overrideIds: Record<OverrideKin
   const u = clause === english ? whole : tokenize(clause, native);
   const pol = polarityOf(whole.tokens);
   const pure = u.tokens.every(t => POLARITY.has(t) || t === '#not' || t === '#thanks');
-  const heardTime = parseTime(clause) ?? parseTime(english);
+  const heardTime = parseTime(clause) ?? parseTime(english) ?? parseTime(native);
   const ordinal = parseOrdinal(english);
   const priceChoice = parsePriceChoice(english);
   const lang = parseLanguage(english, native);
   const lastLine = input.lastLineEnglish ?? '';
   const profiles = input.options.map(o => profile(o, overrideIds));
+  const englishCorrection = CORRECTION.exec(english);
+  const nativeCorrection = englishCorrection ? null : CORRECTION.exec(native);
+  const correctionTail = englishCorrection
+    ? english.slice(englishCorrection.index + englishCorrection[0].length)
+    : nativeCorrection ? native.slice(nativeCorrection.index + nativeCorrection[0].length) : '';
+  const correctedTime = englishCorrection ? parseTime(correctionTail) : nativeCorrection ? parseTime(correctionTail) : undefined;
+  const correctsReadbackTime = profiles.some(p => p.option.id === 'right') && !!correctedTime
+    && (correctedTime.hour !== undefined || !!correctedTime.part) && !/\bnot\b/i.test(correctionTail);
   const timeGroup = profiles.filter(p => p.time);
   const quoteGroup = profiles.filter(p => p.amount !== undefined || p.position !== undefined);
   // quotes read out in the last line give the positions their amounts when the options do not
@@ -147,6 +155,12 @@ export function classifyByRules(input: NluInput, overrideIds: Record<OverrideKin
     if (!p.override && pol && p.polarity) {
       if (p.polarity === pol) score = pure ? Math.max(score, 0.75) : score + 0.15;
       else score -= 0.35;
+    }
+    // At the callback read-back step, “no, tomorrow at six” replaces the proposed time.
+    // A plain “no” has no time data and keeps the script's existing re-ask behavior.
+    if (p.option.id === 'no' && correctsReadbackTime) {
+      const corrected = resolveTime(correctedTime!, now);
+      if (corrected) { data.time = corrected; score = Math.max(score, 0.9); }
     }
     if (p.time && heardTime) {
       const fit = timeFit(heardTime, p.time);
