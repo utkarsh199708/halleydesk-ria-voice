@@ -85,7 +85,11 @@ export interface StreamingSpeechToText extends SpeechToText {
 }
 
 /* ---------- Voice (text to speech) ---------- */
-export interface SynthRequest { text: string; lang: LangCode; format: AudioFormat }
+export interface SynthRequest {
+  text: string; lang: LangCode; format: AudioFormat;
+  /** speaking-rate multiplier for this request only (RR-277); absent: the voice's configured pace */
+  pace?: number;
+}
 export interface Synthesized { audio: Buffer; format: AudioFormat; chars: number; ms: number }
 export interface TextToSpeech {
   readonly name: string;

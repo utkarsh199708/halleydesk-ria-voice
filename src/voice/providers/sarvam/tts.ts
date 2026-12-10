@@ -113,7 +113,10 @@ export class SarvamVoice implements TextToSpeech {
     if (!text) throw new RangeError('no text to speak');
     const t0 = performance.now();
     const pieces: Buffer[] = [];
-    for (const part of splitForRequest(text)) pieces.push(await this.one(key, part, req.lang, s, req.format));
+    // a per-request pace (RR-277) multiplies the configured pace and stays in the provider's range
+    const pace = req.pace === undefined ? s.pace : Math.min(2, Math.max(0.5, s.pace * req.pace));
+    const used = pace === s.pace ? s : { ...s, pace };
+    for (const part of splitForRequest(text)) pieces.push(await this.one(key, part, req.lang, used, req.format));
     return { audio: Buffer.concat(pieces), format: req.format, chars: [...text].length, ms: Math.round(performance.now() - t0) };
   }
 
