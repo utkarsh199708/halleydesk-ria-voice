@@ -9,6 +9,7 @@ import { normalizePcm16 } from '../../audio/pcm.js';
 import { mulawToPcm16 } from '../../audio/mulaw.js';
 import { readWav, WavError } from '../../audio/wav.js';
 import { ProviderError, requestWithRetry } from '../http.js';
+import { warmHttp } from '../warm.js';
 import { baseUrl, requireKey, type SarvamCommon } from './config.js';
 import { base, SARVAM_TTS_LANGS, toSarvamCode } from './languages.js';
 
@@ -75,6 +76,9 @@ export function splitForRequest(text: string, max = MAX_CHARS): string[] {
 export class SarvamVoice implements TextToSpeech {
   readonly name = 'sarvam-bulbul';
   private readonly settings = new Map<string, SarvamVoiceSettings>();
+
+  /** open the connection before the first line is asked for (RR-287) */
+  warm(): Promise<void> { return warmHttp(baseUrl(this.o), this.o.fetch); }
 
   constructor(private readonly o: SarvamVoiceOptions = {}) {
     for (const lang of SARVAM_TTS_LANGS) {

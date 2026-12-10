@@ -13,6 +13,7 @@ import { convertAudio } from '../../audio/convert.js';
 import { durationMs } from '../../audio/frames.js';
 import { writeWav } from '../../audio/wav.js';
 import { ProviderError, requestWithRetry } from '../http.js';
+import { warmHttp } from '../warm.js';
 import { baseUrl, requireKey, type SarvamCommon } from './config.js';
 import { base, fromSarvamCode, SARVAM_STT_LANGS, toSarvamCode } from './languages.js';
 import { SarvamRealtimeSpeechStream } from './realtime-stt.js';
@@ -56,6 +57,9 @@ export class SarvamSpeechToText implements StreamingSpeechToText {
   }
 
   get configured(): boolean { return !!(this.o.apiKey ?? '').trim(); }
+
+  /** open the connection before the first utterance (RR-287) */
+  warm(): Promise<void> { return warmHttp(baseUrl(this.o), this.o.fetch); }
 
   supports(lang: LangCode): boolean { return SARVAM_STT_LANGS.includes(base(lang)); }
 

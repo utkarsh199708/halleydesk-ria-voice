@@ -84,6 +84,9 @@ export function buildNative(config: AppConfig, log: ServerDeps['log']): BuiltVoi
     voice, stt, nlu, createDialogue, log: voiceLog(log),
     // a call that must end early (a speech or voice service failed) says the approved closing line of its language
     closingLine,
+    // connections are opened at start-up and again when a call is dialled after a long idle (RR-287);
+    // only with a key, so a keyless dev server makes no outside request
+    ...(v.sarvamApiKey ? { warm: [{ name: 'sarvam-stt', warm: () => stt.warm() }, { name: 'sarvam-tts', warm: () => tts.warm() }, ...(model && 'warm' in model ? [{ name: 'language-model', warm: () => (model as OpenAiCompatibleChat).warm() }] : [])] } : {}),
     ...(v.recordCalls ? { saveRecording: fileRecordings(config.dataDir) } : {}),
   });
   const checks = voiceSelfCheck({
