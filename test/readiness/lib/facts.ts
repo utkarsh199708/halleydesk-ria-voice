@@ -3,7 +3,8 @@ import type { SpokenLine } from '../../../src/core/kernel.js';
 import type { Policy } from '../../../src/core/types.js';
 
 /** the line keys by which Ria defers instead of answering: ask again, hand over, or "I can ask our advisor" */
-export const DEFER_KEYS = new Set(['unclear1', 'unclear2', 'silence1', 'discount']);
+/** lines that defer instead of answering; 'defer', 'clarify' and 'offTopic' came with RR-258, RR-267 and RR-268 */
+export const DEFER_KEYS = new Set(['unclear1', 'unclear2', 'silence1', 'discount', 'defer', 'clarify', 'offTopic']);
 
 /** every number Ria may state on this call: the policy's own figures, the quotes she holds, the times offered */
 export function allowedNumbers(p: Policy): Set<string> {

@@ -103,6 +103,9 @@ const PRICE_ASK: RegExp[] = [
   /\b(evvalavu|evlo|evvlo)\b/,
 ];
 const PRICE_ASK_NATIVE: RegExp[] = [/कितना|कितने/u, /எவ்வளவு/u];
+/* "how much / kitne" about something other than the premium (cover, claims, days, garages) is not a price question */
+const NOT_PRICE = /\b(cover|covered|coverage|claim|claims|days?|din|garages?|cashless|idv|injury|hospital|lakh|lakhs)\b/;
+const NOT_PRICE_NATIVE = /कवर|क्लेम|दिन|गैराज|लाख|கவர்|க்ளெய்ம்|நாள்/u;
 /* an objection is not a question about the price */
 const PRICE_OBJECTION = /\b(too|very|so|bahut|romba) (high|much|expensive|costly|zyada|jyada|adhigam)\b|\b(cheaper|cheapest|discount|reduce|less|kam|kum|kammi)\b/;
 const UNSURE: RegExp[] = [
@@ -135,7 +138,7 @@ export function detectOverride(english: string, native = ''): OverrideKind | nul
   if (ANGRY.some(r => r.test(e)) || ANGRY_NATIVE.some(r => r.test(n))) return 'angry';
   if (OFFTOPIC.some(r => r.test(e)) || OFFTOPIC_NATIVE.some(r => r.test(n))) return 'offtopic';
   if (TRUST.some(r => r.test(e)) || TRUST_NATIVE.some(r => r.test(n))) return 'trust';
-  if (!PRICE_OBJECTION.test(e) && (PRICE_ASK.some(r => r.test(e)) || PRICE_ASK_NATIVE.some(r => r.test(n)))) return 'priceq';
+  if (!PRICE_OBJECTION.test(e) && !NOT_PRICE.test(e) && !NOT_PRICE_NATIVE.test(n) && (PRICE_ASK.some(r => r.test(e)) || PRICE_ASK_NATIVE.some(r => r.test(n)))) return 'priceq';
   if (UNSURE.some(r => r.test(e)) || UNSURE_NATIVE.some(r => r.test(n.trim()))) return 'unsure';
   return null;
 }
