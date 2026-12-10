@@ -62,6 +62,7 @@ function lcHas(c, who, text) { return c.lines.slice(-8).some(l => l.who === who 
 function liveCallEvent(e) {
   if (!e || !e.callId) return;
   const c = lcCall(e.callId, e.policyNo), d = e.data || {};
+  if (typeof CC !== 'undefined') CC.onEvent(c, e.event, d); // the state indicator and mute follow what the server says
   switch (e.event) {
     case 'ringing': c.status = 'ringing'; c.stage = 'Ringing'; break;
     case 'answered': c.status = 'connected'; c.answered = Date.now(); c.stage = d.machine ? 'Voicemail' : 'Connected'; if (d.machine) c.voicemail = true; break;
@@ -188,14 +189,18 @@ async function lcReply(id, reply, btn, extra) {
   }
 }
 async function lcStop(id, btn) {
+  /* RR-224: End pressed again while the call is already ending asks nothing more */
+  const cur = LC.calls[id];
+  if (cur && cur.ending) return true;
   if (btn) btn.disabled = true;
   RV.stop();
+  if (cur) cur.ending = true;
   try {
     try { await api('POST', '/api/live/stop', { callId: id }); }
     catch (e) { if (e.status !== 404) throw e; await api('POST', '/api/cmd/calls.stop', { callId: id }); }
     const c = LC.calls[id]; if (c && lcActive(c)) { c.stage = 'Ending the call'; lcPaint(); }
     return true;
-  } catch (e) { liveShowError(btn, e.message); if (btn && btn.isConnected) btn.disabled = false; return false; }
+  } catch (e) { if (cur) cur.ending = false; liveShowError(btn, e.message); if (btn && btn.isConnected) btn.disabled = false; return false; }
 }
 
 /* ---------- drawing ---------- */
@@ -227,12 +232,14 @@ function lcPaint() {
     '</div>' + (block && !active ? liveCallBlockNote().replace('<p class="lv-block"', '<p class="lv-block" id="clBlock"') : !active ? liveUnapprovedNote() : '') + lcListHtml() + '<div id="lcInvite">' + lcInviteHtml() + '</div>' +
     '<div class="cl-grid">' +
       '<section class="card cl-call is-' + st + '" id="clCall" aria-label="Call">' +
+        /* RR-311/RR-312: Start, Mute, End, the call time, the microphone level and the agent state, at the top of the call */
+        (typeof CC !== 'undefined' ? CC.barHtml(c, { active, connected: st === 'connected', simulated: sim, startOff: noCallWord(p) || !!block || !liveLangApproved(lang), startDescribedBy: block && !active ? 'clBlock' : '' }) : '') +
         '<div class="cl-stage">' +
           '<div class="cl-top"><div class="cl-top-l"><span class="cl-status ' + (st === 'ringing' ? 'ringing' : st) + '" id="cstatus">' + (st === 'ended' ? 'Call ended' : st === 'connected' ? (c.voicemail ? 'Voicemail' : c.fromState && !c.lines.length ? 'In progress' : 'Connected') : st === 'ringing' ? (c.status === 'dialling' ? 'Dialling' : 'Ringing') : 'Ready to call') + '</span><span class="cl-stagetxt" id="cstage">' + esc(c ? c.stage : 'Not started') + '</span>' + lcRecBadge(c) + '</div>' +
             '<div class="cl-env">' + (CONFIG.callingPaused && CONFIG.callingPaused.on && !active ? '<span class="cl-env-w">All calling is stopped</span>' : '') + (!hoursOk && !active ? '<span class="cl-env-w" title="' + esc((S.rulesInfo && S.rulesInfo.hoursReason) || '') + '">Outside calling hours, ' + esc(clHours()) + '</span>' : '') + (sim ? '<span>Simulated: nobody is dialled</span>' : '') + '</div></div>' +
           '<div class="cl-mid"><div class="cl-who"><div class="cl-name">' + esc(p.name) + '</div>' +
             '<div class="cl-meta"><span class="mono" title="Number hidden">' + esc(p.phone) + '</span><span>' + esc(p.vehicle) + '</span><span class="mono">' + esc(p.reg) + '</span></div></div>' +
-            '<div class="cl-timer fig" id="ctimer" aria-label="Call time">' + lcTimer(c) + '</div></div>' +
+            (typeof CC !== 'undefined' ? '' : '<div class="cl-timer fig" id="ctimer" aria-label="Call time">' + lcTimer(c) + '</div>') + '</div>' +
           (c ? '' : lcIdleStage(p, lang)) +
           '<div class="cl-voice" aria-hidden="true"><div class="cl-wave' + (c && c.speakUntil > Date.now() && active ? ' on' : '') + '" id="wave">' + clWave(CL_BARS) + '</div>' +
             '<div class="cl-wavelbl"><span class="cl-wl-spk">' + esc(CONFIG.agentVoiceName) + ' is speaking</span><span class="cl-wl-other" id="clWaveLbl">' + (active && st === 'connected' && !(c.speakUntil > Date.now()) ? 'Listening' : '') + '</span></div></div>' +
@@ -247,9 +254,11 @@ function lcPaint() {
   if (c) c.painted = c.lines.length;
   lcRecMount();
   lcWave(c);
+  if (typeof CC !== 'undefined') CC.sync(c, active);
   clearInterval(LC.timer);
   if (active) LC.timer = setInterval(() => {
     const t = $('#ctimer'); const cc = LC.calls[LC.sel]; if (t && cc) t.textContent = lcTimer(cc); lcWave(cc);
+    if (typeof CC !== 'undefined') CC.paintAgent(cc);
     /* a call still waiting for a line after a few seconds says so */
     if (cc && cc.status === 'dialling' && !cc.lines.length && !cc.waitSaid && Date.now() - cc.started > 8000) { cc.waitSaid = true; const tr = $('#transcript'); if (tr) tr.innerHTML = lcTranscript(cc); }
   }, 500);
