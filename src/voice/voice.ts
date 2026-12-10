@@ -79,7 +79,8 @@ export function createVoice(o: VoiceOptions): VoiceFacade {
     stats.synthesizedChars += out.chars;
     o.logger?.debug?.({ line: line.key, lang: line.lang, chars: out.chars, ms: Math.round(now() - t0) }, 'line synthesized');
     try {
-      await o.cache.put(key, audio, { scope, lang: line.lang, chars: out.chars });
+      // the key is asked again: a voice that switched to its backup while synthesizing names the voice that spoke (RR-326)
+      await o.cache.put(audioKey(o.tts.voiceId(line.lang), line.lang, format, text), audio, { scope, lang: line.lang, chars: out.chars });
     } catch (e) {
       // the call goes on with the audio in hand; the next call pays for it again
       o.logger?.warn?.({ line: line.key, err: (e as Error).message }, 'audio cache write failed');

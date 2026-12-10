@@ -27,6 +27,8 @@ export interface AppConfig {
   dataKey?: string;
   /** demo mode: sample data, simulated calls, messages written to the log. Never dials. */
   demo: boolean;
+  /** RR-329: a customer list is refused when a full number is not in a fictional range (or already masked) */
+  demoDataOnly?: { phonePrefixes: string[] };
   /** demo mode only: the password of the sample team's accounts (DEMO_TEAM_PASSWORD) instead of a generated one */
   demoTeamPassword?: string;
   /** demo mode only: accounts made at start keep the passwords they were given, with no forced change
@@ -48,6 +50,10 @@ export interface AppConfig {
     ttsPace: number;
     /** optional OpenAI-compatible endpoint for understanding; defaults to the speech provider's chat model */
     llm?: { baseUrl: string; apiKey: string; model: string };
+    /** a second model used when `llm` fails (RR-326); needs `llm` */
+    llmBackup?: { baseUrl: string; apiKey: string; model: string };
+    /** a stock Sarvam speaker used when the main voice fails (RR-326) */
+    ttsBackupSpeaker?: string;
     recordCalls: boolean;
   };
   messaging: {
