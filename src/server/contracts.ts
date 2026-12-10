@@ -48,6 +48,8 @@ export interface AppConfig {
     ttsPace: number;
     /** optional OpenAI-compatible endpoint for understanding; defaults to the speech provider's chat model */
     llm?: { baseUrl: string; apiKey: string; model: string };
+    /** RR-313: the model for the post-call summary, at the llm address (default: llm.model) */
+    summaryModel?: string;
     recordCalls: boolean;
   };
   messaging: {

@@ -171,6 +171,7 @@ export async function forgetCustomer(store: Store, policyNo: string): Promise<Fo
     store.list('handover', { where: { policyNo } }), store.list('complaint', { where: { policyNo } }),
     store.list('taskState'), store.list('callProgress', { where: { policyNo } }),
   ]);
+  const summaries = await store.list('postCall', { where: { policyNo } });
   const leadIds = new Set(leads.map(l => l.id));
   const taskIds = new Set<string>([
     ...[...leadIds].flatMap(id => ['call', 'talk', 'pay', 'num', 'dnc', 'rev', 'veh'].map(k => k + ':' + id)),
@@ -192,6 +193,7 @@ export async function forgetCustomer(store: Store, policyNo: string): Promise<Fo
   plan.outside.push({ kind: 'audio_cache', id: policyNo, what: 'Spoken lines with this customer\'s details kept in the audio cache' });
   for (const m of replies) plan.remove.push({ kind: 'inboundReply', id: m.id, what: 'Customer reply, with the customer\'s own words' });
   for (const g of progress) plan.remove.push({ kind: 'callProgress', id: g.id, what: 'Transcript of a call in progress or cut off, with what the customer said' });
+  for (const g of summaries) plan.remove.push({ kind: 'postCall', id: g.callId, what: 'Post-call summary, with the customer\'s answers and quoted words' });
   for (const st of states) if (taskIds.has(st.id)) plan.remove.push({ kind: 'taskState', id: st.id, what: 'Task done mark' });
   for (const h of handovers) plan.redact.push({ kind: 'handover', id: h.id, what: 'Handover, kept with who it went to and when', fields: ['name'] });
   for (const k of complaints) {
@@ -249,6 +251,7 @@ export async function eraseCustomer(ctx: Ctx, policyNo: string): Promise<{ plan:
     if (r.kind === 'inboundReply') await ctx.store.remove('inboundReply', r.id);
     else if (r.kind === 'taskState') await ctx.store.remove('taskState', r.id);
     else if (r.kind === 'callProgress') await ctx.store.remove('callProgress', r.id);
+    else if (r.kind === 'postCall') await ctx.store.remove('postCall', r.id);
   }
   await cancelQueuedCalls(ctx, policyNo, 'the customer asked to be forgotten', 'policy ' + policyNo);
   ctx.effect({ type: 'cancel_scheduled', policyNo, reason: 'customer forgotten' });

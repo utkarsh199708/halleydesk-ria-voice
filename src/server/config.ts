@@ -76,6 +76,7 @@ const envSchema = z.object({
   LLM_BASE_URL: opt,
   LLM_API_KEY: opt,
   LLM_MODEL: opt,
+  SUMMARY_LLM_MODEL: opt,
 
   WHATSAPP_PROVIDER: oneOf('WHATSAPP_PROVIDER', ['log', 'meta'] as const),
   META_TOKEN: opt,
@@ -288,6 +289,7 @@ export function loadConfigWithNotes(env: Env): LoadedConfig {
       ttsSpeaker: e.TTS_SPEAKER ?? 'ishita',
       ttsPace: e.TTS_PACE ?? 1,
       llm: e.LLM_BASE_URL && e.LLM_API_KEY && e.LLM_MODEL ? { baseUrl: e.LLM_BASE_URL, apiKey: e.LLM_API_KEY, model: e.LLM_MODEL } : undefined,
+      ...(e.SUMMARY_LLM_MODEL ? { summaryModel: e.SUMMARY_LLM_MODEL } : {}),
       recordCalls: isTrue(e.RECORD_CALLS),
     },
     messaging: {
