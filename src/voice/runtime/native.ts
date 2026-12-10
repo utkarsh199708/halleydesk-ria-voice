@@ -57,6 +57,8 @@ interface LiveCall {
   providerCallId: string | null;
   machine: boolean;
   session: CallSession | null;
+  /** the audio stream the call is on now (it changes when the link comes back after a drop) */
+  stream?: MediaStream;
   timers: TimerId[];
   done: boolean;
   settled: Promise<void>;
@@ -165,6 +167,13 @@ export class NativeVoiceRuntime implements VoiceRuntime {
     await reported;
   }
 
+  /** RR-225: mute or unmute the customer on a call with live audio; false when there is none to mute */
+  async mute(callId: string, muted: boolean): Promise<boolean> {
+    const call = this.calls.get(callId);
+    if (!call || call.done || !call.session) return false;
+    return call.session.setMuted(muted);
+  }
+
   /** stop taking calls, end the ones in progress and wait until each has been reported */
   async close(): Promise<void> {
     this.closing = true;
@@ -228,7 +237,12 @@ export class NativeVoiceRuntime implements VoiceRuntime {
 
   private onStream(callId: string, stream: MediaStream): void {
     const call = this.calls.get(callId);
+    // RR-225: a call whose link dropped comes back on a new stream within the session's grace time
+    if (call?.session && !call.done && call.session.awaitingReconnect) {
+      if (call.session.resume(stream)) { call.stream = stream; return; }
+    }
     if (!call || call.done || call.session) { stream.close(); return; }
+    call.stream = stream;
     if (call.answeredAt === null) {
       call.answeredAt = this.clock.now();
       this.emit(call, 'answered', { machine: call.machine });
@@ -249,7 +263,7 @@ export class NativeVoiceRuntime implements VoiceRuntime {
       callId, policyNo: call.policyNo, stream, dialogue,
       voice: this.o.voice, stt: this.o.stt, sttKeyterms: sttKeyterms(call.input), nlu: this.o.nlu, clock: this.clock,
       startedAt: call.startedAt, answeredAt: call.answeredAt, frameMs: frameMsOf(carrier),
-      hangup: async () => { try { if (pid) await carrier.hangup(pid); } finally { stream.close(); } },
+      hangup: async () => { try { if (pid) await carrier.hangup(pid); } finally { (call.stream ?? stream).close(); } },
       ...(carrier.transfer && pid ? { transfer: (to: string) => carrier.transfer!(pid, to) } : {}),
       ...(this.o.transferTo ? { transferTo: this.o.transferTo } : {}),
       machineAtAnswer: call.machine,

@@ -394,6 +394,23 @@
   #view-call .cl-wave i{transition:none}
 }
 
+/* ---------- RR-311 call controls, RR-312 agent state ---------- */
+#view-call .cl-ctl{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-2) var(--s-3);padding:var(--s-2) var(--s-3);border-bottom:1px solid var(--line,rgba(0,0,0,.12))}
+#view-call .cl-c-time{font-size:var(--t-lg);min-width:3.2ch;text-align:right;margin-left:auto}
+#view-call .cl-mic{display:inline-flex;align-items:center;gap:var(--s-2)}
+#view-call .cl-meter{display:inline-flex;align-items:flex-end;gap:2px;height:20px}
+#view-call .cl-meter i{width:4px;height:100%;border-radius:1px;background:currentColor;opacity:.18}
+#view-call .cl-meter i.on{opacity:1;background:var(--good,#2a7)}
+#view-call .cl-meter[data-off] i{opacity:.1}
+#view-call .cl-mic-note{font-size:var(--t-xs);color:var(--ink-3)}
+#view-call .cl-agent{display:inline-flex;align-items:center;gap:6px;min-width:11ch;font-size:var(--t-sm);font-weight:600}
+#view-call .cl-agent i{width:9px;height:9px;border-radius:50%;background:var(--ink-3,#888);flex:none}
+#view-call .cl-agent.is-listening i{background:var(--good,#2a7)}
+#view-call .cl-agent.is-thinking i{background:var(--marigold,#e8a317)}
+#view-call .cl-agent.is-speaking i{background:var(--ink,#222)}
+#view-call .cl-agent.is-reconnecting i{background:var(--marigold,#e8a317)}
+@media (prefers-reduced-motion:no-preference){#view-call .cl-agent.is-thinking i{animation:cl-ring 1.1s ease-out infinite}}
+
 /* ---------- RR-228 microphone and speaker picker, RR-230 capture settings ---------- */
 #view-call .cl-dev{display:flex;flex-wrap:wrap;gap:var(--s-2) var(--s-3);align-items:flex-end}
 #view-call .cl-dev .cl-field{min-width:0}

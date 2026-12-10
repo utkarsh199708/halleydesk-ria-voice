@@ -99,6 +99,8 @@ class LoopbackStream implements MediaStream {
   /** clock time the next frame is due: frames are timed from the start, so late timers do not add up */
   private nextFrameAt: number;
   closed = false;
+  private linkDown = false;
+  private dropCbs: (() => void)[] = [];
 
   constructor(readonly format: AudioFormat, private clock: Clock, private frameMs: number, private script: LoopbackScript,
     private stats: LoopbackCallStats, private onFarHangup: () => void) {
@@ -115,8 +117,20 @@ class LoopbackStream implements MediaStream {
 
   onAudio(cb: (frame: Buffer) => void): void { this.audioCbs.push(cb); }
   onClose(cb: () => void): void { if (this.closed) cb(); else this.closeCbs.push(cb); }
+  onDrop(cb: () => void): void { this.dropCbs.push(cb); }
 
-  play(audio: Buffer): void { if (!this.closed && audio.length) this.out.push(audio); }
+  /** the network between the customer and the server goes away (RR-225): nothing is heard either way
+      and the customer's side stands still until the link is restored */
+  dropLink(): void {
+    if (this.closed || this.linkDown) return;
+    this.linkDown = true;
+    this.out = [];
+    this.flushDrains();
+    for (const cb of this.dropCbs.slice()) cb();
+  }
+  restoreLink(): void { this.linkDown = false; }
+
+  play(audio: Buffer): void { if (!this.closed && !this.linkDown && audio.length) this.out.push(audio); }
 
   clear(): void {
     if (this.closed) return;
@@ -144,7 +158,7 @@ class LoopbackStream implements MediaStream {
 
   /** one frame of time: Ria's audio is heard, the customer's audio is sent */
   private frame(): void {
-    if (this.closed) return;
+    if (this.closed || this.linkDown) return;
     const size = bytesForMs(this.frameMs, this.format);
     // Ria's side
     let need = size;
@@ -285,6 +299,21 @@ export class LoopbackCarrier implements TelephonyProvider, InProcessCarrier, Car
       });
     }
     return { providerCallId };
+  }
+
+  /** RR-225: the link to a live call drops for `ms`, then the same call comes back on the same stream.
+      The runtime hands it to the session when the session is still waiting; later than its grace time the
+      session has already ended the call and the stream is closed. */
+  dropLink(callId: string, ms: number): void {
+    const call = [...this.calls.values()].find((c) => c.callId === callId);
+    const s = call?.stream;
+    if (!call || !s || s.closed) return;
+    s.dropLink();
+    call.timers.push(this.o.clock.setTimeout(() => {
+      if (s.closed || call.ended) return;
+      s.restoreLink();
+      this.handlers?.stream(callId, s);
+    }, ms));
   }
 
   async hangup(providerCallId: string): Promise<void> {

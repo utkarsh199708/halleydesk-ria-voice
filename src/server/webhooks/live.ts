@@ -2,6 +2,8 @@
 
    POST /api/live/stop     { callId }  runs calls.stop as the person, then asks the voice
                            runtime to end the call.
+   POST /api/live/mute     { callId, muted }  mutes or unmutes what the customer says on a call that has
+                           live audio (RR-225). A simulated call has none: the answer is 409.
    GET  /api/live/:callId              a simulated call the person plays: what Ria said and the
                                        replies the person may choose (only when calls are
                                        simulated).
@@ -21,6 +23,7 @@ import { bodyObject, fromError, json, refuse } from './reply.js';
 
 const callIdSchema = z.string().min(1).max(64).regex(/^[\w.:-]+$/);
 const stopBody = z.object({ callId: callIdSchema }).strict();
+const muteBody = z.object({ callId: callIdSchema, muted: z.boolean() }).strict();
 const replyBody = z.object({
   callId: callIdSchema,
   reply: z.string().min(1).max(64).optional(),
@@ -68,6 +71,23 @@ export function liveRoutes(ctx: OpsContext): { routes: RouteDef[]; close(): void
           await ctx.voice.stop(b.data.callId);
           return json(200, { ok: true, result });
         } catch (err) { return fromError(ctx, err, '/api/live/stop'); }
+      },
+    },
+    {
+      method: 'POST', path: '/api/live/mute', auth: 'session',
+      async handler(req) {
+        if (!req.actor) return refuse(401, 'signed_out', 'Please sign in.');
+        const b = muteBody.safeParse(bodyObject(req.body, req.rawBody));
+        if (!b.success) return refuse(400, 'bad_request', 'Give the call id and whether to mute: {"callId": "...", "muted": true}.');
+        try {
+          const s = await ctx.runner.read((st) => st.get('callStart', b.data.callId));
+          if (!s) throw new CommandError('not_found', 'No call ' + b.data.callId + ' is in progress.');
+          const p = await ctx.runner.read((st) => st.get('policy', s.policyNo));
+          if (p && !seesPolicy(req.actor, p)) throw new CommandError('forbidden', 'This customer is not one of yours, so you cannot mute the call.');
+          const ok = ctx.voice.mute ? await ctx.voice.mute(b.data.callId, b.data.muted) : false;
+          if (!ok) return refuse(409, 'no_live_audio', 'This call has no live audio to mute: it is simulated, or it has ended.');
+          return json(200, { ok: true, muted: b.data.muted });
+        } catch (err) { return fromError(ctx, err, '/api/live/mute'); }
       },
     },
     {
