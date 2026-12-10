@@ -318,6 +318,8 @@ export class CallSession {
           source: this.machinePending ? 'machine' : 'customer', playedMs: durationMs(byteOffset, this.o.stream.format),
           totalMs: durationMs(fullAudio.length, this.o.stream.format),
         });
+        /* RR-307: the Live call screen shows only the words she got out before the caller cut in */
+        this.emit('state', { state: 'interrupted', key: line.key, spoken: heardWordPrefix(line.text, byteOffset / Math.max(1, fullAudio.length)) });
         if (!this.machinePending) this.pendingResume = { turn, lineIndex: i, line, ...(slot !== undefined ? { slot } : {}), audio: fullAudio, byteOffset, totalMs: durationMs(fullAudio.length, this.o.stream.format) };
         this.turnEnglish = playedEnglish.concat(heardWordPrefix(english[i] ?? line.text, byteOffset / Math.max(1, fullAudio.length))).filter(Boolean).join(' ');
         this.markUnplayed(slots, i + 1);
