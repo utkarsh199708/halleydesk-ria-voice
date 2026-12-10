@@ -444,6 +444,8 @@ function lkSession(c, mic, micErr) {
   let audio = $('#lkAudio');
   if (!audio) { audio = lkEl('audio', { id: 'lkAudio', autoplay: true, hidden: true }); document.body.appendChild(audio); }
   s.audio = audio;
+  /* through the speaker chosen on the call screen (voice.js), also when it is changed during the call */
+  if (typeof RV !== 'undefined' && RV.useSpeaker) RV.useSpeaker(audio);
   s.bar = lkEl('div', { class: 'lk-bar', id: 'lkBar' },
     '<span class="lk-state" id="lkState" role="status" aria-live="polite" data-state="connecting">Connecting</span>' +
     '<span class="lk-mic"' + (mic ? '' : ' hidden') + '><span class="lk-mic-l" id="lkMicL">Your microphone</span><span class="lk-meter" id="lkMic" aria-hidden="true"><i></i></span></span>' +
@@ -489,6 +491,10 @@ function lkMicOptions() {
     sup = md && typeof md.getSupportedConstraints === 'function' ? md.getSupportedConstraints() : null;
   } catch (e) { sup = null; }
   if (sup && sup.voiceIsolation === true) o.voiceIsolation = true;
+  /* the microphone chosen on the call screen (voice.js), asked for as LiveKit asks for its own default: one unplugged
+     since leaves the browser's default instead of failing the call */
+  const chosen = typeof RV !== 'undefined' && RV.chosenMic ? RV.chosenMic() : null;
+  if (chosen) o.deviceId = { ideal: chosen };
   return o;
 }
 /* the microphone's own echo cancellation: asked for, but a device or browser can refuse it */

@@ -95,7 +95,7 @@ const RV = (function () {
      The browser's own audio I/O. The speaker choice applies to the voice element at once
      through setSinkId; the microphone choice is kept for capture and verified by the
      microphone check below. Choices live in this browser only. */
-  const DV = { mic: null, spk: null, list: null, loading: null, note: '', check: '', watching: false };
+  const DV = { mic: null, spk: null, list: null, loading: null, note: '', check: '', watching: false, sinks: [] };
   try {
     DV.mic = localStorage.getItem('hd.mic') || null;
     DV.spk = localStorage.getItem('hd.spk') || null;
@@ -134,15 +134,21 @@ const RV = (function () {
       navigator.mediaDevices.addEventListener('devicechange', () => { DV.list = null; DV.loading = null; DV.note = ''; void dvList().then(() => repaint()); });
     } catch (e) { /* this browser never tells: the list stays as it is */ }
   }
-  /* the chosen speaker on the voice element; a browser without setSinkId keeps its default */
+  /* the chosen speaker on the voice element and on those of a call taken in this browser (useSpeaker); a browser
+     without setSinkId keeps its default */
   function dvApplySpeaker() {
-    const a = st.audio;
-    if (!a || typeof a.setSinkId !== 'function') return;
-    try {
-      const p = a.setSinkId(DV.spk || '');
-      if (p && p.catch) p.catch(() => { DV.note = 'This browser would not switch the speaker, so the default is used.'; repaint(); });
-    } catch (e) { DV.note = 'This browser would not switch the speaker, so the default is used.'; }
+    for (const a of [st.audio].concat(DV.sinks)) {
+      if (!a || typeof a.setSinkId !== 'function') continue;
+      try {
+        const p = a.setSinkId(DV.spk || '');
+        if (p && p.catch) p.catch(() => { DV.note = 'This browser would not switch the speaker, so the default is used.'; repaint(); });
+      } catch (e) { DV.note = 'This browser would not switch the speaker, so the default is used.'; }
+    }
   }
+  /* A call taken in this browser over LiveKit (livekit.js) plays her voice through its own element and opens the
+     microphone itself: it takes the choices made here. The microphone is read when the call starts. */
+  function useSpeaker(el) { if (el && DV.sinks.indexOf(el) < 0) DV.sinks.push(el); dvApplySpeaker(); }
+  function chosenMic() { return DV.mic; }
   /* RR-230: the capture this page asks for — echo cancelled, noise suppressed, gain
      controlled, one channel. The check below reports which of these the browser applied. */
   function captureConstraints(deviceId) {
@@ -222,5 +228,5 @@ const RV = (function () {
     });
   }
 
-  return { load, sync, stop, setOn, toggleHtml, available, has, clip, devicesHtml, captureConstraints, probeMic, state: st };
+  return { load, sync, stop, setOn, toggleHtml, available, has, clip, devicesHtml, captureConstraints, probeMic, useSpeaker, chosenMic, state: st };
 })();
