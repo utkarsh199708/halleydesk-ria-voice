@@ -36,6 +36,10 @@ import { CADENCE_CHOICES, GAP_CHOICES, WAIT_CHOICES, rulesChanged, rulesFootnote
 import { defaultRules } from '../../core/types.js';
 import { getPack, hasPack, listPacks, MESSAGE_KEYS, MESSAGE_NAMES } from '../../core/langs/index.js';
 import { LIST_PRICES } from './prices.js';
+import { reviewReasons, REVIEW_WORDS } from '../../core/scoring/lead-qual.js';
+import { leadRow } from '../../core/data/lead-list.js';
+import { advisorBrief, advisorOffer, freeAdvisor } from '../../core/people/advisor.js';
+import { followUpPreview } from '../../core/calls/followup.js';
 
 /** the newest Activity entries a screen loads; older ones are in the Activity export */
 export const AUDIT_LIMIT = 3000;
@@ -185,8 +189,35 @@ function viewer(all: All, rules: Rules, actor: Actor, now: Date) {
       /* the reason calls.start would give, in the same order (eligibility.ts) */
       noCall: noCallReason(p, rules, now, own, { live: liveOf.get(p.no) ?? null, langs: all.langs }),
       score: compactScore(scoreOf(p, { now, rules, calls: own })),
+      /* the lead score and the spec's lead fields (RR-290, RR-294); the order is score.leadOrder */
+      lead: leadFields(p, own),
       timeline: timeline(p, rules, now, own).map(({ title: _t, ...it }) => it),
       consentRow: consentOf(p, all.status),
+    };
+  };
+  const repliedNos = new Set(all.inbound.filter(m => m.kind !== 'missed').map(m => m.policyNo));
+  const leadById = new Map(all.allLeads.map(l => [l.id, l]));
+  const leadByNo = new Map(all.allLeads.map(l => [l.policyNo, l]));
+  const fieldsKept = new Map<string, ReturnType<typeof leadRow>>();
+  const leadFields = (p: Policy, own: CallRecord[]) => {
+    const sc = scoreOf(p, { now, rules, calls: own });
+    const mine = (p.leadId ? leadById.get(p.leadId) : undefined) ?? leadByNo.get(p.no);
+    const r = fieldsKept.get(p.no) ?? leadRow(p, { rules, now, leads: mine ? [mine] : [],
+      estimate: () => (sc.scored ? sc.prob : null), opened: (no) => repliedNos.has(no) });
+    fieldsKept.set(p.no, r);
+    return { score: r.score, state: r.state, city: r.city, source: r.source, last_event: r.last_event, current_plan: r.current_plan };
+  };
+  /* what the lead card shows beside the call's outcome (RR-299, RR-301, RR-302, RR-305) */
+  const leadView = (l: Lead) => {
+    const p = byNo.get(l.policyNo);
+    const q = l.qualification ?? null;
+    const why = reviewReasons(q);
+    return {
+      ...l,
+      review: why.length ? { waiting: true, why: why.map(w => REVIEW_WORDS[w]) } : null,
+      brief: p ? advisorBrief(p, l, rules) : null,
+      offer: q && p ? advisorOffer(q.evaluation, { rules, now, advisor: freeAdvisor(all.team, rules, p.agent) }) : null,
+      followUp: p ? followUpPreview(l, p, rules, now) : null,
     };
   };
   const callView = (c: CallRecord) => { const k = callChecks(c); return { ...c, checks: k, exception: hasException(k, c) }; };
@@ -221,7 +252,12 @@ function viewer(all: All, rules: Rules, actor: Actor, now: Date) {
       handoverRule: handoverRuleText(all.team, rules),
       tasks: { list: taskList, open: tv.open },
       dashboard: computeBook({ now, rules, actor, policies: all.allPolicies, leads: all.allLeads, calls: all.allCalls, prices: LIST_PRICES, chartDays: 7 }),
-      score: { summary: scoreSummary(visiblePolicies, batch), order: scoreOrder(visiblePolicies, batch).map(p => p.no) },
+      score: {
+        summary: scoreSummary(visiblePolicies, batch), order: scoreOrder(visiblePolicies, batch).map(p => p.no),
+        /* RR-292: the lead list worked highest lead score first; equal scores keep the list's order */
+        leadOrder: visiblePolicies.map((p, i) => ({ no: p.no, i, s: leadFields(p, callsOf.get(p.no) ?? []).score.score }))
+          .sort((a, b) => (b.s - a.s) || (a.i - b.i)).map(x => x.no),
+      },
       compliance: {
         status: all.status,
         consent: { counts: register.counts, notes: register.notes },
@@ -233,7 +269,7 @@ function viewer(all: All, rules: Rules, actor: Actor, now: Date) {
     };
   };
   return {
-    byNo, sees, visiblePolicies, policyView, callView, seesLeadRec, seesCallRec, seesHandover, seesInbound, seesComplaint, seesConsent,
+    byNo, sees, visiblePolicies, policyView, leadView, callView, seesLeadRec, seesCallRec, seesHandover, seesInbound, seesComplaint, seesConsent,
     seesAudit, auditView, figures,
   };
 }
@@ -291,7 +327,7 @@ export async function clientState(store: Store, rules: Rules, actor: Actor, now:
     team: fig.team,
     handoverRule: fig.handoverRule,
     policies: policies.map(v.policyView),
-    leads: all.allLeads.filter(v.seesLeadRec).sort(byNewest),
+    leads: all.allLeads.filter(v.seesLeadRec).sort(byNewest).map(v.leadView),
     calls: all.allCalls.filter(v.seesCallRec).sort(byNewest).map(v.callView),
     audit: audit.filter(v.seesAudit).map(v.auditView),
     handovers: all.handovers.filter(v.seesHandover).sort((a, b) => (a.raisedAt < b.raisedAt ? 1 : -1)),
@@ -355,7 +391,7 @@ export async function clientDelta(store: Store, rules: Rules, actor: Actor, now:
     return {
       policyNo: no,
       policy: p && order.has(no) ? v.policyView(p, order.get(no)!) : null,
-      leads: leads(no), calls: calls(no).map(v.callView), handovers: handovers(no), inbound: inbound(no), complaints: complaints(no), consentLog: consentLog(no),
+      leads: leads(no).map(v.leadView), calls: calls(no).map(v.callView), handovers: handovers(no), inbound: inbound(no), complaints: complaints(no), consentLog: consentLog(no),
     };
   });
   return {

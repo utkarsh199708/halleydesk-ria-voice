@@ -56,6 +56,7 @@ declare module './types.js' {
     scoreColumns?: ScoreColumns;
     /** where the policy came from: the import batch that last loaded or updated it */
     importBatch?: string | null;
-    source?: 'your_list';
+    /** 'sample' for the demo's made-up list (demo mode) */
+    source?: 'your_list' | 'sample';
   }
 }
