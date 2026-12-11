@@ -1,0 +1,79 @@
+name: deploy
+
+# Every push to main builds a container image from that commit, pushes it to Artifact Registry
+# and rolls it out to the Cloud Run service(s) that already run this product.
+#
+# - Auth is Workload Identity Federation, the same pool Renewals uses: no key is stored in GitHub.
+# - Only the image changes. Each service keeps its own env vars, secrets, service account and
+#   scaling settings, so nothing here needs to know them.
+# - A service that does not exist yet is never created: the run stops and says so.
+# - Every setting below can be changed with a repository variable (Settings > Secrets and
+#   variables > Actions > Variables) without editing this file.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-cloud-run
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  PROJECT_ID: ${{ vars.GCP_PROJECT_ID || 'halleydesk-renewals' }}
+  REGION: ${{ vars.GCP_REGION || 'asia-south1' }}
+  AR_REPO: ${{ vars.GCP_AR_REPO || 'halleydesk' }}
+  WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER || 'projects/483974367500/locations/global/workloadIdentityPools/github-pool/providers/github-provider' }}
+  DEPLOYER_SA: ${{ vars.GCP_DEPLOYER_SA || 'ria-renewals-deployer@halleydesk-renewals.iam.gserviceaccount.com' }}
+  SERVICE: ${{ vars.CLOUD_RUN_SERVICE || 'hd-ria-voice' }}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: google-github-actions/auth@v2
+        with:
+          project_id: ${{ env.PROJECT_ID }}
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+          service_account: ${{ env.DEPLOYER_SA }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Log Docker in to Artifact Registry
+        run: |
+          gcloud auth configure-docker "$REGION-docker.pkg.dev" --quiet
+          echo "REGISTRY=$REGION-docker.pkg.dev/$PROJECT_ID/$AR_REPO" >> "$GITHUB_ENV"
+
+      - name: Check that ${{ env.SERVICE }} exists on Cloud Run
+        run: |
+          if ! URL="$(gcloud run services describe "$SERVICE" --project "$PROJECT_ID" --region "$REGION" --format='value(status.url)')"; then
+            echo "::error::Could not read Cloud Run service '$SERVICE' in $PROJECT_ID / $REGION: it does not exist there, or the deploy account cannot see it. Set the repository variable CLOUD_RUN_SERVICE to the right name. This workflow never creates a service."
+            exit 1
+          fi
+          echo "SERVICE_URL=$URL" >> "$GITHUB_ENV"
+
+      - name: Build and push the image
+        run: |
+          IMAGE="$REGISTRY/ria-voice:$GITHUB_SHA"
+          docker build -f deploy/Dockerfile -t "$IMAGE" .
+          docker push "$IMAGE"
+          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+
+      - name: Deploy the new image to ${{ env.SERVICE }}
+        run: |
+          gcloud run deploy "$SERVICE" --project "$PROJECT_ID" --region "$REGION" --image "$IMAGE" --quiet
+
+      - name: Health check (warns only)
+        run: |
+          for i in $(seq 1 20); do
+            if curl -fsS "$SERVICE_URL/" -o /dev/null; then echo "$SERVICE_URL/ answered"; exit 0; fi
+            sleep 6
+          done
+          echo "::warning::$SERVICE_URL/ did not answer within two minutes. The deploy itself finished; check the service's logs."
