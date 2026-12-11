@@ -1,7 +1,10 @@
 /* The demo's twelve fictional policies (premium/src/js/core.js RAW_POLICIES), with expiry dates counted from
    `now` so "days left" reads the same whenever they are loaded. Used by tests and by the product's demo mode.
    No call history comes with them: every policy starts as not contacted (the one on the do-not-call list stays
-   there). All names, numbers and insurers are made up. */
+   there). All names, numbers and insurers are made up.
+
+   demoPolicies adds three customers who prefer Hindi or Hinglish (North Indian names and registrations), so a demo
+   shows Ria calling in those languages; the twelve stay as they are for the tests and the recorded voice pack. */
 import type { Policy, Quote } from '../types.js';
 import { addDays, istDate } from '../time.js';
 import { fmtShort, hashNum } from '../format.js';
@@ -32,25 +35,50 @@ export function dncRule(agent: string): string {
   return 'No calls or messages from Ria or the team, on any channel; ' + (agent || 'the owner') + ' renews only if the customer gets in touch.';
 }
 
+/* customers who prefer Hindi (hi, Devanagari) or Hinglish (hg, Hindi and English mixed in Roman letters); the
+   third column is the name in Devanagari */
+const HINDI_ROWS: Row[] = [
+  ['HD-MOT-2026-00121', 'Rajesh Sharma', 'राजेश शर्मा', 'M', 'hi', 'Sedan 1.2L Petrol', 'Sedan', 'DL 8C AF 4721', 'A', 8, 12940, 13480, 35, 'Deepa Rani', false, true, 455000],
+  ['HD-MOT-2026-00122', 'Neha Gupta', 'नेहा गुप्ता', 'F', 'hg', 'Hatchback 1.2L Petrol', 'Hatchback', 'UP 16 BX 3358', 'C', 11, 9310, 9870, 25, 'Kowsalya Ravi', false, true, 330000],
+  ['HD-MOT-2026-00123', 'Amit Verma', 'अमित वर्मा', 'M', 'hg', 'Compact SUV 1.5L Diesel', 'Compact SUV', 'HR 26 DK 9014', 'B', 18, 27650, 28940, 20, 'Vasanth Raj', false, true, 870000],
+];
+
+/** the twelve sample policies */
 export function samplePolicies(now: Date): Policy[] {
-  const today = istDate(now);
-  return ROWS.map((r, i): Policy => {
-    const [no, name, nameTa, g, lang, vehicle, vtype, reg, ins, offset, last, renewal, ncb, agent, dnc, wa, idv] = r;
-    const qf = QUOTE_FACTORS[i % QUOTE_FACTORS.length], h = hashNum(no);
-    const others = INSURER_KEYS.filter(k => k !== ins);
-    const quotes: Quote[] = [
-      { id: 'Q1', ins: others[0], premium: Math.round(renewal * qf[0] / 10) * 10, cover: 'Comprehensive', hl: 'Same cover, zero depreciation included', say: 'with the same cover and zero depreciation included', hlTa: 'அதே கவர், zero depreciation சேர்த்து' },
-      { id: 'Q2', ins: others[1], premium: Math.round(renewal * qf[1] / 10) * 10, cover: 'Comprehensive (basic)', hl: 'Basic cover, no add-ons', say: 'with basic cover and no add-ons', hlTa: 'அடிப்படை கவர், add-on எதுவும் இல்லை' },
-    ];
-    return {
-      no, name, nameTa, first: name.split(' ')[0], g, lang, vehicle, vtype, reg,
-      last4: reg.replace(/\s/g, '').slice(-4), ins, expiry: addDays(today, offset), last, renewal, ncb, agent, idv,
-      dnc, dncReason: dnc ? 'Customer asked not to be contacted (logged ' + fmtShort(addDays(today, -7)) + '). ' + dncRule(agent) : '',
-      status: dnc ? 'Do not call' : 'Not contacted', wa,
-      phone: PHONE_STARTS[h % PHONE_STARTS.length] + 'XXX XX' + String(100 + (hashNum(no + ':phone') >>> 4) % 900),
-      quotes, agreed: null, events: [], closed: null, leadId: null, callbackAt: null,
-      urgent: !dnc && offset < 7, link: null, links: [], holdout: false,
-      counted: { reached: false, positive: false, link: false },
-    };
+  return ROWS.map((r, i) => policyOf(r, i, now));
+}
+
+/** the sample customers who prefer Hindi or Hinglish */
+export function hindiSamplePolicies(now: Date): Policy[] {
+  return HINDI_ROWS.map((r, i) => {
+    const p = policyOf(r, ROWS.length + i, now);
+    // the name in Devanagari is for the Hindi script; there is no Tamil name
+    return { ...p, nameTa: p.name, nameByLang: { hi: r[2] } };
   });
+}
+
+/** what demo mode loads: the twelve and the Hindi and Hinglish customers */
+export function demoPolicies(now: Date): Policy[] {
+  return [...samplePolicies(now), ...hindiSamplePolicies(now)];
+}
+
+function policyOf(r: Row, i: number, now: Date): Policy {
+  const today = istDate(now);
+  const [no, name, nameTa, g, lang, vehicle, vtype, reg, ins, offset, last, renewal, ncb, agent, dnc, wa, idv] = r;
+  const qf = QUOTE_FACTORS[i % QUOTE_FACTORS.length], h = hashNum(no);
+  const others = INSURER_KEYS.filter(k => k !== ins);
+  const quotes: Quote[] = [
+    { id: 'Q1', ins: others[0], premium: Math.round(renewal * qf[0] / 10) * 10, cover: 'Comprehensive', hl: 'Same cover, zero depreciation included', say: 'with the same cover and zero depreciation included', hlTa: 'அதே கவர், zero depreciation சேர்த்து' },
+    { id: 'Q2', ins: others[1], premium: Math.round(renewal * qf[1] / 10) * 10, cover: 'Comprehensive (basic)', hl: 'Basic cover, no add-ons', say: 'with basic cover and no add-ons', hlTa: 'அடிப்படை கவர், add-on எதுவும் இல்லை' },
+  ];
+  return {
+    no, name, nameTa, first: name.split(' ')[0], g, lang, vehicle, vtype, reg,
+    last4: reg.replace(/\s/g, '').slice(-4), ins, expiry: addDays(today, offset), last, renewal, ncb, agent, idv,
+    dnc, dncReason: dnc ? 'Customer asked not to be contacted (logged ' + fmtShort(addDays(today, -7)) + '). ' + dncRule(agent) : '',
+    status: dnc ? 'Do not call' : 'Not contacted', wa,
+    phone: PHONE_STARTS[h % PHONE_STARTS.length] + 'XXX XX' + String(100 + (hashNum(no + ':phone') >>> 4) % 900),
+    quotes, agreed: null, events: [], closed: null, leadId: null, callbackAt: null,
+    urgent: !dnc && offset < 7, link: null, links: [], holdout: false,
+    counted: { reached: false, positive: false, link: false },
+  };
 }

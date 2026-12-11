@@ -4,6 +4,7 @@
    messages add जी after the name. Customer replies avoid the speaker's gender, because the simulator plays
    them for any customer. Insurer, broker and brand names stay in Latin letters, as in the Tamil pack. */
 import { LINE_KEYS, MESSAGE_KEYS, REPLY_KEYS, type LangPack } from './pack.js';
+import { CONV_LINES_EN, CONV_REPLIES_EN, HUMAN_LINES_EN, HUMAN_REPLIES_EN } from './en.js';
 import { grp } from '../format.js';
 import { diffDays, istDate } from '../time.js';
 
@@ -98,6 +99,21 @@ export const mr: LangPack = {
     defer: 'याचं नेमकं उत्तर मी आमच्या ॲडव्हायझरकडून कन्फर्म करून देईन.',
     clarify: 'खात्री करण्यासाठी विचारते, तुमचं उत्तर हो आहे की नाही?',
     trust: 'हा योग्य प्रश्न आहे. या कॉलवर मी कधीही कार्डची माहिती, OTP किंवा पासवर्ड मागणार नाही, आणि तुम्ही {{broker}} च्या नेहमीच्या नंबरवर कॉल करूनही खात्री करू शकता.',
+    switched: 'हो, नक्की, मराठीत बोलूया.',
+    rephraseIdentity: 'माफ करा, पुन्हा एकदा सांगाल का? मी {{customer}} यांच्याशी बोलतेय का?',
+    rephraseYesNo: 'माफ करा, पुन्हा एकदा सांगाल का?',
+    rephraseRenew: 'माफ करा, पुन्हा एकदा सांगाल का?',
+    rephraseChannel: 'माफ करा, पुन्हा एकदा सांगाल का?',
+    rephraseTime: 'माफ करा, पुन्हा एकदा सांगाल का?',
+    rephraseQuote: 'माफ करा, पुन्हा एकदा सांगाल का?',
+    choicesYesNo: 'माफ करा, पुन्हा एकदा सांगाल का?',
+    choicesChannel: 'माफ करा, पुन्हा एकदा सांगाल का?',
+    choicesTime: 'माफ करा, पुन्हा एकदा सांगाल का?',
+    choicesQuote: 'माफ करा, पुन्हा एकदा सांगाल का?',
+    choicesSkip: 'माफ करा, पुन्हा एकदा सांगाल का?',
+    /* not translated yet: the English wording, listed as unreviewed */
+    ...CONV_LINES_EN,
+    ...HUMAN_LINES_EN,
   },
   replies: {
     me: { says: 'हो, मीच आहे.' },
@@ -144,6 +160,8 @@ export const mr: LangPack = {
     trust: { says: 'हा फसवणुकीचा कॉल नाही हे मला कसं कळणार?' },
     unsure: { says: 'बघू.' },
     priceq: { says: 'किती होतील?' },
+    ...CONV_REPLIES_EN,
+    ...HUMAN_REPLIES_EN,
   },
   messages: {
     payment: 'नमस्कार {{customer_name}}, हा मेसेज {{broker_name}} यांच्याकडून आहे. तुमच्या {{vehicle}} गाडीचा (नंबरचे शेवटचे अंक {{registration_last4}}) इन्शुरन्स रिन्यू करण्यासाठी: {{insurer}}, प्रीमियम ₹{{premium}}. आम्ही कॉल किंवा चॅटवर कधीही कार्डची माहिती, OTP किंवा पासवर्ड विचारत नाही. तुमची सुरक्षित लिंक: {{payment_link}}',

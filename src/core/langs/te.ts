@@ -2,6 +2,7 @@
    message is listed in meta.unreviewed until that review. Insurer and brand names stay in English, as in the
    Tamil pack. Ria uses the respectful మీరు form and గారు after the customer's name throughout. */
 import { LINE_KEYS, MESSAGE_KEYS, REPLY_KEYS, type LangPack } from './pack.js';
+import { CONV_LINES_EN, CONV_REPLIES_EN, HUMAN_LINES_EN, HUMAN_REPLIES_EN } from './en.js';
 import { grp } from '../format.js';
 import { diffDays, istDate } from '../time.js';
 
@@ -86,6 +87,21 @@ export const te: LangPack = {
     defer: 'దీనికి సరైన సమాధానం మా అడ్వైజర్‌తో నిర్ధారించి చెబుతాము.',
     clarify: 'నిర్ధారించుకోవడానికి అడుగుతున్నాను, మీ సమాధానం అవునా కాదా?',
     trust: 'ఇది న్యాయమైన ప్రశ్న. ఈ కాల్‌లో నేను ఎప్పుడూ కార్డ్ వివరాలు, OTP లేదా పాస్‌వర్డ్ అడగను, మీరు {{broker}} సాధారణ నంబర్‌కు కాల్ చేసి కూడా తనిఖీ చేసుకోవచ్చు.',
+    switched: 'సరే, తప్పకుండా, తెలుగులో మాట్లాడదాం.',
+    rephraseIdentity: 'క్షమించండి, మళ్ళీ ఒకసారి చెప్తారా? నేను {{customer}} గారితో మాట్లాడుతున్నానా?',
+    rephraseYesNo: 'క్షమించండి, మళ్ళీ ఒకసారి చెప్తారా?',
+    rephraseRenew: 'క్షమించండి, మళ్ళీ ఒకసారి చెప్తారా?',
+    rephraseChannel: 'క్షమించండి, మళ్ళీ ఒకసారి చెప్తారా?',
+    rephraseTime: 'క్షమించండి, మళ్ళీ ఒకసారి చెప్తారా?',
+    rephraseQuote: 'క్షమించండి, మళ్ళీ ఒకసారి చెప్తారా?',
+    choicesYesNo: 'క్షమించండి, మళ్ళీ ఒకసారి చెప్తారా?',
+    choicesChannel: 'క్షమించండి, మళ్ళీ ఒకసారి చెప్తారా?',
+    choicesTime: 'క్షమించండి, మళ్ళీ ఒకసారి చెప్తారా?',
+    choicesQuote: 'క్షమించండి, మళ్ళీ ఒకసారి చెప్తారా?',
+    choicesSkip: 'క్షమించండి, మళ్ళీ ఒకసారి చెప్తారా?',
+    /* not translated yet: the English wording, listed as unreviewed */
+    ...CONV_LINES_EN,
+    ...HUMAN_LINES_EN,
   },
   replies: {
     me: { says: 'అవునండి, నేనే మాట్లాడుతున్నాను.' },
@@ -132,6 +148,8 @@ export const te: LangPack = {
     trust: { says: 'ఇది మోసం కాల్ కాదని నాకెలా తెలుస్తుంది?' },
     unsure: { says: 'చూద్దాం.' },
     priceq: { says: 'ఎంత అవుతుంది?' },
+    ...CONV_REPLIES_EN,
+    ...HUMAN_REPLIES_EN,
   },
   messages: {
     payment: 'నమస్కారం {{customer_name}} గారు, ఇది {{broker_name}}. మీ {{vehicle}} వాహనం (నంబర్ చివర {{registration_last4}}) ఇన్సూరెన్స్ రెన్యూ చేయడానికి సురక్షితమైన లింక్: {{payment_link}}. {{insurer}}, ప్రీమియం ₹{{premium}}. కాల్‌లో గానీ చాట్‌లో గానీ మేము కార్డ్ వివరాలు, OTP లేదా పాస్‌వర్డ్ ఎప్పుడూ అడగము.',

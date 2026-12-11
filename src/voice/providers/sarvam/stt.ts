@@ -1,11 +1,19 @@
-/* Sarvam Saaras speech to text, one utterance per request (REST, up to 30 s of audio).
+/* Sarvam Saaras speech to text: one utterance per request (REST, up to 30 s of audio), and openStream, the realtime
+   WebSocket (realtime-stt.ts) a call listens through, with this request as its fallback.
 
-   Saaras returns either the customer's own words (mode "transcribe") or English (mode
-   "translate"), not both from one request. Understanding needs English, so "translate" is
-   always sent. With output "both" a "transcribe" request goes out at the same time for the
-   transcript in the customer's own script; it bills the same audio a second time and adds no
-   wait, because the two run in parallel. With output "english" the transcript shows the
-   English rendering. */
+   Saaras returns either the customer's own words or English (mode "translate"), not both from one
+   request. Understanding needs English, so "translate" is always sent. With output "both" a request
+   for the customer's own words goes out at the same time; it bills the same audio a second time and
+   adds no wait, because the two run in parallel. With output "english" the transcript shows the
+   English rendering.
+
+   Hindi and Hinglish: Saaras reports both as hi-IN. On a call that has Hinglish (or is in it) the request for the
+   customer's own words uses the "codemix" mode (English words stay in Roman letters), and the share of Roman words
+   in it decides between the two (hindiOrHinglish in ../../nlu/detect-lang.ts). A Hindi call without Hinglish uses
+   "translit" (Roman letters, as the live partials are shown); other languages "transcribe" (their own script).
+   Without a native transcript (an English call, whose native request is skipped, or output "english") a switch
+   from English goes to Hinglish when the call has it: a customer on an English call who answers in Hindi most often
+   mixes English in; a Hinglish call that hears long replies in pure Hindi then moves on to Hindi. */
 import { z } from 'zod';
 import type { LangCode } from '../../../core/kernel.js';
 import type { AudioFormat, Heard, SpeechRecognitionStream, StreamingSpeechToText } from '../../contracts.js';
@@ -15,8 +23,12 @@ import { writeWav } from '../../audio/wav.js';
 import { ProviderError, requestWithRetry } from '../http.js';
 import { warmHttp } from '../warm.js';
 import { baseUrl, requireKey, type SarvamCommon } from './config.js';
-import { base, fromSarvamCode, SARVAM_STT_LANGS, toSarvamCode } from './languages.js';
+import { hindiOrHinglish } from '../../nlu/detect-lang.js';
+import { base, fromSarvamCode, nativeMode, SARVAM_STT_LANGS, toSarvamCode, type NativeMode } from './languages.js';
 import { SarvamRealtimeSpeechStream } from './realtime-stt.js';
+
+/** the model the server's speech to text uses when nothing else is chosen */
+export const SARVAM_STT_DEFAULT_MODEL = 'saaras:v4';
 
 export interface SarvamSttOptions extends SarvamCommon {
   model?: string;
@@ -30,6 +42,9 @@ export interface SarvamSttOptions extends SarvamCommon {
   uploadRate?: 8000 | 16000;
   /** up to 50 names to bias recognition (insurer names, the broker's name, WhatsApp) */
   keyterms?: string[];
+  /** 'codemix' asks for the customer's own words with English words in Roman letters on every call; 'transcribe'
+      (or unset) lets the call's languages choose (nativeMode in languages.ts) */
+  mode?: 'transcribe' | 'codemix';
 }
 
 const MAX_SEC = 30;
@@ -50,7 +65,7 @@ export class SarvamSpeechToText implements StreamingSpeechToText {
 
   constructor(options: SarvamSttOptions) {
     this.explicitRate = options.uploadRate;
-    this.o = { model: 'saaras:v4', output: 'both', language: 'detect', uploadRate: 8000, ...options };
+    this.o = { model: SARVAM_STT_DEFAULT_MODEL, output: 'both', language: 'detect', uploadRate: 8000, ...options };
     if (this.o.keyterms && (this.o.keyterms.length > 50 || this.o.keyterms.some(k => !k || k.length > 64))) {
       throw new RangeError('Sarvam keyterms: at most 50 terms of at most 64 characters each');
     }
@@ -63,7 +78,7 @@ export class SarvamSpeechToText implements StreamingSpeechToText {
 
   supports(lang: LangCode): boolean { return SARVAM_STT_LANGS.includes(base(lang)); }
 
-  async transcribe(audio: Buffer, format: AudioFormat, opts: { langHint?: LangCode; keyterms?: string[] }): Promise<Heard> {
+  async transcribe(audio: Buffer, format: AudioFormat, opts: { langHint?: LangCode; keyterms?: string[]; langs?: LangCode[] }): Promise<Heard> {
     const key = requireKey(this.o, 'speech to text');
     if (audio.length === 0) throw new RangeError('no audio to transcribe');
     const sec = durationMs(audio.length, format) / 1000;
@@ -79,12 +94,16 @@ export class SarvamSpeechToText implements StreamingSpeechToText {
     const detectCode = this.o.language === 'detect' || !hint ? 'unknown' : toSarvamCode(hint);
     const t0 = performance.now();
 
+    const langs = (opts.langs ?? []).map(base);
     const translate = this.request(key, wav, 'translate', detectCode, keyterms);
     const native = this.o.output === 'both' && !englishCall
-      ? this.request(key, wav, hint && base(hint) === 'hi' ? 'translit' : 'transcribe', this.o.language === 'hint' && hint ? toSarvamCode(hint) : 'unknown', keyterms)
+      ? this.request(key, wav, nativeMode(hint, langs, this.o.mode), this.o.language === 'hint' && hint ? toSarvamCode(hint) : 'unknown', keyterms)
       : undefined;
     const [en, nat] = await Promise.all([translate, native ?? Promise.resolve(undefined)]);
-    const lang = fromSarvamCode(en.language_code) ?? fromSarvamCode(nat?.language_code) ?? hint;
+    const said = fromSarvamCode(en.language_code) ?? fromSarvamCode(nat?.language_code) ?? (hint && base(hint) === 'hg' ? 'hi' : hint);
+    // without the call's languages, the language it is in now stands for them (a Hinglish call stays Hinglish)
+    const enabled = langs.length ? langs : hint ? [base(hint)] : [];
+    const lang = hindiOrHinglish(said, nat?.transcript ?? '', enabled, hint ? base(hint) : undefined);
     const english = en.transcript.trim();
     // when the customer spoke English the native transcript is the same words; prefer the translate output
     const text = nat && lang && base(lang) !== 'en' ? nat.transcript.trim() : english;
@@ -101,16 +120,17 @@ export class SarvamSpeechToText implements StreamingSpeechToText {
     };
   }
 
-  openStream(format: AudioFormat, opts: { langHint?: LangCode; keyterms?: string[] }): SpeechRecognitionStream {
+  openStream(format: AudioFormat, opts: { langHint?: LangCode; keyterms?: string[]; langs?: LangCode[] }): SpeechRecognitionStream {
     const key = requireKey(this.o, 'realtime speech to text');
     const langHint = opts.langHint && this.supports(opts.langHint) ? opts.langHint : undefined;
     return new SarvamRealtimeSpeechStream({
       apiKey: key, baseUrl: baseUrl(this.o), format, langHint, keyterms: mergeKeyterms(this.o.keyterms, opts.keyterms), output: this.o.output,
-      detectLanguage: this.o.language === 'detect', logger: this.o.logger,
+      detectLanguage: this.o.language === 'detect', logger: this.o.logger, model: this.o.model,
+      ...(opts.langs ? { langs: opts.langs } : {}), ...(this.o.mode ? { mode: this.o.mode } : {}),
     });
   }
 
-  private async request(key: string, wav: Buffer, mode: 'translate' | 'transcribe' | 'translit', languageCode: string, keyterms?: string[]): Promise<SttResponse> {
+  private async request(key: string, wav: Buffer, mode: 'translate' | NativeMode, languageCode: string, keyterms?: string[]): Promise<SttResponse> {
     const url = baseUrl(this.o) + '/speech-to-text';
     const res = await requestWithRetry('Sarvam', 'speech to text', url, () => {
       const form = new FormData();

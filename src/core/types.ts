@@ -34,6 +34,9 @@ export type OutcomeCode =
   | 'call_failed'
   /** a member of staff stopped the call from the Live call screen: not the customer hanging up */
   | 'stopped_by_team'
+  /** a prompted agent's call that dealt with what the customer called about (a support question): recorded with
+      the policy, and nothing about the renewal changes (no message, no task, no change to the lead or its reminders) */
+  | 'support_resolved'
   | 'paid';
 /** outcomes the script can end a call with ('paid' belongs to a lead; 'stopped_by_team' is decided by the server from calls.stop) */
 export type CallOutcomeCode = Exclude<OutcomeCode, 'paid' | 'stopped_by_team'>;
@@ -55,8 +58,8 @@ export interface OutcomeInfo {
   label: string;
   /** lead temperature the outcome gives */
   temp: LeadTemp;
-  /** policy status the outcome sets */
-  status: PolicyStatus;
+  /** policy status the outcome sets; null: the policy keeps the status it has */
+  status: PolicyStatus | null;
   next: NextAction;
   /** false only when nobody answered */
   connected: boolean;
@@ -79,6 +82,7 @@ export const OUTCOMES: Readonly<Record<OutcomeCode, OutcomeInfo>> = {
   no_answer_voicemail:       { label: 'No answer',               temp: 'warm',   status: 'No answer',               next: 'retry_per_cadence',   connected: false, tone: 'warm' },
   call_failed:               { label: 'Call dropped',            temp: 'warm',   status: 'Call dropped',            next: 'retry_per_cadence',   connected: true,  tone: 'warm' },
   stopped_by_team:           { label: 'Stopped by your team',    temp: 'warm',   status: 'Call stopped',            next: 'retry_per_cadence',   connected: true,  tone: 'warm' },
+  support_resolved:          { label: 'Resolved',                temp: 'warm',   status: null,                      next: 'none',                connected: true,  tone: 'none' },
   paid:                      { label: 'Renewed (paid)',          temp: 'closed', status: 'Renewed',                 next: 'none',                connected: true,  tone: 'won' },
 };
 export const OUTCOME_CODES = Object.keys(OUTCOMES) as OutcomeCode[];
@@ -188,7 +192,9 @@ export function defaultRules(): Rules {
     holdoutPct: 0,
     money: {},
     facts: { company: '', plans: '', offerTerms: '', neverPromise: '' },
-    languages: { enabled: ['en', 'ta'], default: 'en', requireApproval: false },
+    /* Hindi and Hinglish (Hindi and English mixed, in Roman letters) as well as English and Tamil: Ria follows a
+       customer who answers in one of them. A language is used only while it has a pack (core/langs). */
+    languages: { enabled: ['en', 'hi', 'hg', 'ta'], default: 'en', requireApproval: false },
     callingPaused: false,
     callingPausedReason: '',
     callingPausedBy: '',
@@ -473,6 +479,8 @@ export interface DialogueInput {
   langs: LangCode[];
   /** checks the caller made before dialling */
   checks: { dnc: boolean; window: boolean };
+  /** the configured agent this call runs with (absent: the built-in renewal script with default settings) */
+  agent?: import('./agents/types.js').ResolvedAgent;
 }
 export interface CallResult {
   outcome: CallOutcomeCode;
@@ -498,7 +506,7 @@ export interface CallResult {
   channel: Channel | null;
   doNotCall: boolean;
   humanAsked: boolean;
-  /** why the call went to a person: asked for one, or Ria could not understand twice */
+  /** why the call went to a person: asked for one, or Ria could not understand three answers in a row */
   handover: 'asked' | 'unclear' | null;
   /** said the price was high */
   objection: boolean;

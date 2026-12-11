@@ -8,10 +8,129 @@ const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 
 const spokenDate = (date: string): string => { const [, mo, d] = date.split('-').map(Number); return d + ' ' + MONTHS[mo - 1]; };
 const dayOf = (date: string): number => new Date(date + 'T00:00:00Z').getUTCDay();
 
+
+/* Answers to mid-call questions, soft objections, the way back to the pending question, and the rotating
+   acknowledgements. New in the product (not recorded in the demo): listed in meta.unreviewed. Packs whose
+   translation is not written yet use these English lines, also listed as unreviewed. */
+export const CONV_LINES_EN = {
+  ack1: 'Sure.',
+  ack2: 'Of course.',
+  ack3: 'Got it.',
+  faqWho: 'I\'m {{agent}}, an AI assistant calling from {{broker}}, an insurance broker, about a vehicle insurance renewal.',
+  faqNumber: 'This number is in {{broker}}\'s records for a vehicle insurance policy. If it isn\'t yours, just tell me.',
+  faqFraud: 'That\'s a fair question. I will never ask for card details, OTP or passwords, and I can connect you to a person at {{broker}} if you prefer.',
+  faqIdv: 'IDV, the insured declared value, is the most the insurer pays if the vehicle is stolen or totally damaged. On your policy it\'s {{idv}}.',
+  faqIdvNone: 'IDV, the insured declared value, is the most the insurer pays if the vehicle is stolen or totally damaged. Our advisor can confirm the exact figure for your vehicle.',
+  faqNcb: 'The no-claim bonus is a discount on the own-damage premium for every claim-free year. Yours is {{ncb}} percent, and it\'s kept in this renewal premium.',
+  faqNcbNone: 'The no-claim bonus is a discount on the own-damage premium for every claim-free year. Your policy doesn\'t show one at the moment.',
+  faqClaimNcb: 'Usually yes: after a claim, the no-claim bonus goes back to zero at the next renewal, unless the policy has NCB protection. Each claim-free year builds it up again.',
+  faqPriceUp: 'Premiums change each year with the insurer\'s rates, the vehicle\'s age and any claims. Last year it was {{last_premium}}, and the renewal premium is {{premium}}.',
+  faqPriceUpNone: 'Premiums change each year with the insurer\'s rates, the vehicle\'s age and any claims. Our advisor can go through the exact reasons with you.',
+  faqCover: 'A comprehensive policy covers damage to your own vehicle and to others, while third-party covers only damage to others. Our advisor can confirm exactly what your renewal covers.',
+  faqAddons: 'Add-ons like zero depreciation and roadside assistance can be included for an extra premium. Our advisor can tell you which ones your renewal has.',
+  faqPay: 'The link opens a secure payment page, where you can usually pay by UPI, card or net banking. Please enter payment details only on that page, never on a call.',
+  faqDocs: 'Usually no documents are needed to renew on time; the payment link is enough. If anything else is needed, our team will tell you.',
+  faqLink: 'The link comes in a message from {{broker}} and opens a secure payment page. If it stops working, we can send you a new one.',
+  faqLapse: 'If the policy ends before it\'s renewed, the vehicle isn\'t covered from that day, and the insurer may need an inspection first. A long gap can also cost you the no-claim bonus.',
+  faqSwitch: 'Yes, you can choose another insurer at renewal, and your no-claim bonus usually moves with you. Our advisor can compare options for you.',
+  objThink: 'I\'ll send you the renewal details by message, so you can look at them in your own time.',
+  objFamily: 'Please do talk it over at home. I\'ll send you the renewal details by message, so you can show them.',
+  objSalary: 'Just so you know, your insurance {{due}}, and after that the vehicle isn\'t covered until it\'s renewed.',
+  objLastDate: 'Just so you know, your insurance {{due}}. If it lapses, the vehicle isn\'t covered and may need an inspection.',
+  objDealerQuotes: 'It\'s always worth comparing. I have two other options for you.',
+  objCompare: 'It\'s always worth comparing. Shall I send you our renewal details by message, so you can compare?',
+  objAgent: 'If you\'d like to compare, shall I send you our renewal details by message?',
+  compareYes: 'I\'ll send them shortly.',
+  whenBack: 'When shall I call you back?',
+  backIdentity: 'So, am I speaking with {{customer}}?',
+  backGoAhead: 'So, do you have a minute now?',
+  backOffer: 'So, shall I renew it for you?',
+  backChannel: 'So, shall I send the payment link on WhatsApp, or by SMS?',
+  backQuote: 'So, would you like one of the options, or shall I send the details?',
+  backLink: 'So, shall I send you the payment link?',
+  backAdvisor: 'So, shall I ask our advisor to call you?',
+  backTime: 'So, what time would be good to call?',
+  backElseIns: 'So, which insurer did you renew with? You can skip this.',
+  backElseExp: 'And do you know when the new policy ends? You can skip this.',
+  backSold: 'So, would you like a call about insurance for a new vehicle?',
+  backCompare: 'So, shall I send you the renewal details?',
+  renewSms: 'Great. I\'ll send a secure payment link to this number by SMS.',
+  payWarn: 'Please don\'t share card details, OTP or passwords on this call.',
+} as const;
+export const CONV_LINE_KEYS = Object.keys(CONV_LINES_EN) as (keyof typeof CONV_LINES_EN)[];
+
+/** what a customer says for each new answer; the English pack adds the labels */
+export const CONV_REPLIES_EN = {
+  faq_who: { says: 'Which company are you calling from?' },
+  faq_number: { says: 'How did you get my number?' },
+  faq_fraud: { says: 'Is this a fraud call?' },
+  faq_idv: { says: 'What is IDV?' },
+  faq_ncb: { says: 'What is NCB?' },
+  faq_claim_ncb: { says: 'Will I lose my NCB if I make a claim?' },
+  faq_price_up: { says: 'Why is it more than last year?' },
+  faq_cover: { says: 'What does the policy cover?' },
+  faq_addons: { says: 'Does it have zero depreciation?' },
+  faq_pay: { says: 'Can I pay by UPI?' },
+  faq_docs: { says: 'Do I need any documents?' },
+  faq_link: { says: 'Is the link safe?' },
+  faq_lapse: { says: 'What if I miss the due date?' },
+  faq_switch: { says: 'Can I change the insurer?' },
+  think: { says: 'Let me think about it.' },
+  ask_family: { says: 'I\'ll ask my family first.' },
+  salary: { says: 'I\'ll pay after my salary comes.' },
+  lastdate: { says: 'I\'ll renew on the last date.' },
+  dealer: { says: 'The dealer gives it cheaper.' },
+  agent: { says: 'My agent handles it.' },
+  yesSend: { says: 'Yes, please send them.' },
+} as const;
+export const CONV_REPLY_KEYS = Object.keys(CONV_REPLIES_EN) as (keyof typeof CONV_REPLIES_EN)[];
+
+/* Repair, confirmation before a closing outcome, empathy and the closings that name the next step. New in the
+   product (not recorded): listed in meta.unreviewed; packs without a translation use these, also unreviewed. */
+export const HUMAN_LINES_EN = {
+  repSorry: 'Sorry about that. I\'m listening.',
+  repConfused: 'Sorry, let me put it more simply.',
+  repWait: 'Sure, take your time.',
+  repWaitBack: 'I\'m still here, whenever you\'re ready.',
+  repHello: 'Yes, I\'m here.',
+  repSlow: 'Of course, I\'ll go slower.',
+  confirmNotInt: 'Just to confirm, you don\'t want to renew this time?',
+  confirmSold: 'Just to confirm, you\'ve sold this vehicle?',
+  confirmElsewhere: 'Just to confirm, you\'ve already renewed this policy somewhere else?',
+  empathy1: 'I understand.',
+  empathy2: 'Sorry for the trouble.',
+  notIntClose: 'No problem at all. If you change your mind, just call us back on this number. Thank you for your time, and have a good day.',
+  laterCloseWarm: 'Thank you. I\'ll call you then, as agreed. Have a good day.',
+} as const;
+export const HUMAN_LINE_KEYS = Object.keys(HUMAN_LINES_EN) as (keyof typeof HUMAN_LINES_EN)[];
+export const HUMAN_REPLIES_EN = {
+  rep_notlistening: { says: 'You\'re not listening to me.' },
+  rep_wait: { says: 'Wait a minute.' },
+  rep_repeat: { says: 'Sorry, what did you say?' },
+  rep_slow: { says: 'Please speak slowly.' },
+  rep_hello: { says: 'Hello? Are you there?' },
+  rep_confused: { says: 'I don\'t understand.' },
+  yesConfirm: { says: 'Yes, that\'s right.' },
+  noConfirm: { says: 'No, that\'s not what I meant.' },
+} as const;
+export const HUMAN_REPLY_KEYS = Object.keys(HUMAN_REPLIES_EN) as (keyof typeof HUMAN_REPLIES_EN)[];
+const HUMAN_LABELS: Record<keyof typeof HUMAN_REPLIES_EN, string> = {
+  rep_notlistening: 'Asks Ria to listen', rep_wait: 'Asks Ria to wait', rep_repeat: 'Asks Ria to repeat', rep_slow: 'Asks Ria to speak slowly',
+  rep_hello: 'Hello, are you there?', rep_confused: 'Asks what Ria means', yesConfirm: 'Yes, that\'s right', noConfirm: 'No, not what I meant',
+};
+const CONV_LABELS: Record<keyof typeof CONV_REPLIES_EN, string> = {
+  faq_who: 'Asks who is calling', faq_number: 'How did you get my number?', faq_fraud: 'Is this a fraud call?', faq_idv: 'What is IDV?',
+  faq_ncb: 'What is NCB?', faq_claim_ncb: 'Will a claim cost my NCB?', faq_price_up: 'Why higher than last year?', faq_cover: 'What does it cover?',
+  faq_addons: 'Asks about add-ons', faq_pay: 'How can I pay?', faq_docs: 'Documents needed?', faq_link: 'Is the link safe?',
+  faq_lapse: 'What if I miss the date?', faq_switch: 'Can I change insurer?', think: 'Let me think', ask_family: 'Will ask the family',
+  salary: 'After salary', lastdate: 'Will renew on the last date', dealer: 'Dealer is cheaper', agent: 'My agent handles it', yesSend: 'Yes, send the details',
+};
+
 export const en: LangPack = {
   meta: {
     code: 'en', name: 'English', nativeName: 'English', providerCode: 'en-IN', status: 'reviewed',
-    unreviewed: ['unclear1', 'unclear2', 'silence1', 'silenceEnd', 'reply.notRight', 'reply.otherTime', 'reply.insOther', 'reply.lang', 'endEarly', 'message.reminder', 'aiAgain', 'holdOn', 'sorry', 'offTopic', 'defer', 'clarify', 'trust', 'reply.hold', 'reply.angry', 'reply.offtopic', 'reply.question', 'reply.trust', 'reply.unsure', 'reply.priceq'],
+    unreviewed: ['unclear1', 'unclear2', 'silence1', 'silenceEnd', 'reply.notRight', 'reply.otherTime', 'reply.insOther', 'reply.lang', 'endEarly', 'message.reminder', 'aiAgain', 'holdOn', 'sorry', 'offTopic', 'defer', 'clarify', 'trust', 'reply.hold', 'reply.angry', 'reply.offtopic', 'reply.question', 'reply.trust', 'reply.unsure', 'reply.priceq', 'switched', 'rephraseIdentity', 'rephraseYesNo', 'rephraseRenew', 'rephraseChannel', 'rephraseTime', 'rephraseQuote', 'choicesYesNo', 'choicesChannel', 'choicesTime', 'choicesQuote', 'choicesSkip',
+      ...CONV_LINE_KEYS, ...CONV_REPLY_KEYS.map(k => 'reply.' + k), ...HUMAN_LINE_KEYS, ...HUMAN_REPLY_KEYS.map(k => 'reply.' + k)],
   },
   words: {
     greeting: { morning: 'Good morning', afternoon: 'Good afternoon', evening: 'Good evening' },
@@ -20,7 +139,7 @@ export const en: LangPack = {
     ordinals: ['one', 'two'],
     months: MONTHS,
     vehicles: { Sedan: 'sedan', Hatchback: 'hatchback', Motorcycle: 'motorcycle', Scooter: 'scooter', 'Compact SUV': 'compact SUV', MPV: 'MPV' },
-    languageNames: { en: 'English', ta: 'Tamil', hi: 'Hindi', bn: 'Bengali', te: 'Telugu', kn: 'Kannada', ml: 'Malayalam', mr: 'Marathi', gu: 'Gujarati', pa: 'Punjabi', or: 'Odia', as: 'Assamese' },
+    languageNames: { en: 'English', ta: 'Tamil', hi: 'Hindi', bn: 'Bengali', te: 'Telugu', kn: 'Kannada', ml: 'Malayalam', mr: 'Marathi', gu: 'Gujarati', pa: 'Punjabi', or: 'Odia', as: 'Assamese', hg: 'Hinglish' },
   },
   lines: {
     open1: '{{greeting}}, this is {{agent}}. I\'m an AI assistant calling on behalf of {{broker}}.',
@@ -74,6 +193,20 @@ export const en: LangPack = {
     defer: 'I\'ll have our advisor confirm the exact answer to that.',
     clarify: 'Just to be sure, is that a yes or a no?',
     trust: 'That\'s a fair question. I will never ask for card details, OTP or passwords on this call, and you can check with {{broker}} on their usual number.',
+    switched: 'Sure, let\'s continue in English.',
+    rephraseIdentity: 'Sorry, I didn\'t quite get that. Am I speaking with {{customer}}? Just say yes or no.',
+    rephraseYesNo: 'Sorry, I didn\'t quite get that. Could you just say yes or no?',
+    rephraseRenew: 'Sorry, I didn\'t quite get that. Shall I renew it for you? Just say yes or no.',
+    rephraseChannel: 'Sorry, I didn\'t quite get that. Shall I send the payment link on WhatsApp, or by SMS?',
+    rephraseTime: 'Sorry, I didn\'t quite get that. When would be a good time to call? For example, this evening, or tomorrow morning.',
+    rephraseQuote: 'Sorry, I didn\'t quite get that. Would you like the first option, or the second? Or I can send the details on WhatsApp.',
+    choicesYesNo: 'Yes, or no?',
+    choicesChannel: 'WhatsApp, or SMS?',
+    choicesTime: 'Evening, or morning? Or just tell me a time.',
+    choicesQuote: 'First, or second?',
+    choicesSkip: 'That\'s fine, you can also just say skip.',
+    ...CONV_LINES_EN,
+    ...HUMAN_LINES_EN,
   },
   replies: {
     me: { label: 'Yes, speaking', sub: 'Confirms identity', says: 'Yes, speaking.' },
@@ -120,6 +253,8 @@ export const en: LangPack = {
     trust: { label: 'Is this a fraud call?', sub: 'Ria says how to check', says: 'How do I know this is not a fraud call?' },
     unsure: { label: 'Unsure, "let\'s see"', sub: 'Ria asks yes or no', says: 'Let\'s see.' },
     priceq: { label: 'Asks the price', sub: 'Ria says the premium again', says: 'How much is it?' },
+    ...Object.fromEntries(CONV_REPLY_KEYS.map(k => [k, { label: CONV_LABELS[k], says: CONV_REPLIES_EN[k].says }])) as Record<keyof typeof CONV_REPLIES_EN, { label: string; says: string }>,
+    ...Object.fromEntries(HUMAN_REPLY_KEYS.map(k => [k, { label: HUMAN_LABELS[k], says: HUMAN_REPLIES_EN[k].says }])) as Record<keyof typeof HUMAN_REPLIES_EN, { label: string; says: string }>,
   },
   messages: {
     payment: 'Hello {{customer_name}}, this is {{broker_name}}. Here is your secure link to renew insurance for your {{vehicle}} (ending {{registration_last4}}), {{insurer}}, premium ₹{{premium}}: {{payment_link}}. We never ask for card details, OTP or passwords on calls or chat.',

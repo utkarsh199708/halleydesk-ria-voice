@@ -19,6 +19,10 @@ import { createLogger } from './http/logger.js';
 import { createRunner } from './runner.js';
 import { checkVaultKey, createVault } from './vault.js';
 import { ensureRules } from './wiring/rules.js';
+import { createSecrets } from './secrets.js';
+import { seedAgents } from './demo/agents.js';
+import { SARVAM_STT_DEFAULT_MODEL } from '../voice/providers/sarvam/stt.js';
+import { agentEnvOf, stateWithAgentEnv } from './state/index.js';
 
 const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 const firstExisting = (paths: string[]) => paths.find((p) => existsSync(p));
@@ -62,9 +66,17 @@ async function main(): Promise<void> {
      script is approved on the Script and consent screen */
   const first = await ensureRules(db, config.demo);
   if (first.state === 'created') log.info('First start: the rules were saved with script approval required. Ria dials nobody until an administrator approves a script on the Script and consent screen.');
+  const v = config.voice;
+  const browserDemo = config.demo && v.mode === 'native' && v.carrier === 'livekit' && (v.livekit?.mode ?? 'browser') === 'browser';
   /* outcome events for the Halley Desk dashboard: built only with HD_EVENTS=on */
   const hdEvents = config.hdEvents ? createHdEvents({ settings: config.hdEvents, db, log, now }) : undefined;
-  const runner = createRunner({ db, commands: compose.commands, bus, now, defaultRules, ...(hdEvents ? { outcomes: hdEvents.outbox } : {}) });
+  const runner = createRunner({
+    db, commands: compose.commands, bus, now, defaultRules, secrets: createSecrets(config.dataKey!),
+    ...(browserDemo ? { browserDemo } : {}), ...(hdEvents ? { outcomes: hdEvents.outbox } : {}),
+  });
+  /* the sample agents (and in demo mode the sample API connection), when there is no agent yet */
+  const sampleVoice = { tts: { model: v.ttsModel, speaker: v.ttsSpeaker, pace: v.ttsPace }, sttModel: SARVAM_STT_DEFAULT_MODEL };
+  if (await seedAgents(db, { demo: config.demo, now: now(), defaultRules, voice: sampleVoice })) log.info('Added the sample agents "Motor renewals" (published, the default for renewal calls) and "Customer support" (a draft).');
   /* the Halley Desk shared sign-in, only when HD_SSO=on; nothing is asked of the identity service until someone signs in */
   const hdSso = loaded.hdSso ? createHdSso(loaded.hdSso) : undefined;
   const auth = createAuth({ db, now, record: runner.record, ...(loaded.hdSso ? { shared: { only: loaded.hdSso.only } } : {}) });
@@ -101,7 +113,7 @@ async function main(): Promise<void> {
   let closing = false;
   const app = await createApp({
     config, db, runner, vault, bus, auth, ...(hd ? { hd } : {}),
-    composition: { commands: compose.commands, exportsByName: compose.exportsByName, buildClientState: compose.buildClientState, buildClientDelta: compose.buildClientDelta, mayAct: compose.mayAct },
+    composition: { commands: compose.commands, exportsByName: compose.exportsByName, buildClientState: stateWithAgentEnv(agentEnvOf(config)), buildClientDelta: compose.buildClientDelta, mayAct: compose.mayAct },
     routes: ops?.routes, voiceHttp: ops?.voiceHttp, status, now, logger: log,
     trustProxy: loaded.trustProxy,
     webRoot: firstExisting([here('../web/dist'), here('../../src/web/dist')]),

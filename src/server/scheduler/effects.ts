@@ -4,6 +4,7 @@
    returns { postponeUntil } when it must wait without counting an attempt, and throws when it
    failed (the loop decides whether to try again: see retry.ts). */
 import { CommandError, SYSTEM, type CallReport, type Effect } from '../../core/kernel.js';
+import { applyCallStartInputs } from '../integrations/call-start.js';
 import { buildDialogueInput, callingWindowReason, noCallReason, sendBlock } from '../../core/calls/index.js';
 import { scriptStates } from '../../core/compliance/script.js';
 import { getPack, hasPack, MESSAGE_NAMES, renderMessage } from '../../core/langs/index.js';
@@ -31,7 +32,10 @@ export async function runEffect(ctx: OpsContext, q: QueuedJob): Promise<Handled>
     case 'start_call': return startCall(ctx, q.id, e);
     case 'send_message': return sendMessage(ctx, q.id, e);
     case 'create_payment_link': await ctx.linkAddress(e.linkId, e.policyNo); return;
-    case 'schedule_call': return runPlannedFor(ctx, e.policyNo);
+    case 'schedule_call':
+      // a planned call would open a room nobody joins; browser calls start only from a person's browser
+      if (browserCallsOnly(ctx.config)) { ctx.log.info({ policyNo: e.policyNo }, 'scheduled call not started: browser calls start only when a person starts them'); return; }
+      return runPlannedFor(ctx, e.policyNo);
     case 'notify': return notify(ctx, e);
     case 'transfer_call':
       // the voice runtime transfers at the end of the call itself; the effect is the record of it
@@ -48,6 +52,14 @@ export async function runEffect(ctx: OpsContext, q: QueuedJob): Promise<Handled>
 }
 
 /* ---------- start_call ---------- */
+
+/** LiveKit browser calls (demo only): a person's own browser takes the call, so a call starts only when that
+    person starts it; the scheduler never starts one by itself */
+export function browserCallsOnly(config: OpsContext['config']): boolean {
+  const v = config.voice;
+  return v.mode === 'native' && v.carrier === 'livekit' && (v.livekit?.mode ?? 'browser') === 'browser';
+}
+export const BROWSER_ONLY_REASON = 'in browser calls a call starts only when a person starts it from their own browser.';
 
 interface StartView {
   exists: boolean;
@@ -67,7 +79,9 @@ async function startView(ctx: OpsContext, e: Extract<Effect, { type: 'start_call
     const base = { exists: !!policy, made, state: start?.state ?? null, name: policy?.name ?? e.policyNo, block: null, input: null };
     if (!policy || made || start?.state === 'finished' || start?.state === 'stopping') return base;
     const calls = await store.list('call', { where: { policyNo: e.policyNo } });
-    const why = noCallReason(policy, rules, now, calls) ?? callingWindowReason(rules, now, policy.name);
+    /* demo browser calls dial nobody: the calling hours do not stop them (the call record says when they were outside) */
+    const hoursApply = !(ctx.config.demo && browserCallsOnly(ctx.config));
+    const why = noCallReason(policy, rules, now, calls) ?? (hoursApply ? callingWindowReason(rules, now, policy.name) : null);
     if (why) return { ...base, block: why.explain };
     let input: DialogueInput;
     try {
@@ -82,7 +96,9 @@ async function startView(ctx: OpsContext, e: Extract<Effect, { type: 'start_call
       if (err instanceof CommandError && err.code === 'blocked') return { ...base, block: err.message };
       throw err;
     }
-    if (ctx.native) {
+    /* demo mode with browser calls dials nobody: like the simulator it follows the Rules screen's approval switch */
+    const demoBrowser = ctx.config.demo && browserCallsOnly(ctx.config) && rules.languages?.requireApproval === false;
+    if (ctx.native && !demoBrowser) {
       /* Ria says only approved lines: on a real call, only languages whose script the broker approved */
       const states = await scriptStates({ store, rules });
       const approved = new Set(states.filter((s) => s.approved).map((s) => s.lang));
@@ -116,11 +132,26 @@ async function startCall(ctx: OpsContext, jobId: string, e: Extract<Effect, { ty
   if (!v.exists) { if (v.state) await closeStart(ctx, e.callId, 'the policy is no longer on the list.'); return; }
   if (v.state === 'stopping') { await closeStart(ctx, e.callId, 'it was stopped before it was dialled.'); return; }
   if (v.block) { await closeStart(ctx, e.callId, v.block, true); return; }
+  /* the planner does not start browser calls (ticks.ts); one queued some other way, before a restart for example,
+     is closed here as not made, without a report and without another try */
+  if (e.reason === 'queue' && browserCallsOnly(ctx.config)) {
+    ctx.log.info({ callId: e.callId, policyNo: e.policyNo }, 'automatic call not started: browser calls start only when a person starts them');
+    await closeStart(ctx, e.callId, BROWSER_ONLY_REASON, true);
+    return;
+  }
   if (ctx.calls.size() >= ctx.config.voice.maxConcurrentCalls) {
     return { postponeUntil: new Date(now.getTime() + BUSY_WAIT_SEC * 1000), note: 'all ' + ctx.config.voice.maxConcurrentCalls + ' lines are busy; the call waits for one to end' };
   }
+  /* agent builder: inputs the agent fetches from its call-start API (its timeout and "skip or use the list's
+     values" rule apply) */
+  if (ctx.integrations && v.input?.agent) {
+    const filled = await applyCallStartInputs(v.input, ctx.integrations);
+    if ('skip' in filled) { await closeStart(ctx, e.callId, filled.skip, true); return; }
+    v.input = filled.input;
+  }
   let to = '';
-  if (ctx.native) {
+  // a LiveKit browser call connects a person's own browser and dials nobody, so no number is read
+  if (ctx.native && !browserCallsOnly(ctx.config)) {
     to = (await ctx.vault.get(e.policyNo)) ?? '';
     if (!to) {
       await ctx.report(failedReport(e, now, 'No phone number is stored for ' + v.name + '. Load the renewal list again with the customer\'s mobile number, then start the call.'));

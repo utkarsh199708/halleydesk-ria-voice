@@ -5,6 +5,7 @@
    (-র or -এর) depends on how a name the pack never sees ends.
    Ria's name in Bengali script is রিয়া; it comes from rules.agentNameByLang.bn. */
 import { LINE_KEYS, MESSAGE_KEYS, REPLY_KEYS, type LangPack } from './pack.js';
+import { CONV_LINES_EN, CONV_REPLIES_EN, HUMAN_LINES_EN, HUMAN_REPLIES_EN } from './en.js';
 import { grp } from '../format.js';
 import { diffDays, istDate } from '../time.js';
 
@@ -92,6 +93,21 @@ export const bn: LangPack = {
     defer: 'এর সঠিক উত্তর আমি আমাদের উপদেষ্টার কাছ থেকে নিশ্চিত করে জানাব।',
     clarify: 'নিশ্চিত হওয়ার জন্য জিজ্ঞেস করছি, আপনার উত্তর কি হ্যাঁ, না কি না?',
     trust: 'এটা ন্যায্য প্রশ্ন। এই কলে আমি কখনও কার্ডের তথ্য, OTP বা পাসওয়ার্ড চাইব না, আর আপনি {{broker}}-এর নিজস্ব নম্বরে ফোন করেও যাচাই করতে পারেন।',
+    switched: 'হ্যাঁ, নিশ্চয়ই, বাংলায় কথা বলি।',
+    rephraseIdentity: 'দুঃখিত, আর একবার বলবেন? আপনি কি {{customer}} বলছেন?',
+    rephraseYesNo: 'দুঃখিত, আর একবার বলবেন?',
+    rephraseRenew: 'দুঃখিত, আর একবার বলবেন?',
+    rephraseChannel: 'দুঃখিত, আর একবার বলবেন?',
+    rephraseTime: 'দুঃখিত, আর একবার বলবেন?',
+    rephraseQuote: 'দুঃখিত, আর একবার বলবেন?',
+    choicesYesNo: 'দুঃখিত, আর একবার বলবেন?',
+    choicesChannel: 'দুঃখিত, আর একবার বলবেন?',
+    choicesTime: 'দুঃখিত, আর একবার বলবেন?',
+    choicesQuote: 'দুঃখিত, আর একবার বলবেন?',
+    choicesSkip: 'দুঃখিত, আর একবার বলবেন?',
+    /* not translated yet: the English wording, listed as unreviewed */
+    ...CONV_LINES_EN,
+    ...HUMAN_LINES_EN,
   },
   replies: {
     me: { says: 'হ্যাঁ, বলছি।' },
@@ -138,6 +154,8 @@ export const bn: LangPack = {
     trust: { says: 'কীভাবে বুঝব এটা প্রতারণার কল নয়?' },
     unsure: { says: 'দেখি।' },
     priceq: { says: 'কত টাকা লাগবে?' },
+    ...CONV_REPLIES_EN,
+    ...HUMAN_REPLIES_EN,
   },
   messages: {
     payment: 'নমস্কার {{customer_name}}, {{broker_name}} থেকে জানাচ্ছি। আপনার {{vehicle}} (নম্বরের শেষে {{registration_last4}}) ইনস্যুরেন্স রিনিউ করার নিরাপদ লিংক: {{payment_link}}। {{insurer}}, প্রিমিয়াম ₹{{premium}}। আমরা কখনও কল বা চ্যাটে কার্ডের তথ্য, OTP বা পাসওয়ার্ড চাই না।',

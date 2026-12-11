@@ -21,6 +21,8 @@ export interface CallStart {
   at: string;
   /** who asked: a person's name, or 'Automatic' for the scheduler */
   by: string;
+  /** the account id of who asked (records made before it was kept have only the name) */
+  byId?: string;
   byRole: ActorKind;
   reason: StartReason;
   /** language the call starts in */
@@ -32,6 +34,10 @@ export interface CallStart {
   stoppedBy?: string | null;
   /** set when the call was cancelled while it waited to be dialled (do not call, paid, paused), with the reason */
   cancelled?: { at: string; by: string; reason: string } | null;
+  /** the agent the call runs with (chosen, or the default renewals agent when the call started), and which of its
+      versions: a published version number, or 'draft' for a test call from the builder. Absent: the built-in script. */
+  agentId?: string;
+  agentVersion?: number | 'draft';
 }
 
 /** A payment against a policy's payment link. Staff-recorded payments are "to be confirmed" until the
@@ -95,6 +101,9 @@ declare module './types.js' {
     failure?: string;
     /** what the payment status of the lead now is */
     paid?: boolean;
+    /** the agent and version the call ran with (from its CallStart); absent for calls with the built-in script */
+    agentId?: string;
+    agentVersion?: number | 'draft';
   }
   interface MessageRecord {
     /** why it went out, in words */

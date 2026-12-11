@@ -22,6 +22,10 @@ export interface RunnerDeps {
   bus: Bus;
   now: () => Date;
   defaultRules?: () => Rules;
+  /** demo mode with browser calls over LiveKit (see Ctx.browserDemo) */
+  browserDemo?: boolean;
+  /** seals the secrets of API connections (secrets.ts); commands that store one refuse without it */
+  secrets?: Ctx['secrets'];
   /** where the outcome facts a command states are stored (HD_EVENTS=on); absent, commands are given no way to state one */
   outcomes?: OutcomeSink;
 }
@@ -52,6 +56,13 @@ export function readableZodError(err: ZodError): string {
   });
   return 'Please check the request. ' + parts.join('; ') + '.';
 }
+
+/* The agent builder's commands read a record and write it back (agents.update checks the draft revision it was
+   given; publish numbers the next version; connections.remove checks that no agent uses it). On PostgreSQL two of
+   them at once in READ COMMITTED would both pass their check and the second would overwrite the first, so they
+   take one transaction lock between them and run one at a time. They are rare, so one lock is enough. */
+const SERIAL_AREAS = ['agents.', 'connections.'];
+export const serialLock = (name: string): string | null => (SERIAL_AREAS.some((p) => name.startsWith(p)) ? 'commands:agent-builder' : null);
 
 const digest = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).digest('hex').slice(0, 32);
 
@@ -93,7 +104,9 @@ export function createRunner(deps: RunnerDeps): PlatformRunner {
     const now = deps.now();
     const at = istIso(now);
     const touches = new Touches();
+    const lock = serialLock(name);
     const out = await deps.db.tx(async (db) => {
+      if (lock) await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [lock]);
       const store = new PgStore(db, { ...storeOpts, track: touches });
       const jobs = new PgJobQueue(db);
       const rules = await store.rules();
@@ -102,6 +115,8 @@ export function createRunner(deps: RunnerDeps): PlatformRunner {
       const facts: OutcomeFact[] = [];
       const ctx: Ctx = {
         now, actor, store, rules,
+        ...(deps.browserDemo ? { browserDemo: true } : {}),
+        ...(deps.secrets ? { secrets: deps.secrets } : {}),
         audit: (action, text, policyNo) => { audits.push({ action, text, ...(policyNo ? { policyNo } : {}) }); },
         effect: (e) => { effects.push(e); },
         ...(deps.outcomes ? { outcome: (f: OutcomeFact) => { facts.push(f); } } : {}),

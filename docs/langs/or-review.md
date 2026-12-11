@@ -51,6 +51,7 @@ Ria must, in every language: say she is an AI assistant in her first line; say t
 | lines.unclear2 | କ୍ଷମା କରିବେ, ମୁଁ ଠିକ୍ ବୁଝିପାରୁନି। ମୁଁ ଆପଣଙ୍କୁ ଆମ ଟିମର ଜଣେ ଲୋକଙ୍କ ସହ କନେକ୍ଟ କରୁଛି। | Forgive me, I am not understanding properly. I am connecting you to a person from our team. |  |
 | lines.silence1 | କ୍ଷମା କରିବେ, ମୁଁ ଆପଣଙ୍କ କଥା ଶୁଣିପାରୁନି। ଆପଣ ଲାଇନରେ ଅଛନ୍ତି କି? | Forgive me, I cannot hear you. Are you on the line? |  |
 | lines.silenceEnd | ଏବେ ବି ଆପଣଙ୍କ କଥା ଶୁଣିପାରୁନି, ତେଣୁ ପରେ ପୁଣି ଫୋନ୍ କରିବି। ଧନ୍ୟବାଦ। ନମସ୍କାର। | I still cannot hear you, so I will call again later. Thank you. Goodbye. |  |
+| lines.switched | ହଁ, ନିଶ୍ଚୟ, ଓଡ଼ିଆରେ କଥା ହେବା। | Yes, of course, let us talk in Odia. _(Said once after Ria follows the customer into another language; new, not yet reviewed)_ |  |
 | replies.me | ହଁ, ମୁଁ କହୁଛି। | Yes, I am speaking. |  |
 | replies.family | ସେ ଏବେ ଘରେ ନାହାନ୍ତି। ମୁଁ ତାଙ୍କ ଘର ଲୋକ କହୁଛି। | He/she is not at home now. I am from their household, speaking. |  |
 | replies.wrongnum | ସରି, ଏଇଟା ଭୁଲ ନମ୍ବର। | Sorry, this is the wrong number. |  |

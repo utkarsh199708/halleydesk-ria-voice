@@ -1,7 +1,7 @@
 /* The voice runtime as the rest of the product sees it. */
 export { createNativeVoice, voiceSelfCheck, looksLike1600, HEADSET_NOTE } from './runtime/create.js';
-export type { NativeVoiceConfig, NativeVoiceDeps, CheckItem } from './runtime/create.js';
-export { NativeVoiceRuntime } from './runtime/native.js';
+export type { NativeVoiceConfig, NativeVoiceDeps, CheckItem, AgentDeps } from './runtime/create.js';
+export { NativeVoiceRuntime, agentTransfer, agentSessionTuning } from './runtime/native.js';
 export type { RuntimeOptions, VoiceEvent } from './runtime/native.js';
 export { fileRecordings } from './runtime/recordings.js';
 export { realClock, VirtualClock } from './runtime/clock.js';
@@ -23,3 +23,9 @@ export type { PlivoConfig } from './telephony/plivo.js';
 export type { ExotelConfig } from './telephony/exotel.js';
 export type { FetchFn } from './telephony/types.js';
 export { CarrierError } from './telephony/types.js';
+export {
+  LiveKitCarrier, MemoryHeardBus, createLiveKitSdk, roomName, RIA_IDENTITY, CUSTOMER_IDENTITY, HEARD_TOPIC, LINE_TOPIC,
+} from './livekit/index.js';
+export type {
+  LiveKitCarrierOptions, LiveKitSdk, LiveKitSettings, LiveKitCalls, LiveKitJoin, LiveKitMode, HeardMessage, HeardTextBus, LineMessage,
+} from './livekit/index.js';

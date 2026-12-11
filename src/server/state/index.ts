@@ -40,6 +40,7 @@ import { reviewReasons, REVIEW_WORDS } from '../../core/scoring/lead-qual.js';
 import { leadRow } from '../../core/data/lead-list.js';
 import { advisorBrief, advisorOffer, freeAdvisor } from '../../core/people/advisor.js';
 import { followUpPreview } from '../../core/calls/followup.js';
+import { agentState, NO_AGENT_ENV, type AgentEnv } from './agents.js';
 
 /** the newest Activity entries a screen loads; older ones are in the Activity export */
 export const AUDIT_LIMIT = 3000;
@@ -125,8 +126,15 @@ function configOf(rules: Rules, adminName: string) {
   };
 }
 
-/** `recording`: this server keeps the audio of its calls, so the Live call screen shows the notice */
-export interface StateExtra { demo: boolean; status: { part: string; ok: boolean; detail: string }[]; recording?: boolean }
+export interface StateExtra {
+  demo: boolean; status: { part: string; ok: boolean; detail: string }[];
+  /** demo mode taking calls in a browser over LiveKit: calls are real conversations, not simulated */
+  browserCalls?: boolean;
+  /** the server's settings the agent builder shows (language model, speech); absent: none of them set */
+  agents?: AgentEnv;
+  /** this server keeps the audio of its calls, so the Live call screen shows the notice */
+  recording?: boolean;
+}
 
 /* ---------- estimates kept between requests ----------
    The estimate of a policy depends on the policy, its calls this cycle, the rules and the day. It is worked out
@@ -301,9 +309,11 @@ export async function clientState(store: Store, rules: Rules, actor: Actor, now:
   const messages: Record<string, Record<string, string>> = {};
   for (const l of enabled) messages[l] = { ...getPack(l).messages };
 
+  const builder = await agentState({ store, rules, actor, now, policies: all.allPolicies, calls: all.allCalls, env: extra.agents ?? NO_AGENT_ENV });
+
   const parts = extra.status;
   const calling = connection(parts, /voice|carrier|telephon/i);
-  const simulator = extra.demo || parts.some(p => /simulat/i.test(p.part + ' ' + p.detail) && p.ok);
+  const simulator = !extra.browserCalls && (extra.demo || parts.some(p => /simulat/i.test(p.part + ' ' + p.detail) && p.ok));
 
   return {
     version: 1,
@@ -351,6 +361,10 @@ export async function clientState(store: Store, rules: Rules, actor: Actor, now:
       payments: connection(parts, /payment/i),
     },
     status: parts,
+    /* the agent builder (administrators and the desk; a POSP gets empty lists) */
+    agents: builder.agents,
+    integrations: builder.integrations,
+    agentCatalog: builder.agentCatalog,
   };
 }
 
@@ -408,5 +422,10 @@ export async function clientDelta(store: Store, rules: Rules, actor: Actor, now:
 export type ClientDelta = NonNullable<Awaited<ReturnType<typeof clientDelta>>>;
 
 export const buildClientState: BuildClientState = clientState;
+/** the state builder with the server's settings for the agent builder (main.ts passes the configuration's) */
+export function stateWithAgentEnv(env: AgentEnv): BuildClientState {
+  return (store, rules, actor, now, extra) => clientState(store, rules, actor, now, { ...extra, agents: env });
+}
+export { agentEnvOf, type AgentEnv } from './agents.js';
 export type ClientState = Awaited<ReturnType<typeof clientState>>;
 export type { Lead, Policy };

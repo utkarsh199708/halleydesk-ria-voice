@@ -10,7 +10,7 @@ import type { LoopbackScript } from '../telephony/loopback.js';
 import type { FetchFn } from '../telephony/types.js';
 import { realClock, type Clock } from './clock.js';
 import type { VoiceLog } from './log.js';
-import { NativeVoiceRuntime } from './native.js';
+import { NativeVoiceRuntime, type RuntimeOptions } from './native.js';
 import { logSink, TurnLatencyLog, type TurnLogSink } from './turn-log.js';
 import { WarmPool, type Warmable } from '../providers/warm.js';
 
@@ -34,7 +34,10 @@ export interface NativeVoiceConfig {
   session?: Partial<SessionTuning>;
 }
 
-export interface NativeVoiceDeps {
+/** per-agent parts (see RuntimeOptions): the agent's voice and speech to text, and what prompted agents need */
+export type AgentDeps = Pick<RuntimeOptions, 'voiceFor' | 'sttFor' | 'loadConnections' | 'chatFor' | 'toolRunner'>;
+
+export interface NativeVoiceDeps extends AgentDeps {
   voice: Voice;
   stt: SpeechToText;
   nlu: Nlu;
@@ -80,6 +83,11 @@ export function createNativeVoice(config: NativeVoiceConfig, deps: NativeVoiceDe
     ...(deps.closingLine ? { closingLine: deps.closingLine } : {}),
     ...(deps.log ? { log: deps.log } : {}),
     ...(pool ? { warm: () => pool.ensure('call') } : {}),
+    ...(deps.voiceFor ? { voiceFor: deps.voiceFor } : {}),
+    ...(deps.sttFor ? { sttFor: deps.sttFor } : {}),
+    ...(deps.loadConnections ? { loadConnections: deps.loadConnections } : {}),
+    ...(deps.chatFor ? { chatFor: deps.chatFor } : {}),
+    ...(deps.toolRunner ? { toolRunner: deps.toolRunner } : {}),
   });
   const sink = deps.turnLatencySink ?? (deps.log ? logSink(deps.log) : null);
   const turnLog = sink ? new TurnLatencyLog({ clock, sink }) : null;

@@ -54,6 +54,7 @@ Things that must not change in meaning: Ria says she is an AI assistant (open1, 
 | `silence1` | ಕ್ಷಮಿಸಿ, ನಿಮ್ಮ ಧ್ವನಿ ಕೇಳಿಸುತ್ತಿಲ್ಲ. ಲೈನ್‌ನಲ್ಲಿ ಇದ್ದೀರಾ? | Sorry, your voice is not audible. Are you on the line? | Sorry, I can't hear you. Are you still there? |  |
 | `silenceEnd` | ಇನ್ನೂ ನಿಮ್ಮ ಧ್ವನಿ ಕೇಳಿಸುತ್ತಿಲ್ಲ. ಆಮೇಲೆ ಮತ್ತೆ ಕರೆ ಮಾಡುತ್ತೇನೆ. ಧನ್ಯವಾದಗಳು. ನಮಸ್ಕಾರ. | Your voice is still not audible. I will call again later. Thank you. Namaskara. | I still can't hear you, so I'll call again later. Thank you. Goodbye. |  |
 
+| `switched` | ಸರಿ, ಖಂಡಿತ, ಕನ್ನಡದಲ್ಲಿ ಮಾತಾಡೋಣ. | Okay, sure, let us talk in Kannada. _(Said once after Ria follows the customer into another language; new, not yet reviewed)_ | Sure, let's continue in English. |  |
 ## Customer replies (played by the simulator, shown in the transcript)
 
 | Key | Kannada (draft) | Back-translation | English original | Reviewer correction |

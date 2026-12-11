@@ -213,7 +213,7 @@ describe('englishLines', () => {
     const d = dlg({ lang: 'ta' });
     d.start(); d.handle('me');
     d.unclear('?');
-    expect(d.englishLines().map(l => l.key)).toEqual(['unclear1']);
+    expect(d.englishLines().map(l => l.key)).toEqual(['rephraseYesNo']);
     expect(d.englishLines()[0].lang).toBe('en');
   });
 });

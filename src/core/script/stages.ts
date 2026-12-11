@@ -72,6 +72,7 @@ const POINT_STAGE: Readonly<Record<string, ConversationStage>> = {
   identity: 'GREETING', identityAgain: 'GREETING',
   goAhead: 'PURPOSE',
   offer: 'QUALIFY', quotes: 'QUALIFY', quoteOk: 'QUALIFY', advisorAsk: 'QUALIFY',
+  compareAsk: 'QUALIFY', confirmNotInt: 'QUALIFY', confirmSold: 'QUALIFY', confirmElsewhere: 'QUALIFY',
   channel: 'QUALIFIED', channelAfterCard: 'QUALIFIED', advisorTime: 'QUALIFIED',
   callbackTime: 'NOT_NOW', callbackConfirm: 'NOT_NOW', family: 'NOT_NOW',
   elseIns: 'NOT_INTERESTED', elseExp: 'NOT_INTERESTED', sold: 'NOT_INTERESTED',

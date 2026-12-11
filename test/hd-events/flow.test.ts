@@ -51,7 +51,8 @@ describe('a demo run', () => {
     const h = await make({ config: { demo: true } });
     expect(h.w.ops.demo.seeded).toBe(true);
     const policies = await h.w.store.list('policy');
-    expect(policies).toHaveLength(12);
+    // the twelve sample policies and the three customers who prefer Hindi or Hinglish
+    expect(policies).toHaveLength(15);
     // nobody has chosen the comparison group's share yet: the sample list waits to be placed in its group
     expect(await h.rows()).toEqual([]);
     expect(policies.map((p) => p.assignment)).toEqual(policies.map((p) => ({ endDate: p.expiry, group: null })));
@@ -225,7 +226,8 @@ describe('a journey that ends with no renewal', () => {
     const scripts: Record<string, [string[], string, string | null]> = {
       'DM-T-0011': [['me', 'go', 'sold', 'yes'], 'sold', 'closed'],
       'DM-T-0012': [['me', 'go', 'elsewhere', 'skip', 'expsame'], 'renewed_elsewhere', 'closed'],
-      'DM-T-0013': [['me', 'go', 'notint'], 'not_interested', 'rejected'],
+      // "not interested" is checked once before the call closes on it
+      'DM-T-0013': [['me', 'go', 'notint', 'right'], 'not_interested', 'rejected'],
       // nobody who owns the policy was reached: no case
       'DM-T-0014': [['wrongnum'], 'wrong_person', null],
     };

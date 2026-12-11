@@ -2,22 +2,34 @@
    reports every call exactly once. Implements kernel.VoiceRuntime.
 
    The customer's full number is handed to the carrier to dial and then dropped: it is not kept
-   on the call, not logged and never put in a report. */
+   on the call, not logged and never put in a report.
+
+   A call that runs with a configured agent (DialogueInput.agent) gets that agent's settings: its timing
+   (end of speech pause, interruptions, silence wait, call length limit), its understanding threshold, its
+   voice and speech to text (voiceFor / sttFor), and its transfer number or no transfer at all. Without an
+   agent everything is as configured for the server.
+
+   Prompted agents need their API connections and a language model. Getting them is async while
+   CreateDialogue is not, so it is done in start(), before anyone is dialled; when it fails the call is
+   reported as failed with the reason (for example NO_MODEL_REASON) and nobody is dialled. */
 import { CommandError, type CallReport, type CallRequest, type CreateDialogue, type LangCode, type SpokenLine, type VoiceRuntime } from '../../core/kernel.js';
 import type { DialogueInput } from '../../core/types.js';
 import { istIso } from '../../core/time.js';
 import type { CallProgress, HttpIn, HttpOut, MediaStream, Nlu, SpeechToText, TelephonyProvider, Voice, VoiceHttp, WebSocketLike } from '../contracts.js';
 import { NotConfiguredError } from '../contracts.js';
 import { CallSession } from '../session/call-session.js';
+import type { ResolvedAgent } from '../../core/agents/types.js';
+import { createPromptedDialogue } from '../prompted/dialogue.js';
+import { isPrompted, preparePrompted, type PreparedPrompted, type PromptedSetup } from '../prompted/prepare.js';
 import type { SaveRecording } from '../session/recorder.js';
-import type { SessionTuning } from '../session/types.js';
+import { SESSION_DEFAULTS, type SessionTuning } from '../session/types.js';
 import { frameMsOf, isInProcess } from '../telephony/types.js';
 import { realClock, type Clock, type TimerId } from './clock.js';
 import { errorText, silentLog, type VoiceLog } from './log.js';
 
 export type VoiceEvent = { callId: string; type: 'ringing' | 'answered' | 'line' | 'heard' | 'partial' | 'speech_start' | 'speech_end' | 'stt_final' | 'barge_in' | 'audio_played' | 'state' | 'ended'; data: unknown };
 
-export interface RuntimeOptions {
+export interface RuntimeOptions extends PromptedSetup {
   carrier: TelephonyProvider;
   voice: Voice;
   stt: SpeechToText;
@@ -46,6 +58,10 @@ export interface RuntimeOptions {
   warm?: () => Promise<unknown>;
   /** longest wait for calls in progress when the runtime closes */
   closeTimeoutMs?: number;
+  /** the voice a call with this agent speaks with (its model, speaker and pace); absent or failing: `voice` */
+  voiceFor?: (agent: ResolvedAgent) => Voice;
+  /** speech to text for a call with this agent (its model and mode); absent or failing: `stt` */
+  sttFor?: (agent: ResolvedAgent) => SpeechToText;
 }
 
 interface LiveCall {
@@ -65,6 +81,8 @@ interface LiveCall {
   settle: () => void;
   /** the carrier said the call ended before its audio connected */
   endedEarly: boolean;
+  /** a prompted agent's model and connections, gathered before dialling */
+  prompted: PreparedPrompted | null;
 }
 
 export class NativeVoiceRuntime implements VoiceRuntime {
@@ -105,9 +123,21 @@ export class NativeVoiceRuntime implements VoiceRuntime {
     const settled = new Promise<void>((r) => { settle = r; });
     const call: LiveCall = {
       callId: req.callId, policyNo: req.policyNo, input: req.input, startedAt: this.clock.now(), answeredAt: null,
-      providerCallId: null, machine: false, session: null, timers: [], done: false, settled, settle, endedEarly: false,
+      providerCallId: null, machine: false, session: null, timers: [], done: false, settled, settle, endedEarly: false, prompted: null,
     };
     this.calls.set(call.callId, call);
+    const agent = req.input.agent;
+    if (isPrompted(agent)) {
+      try {
+        call.prompted = await preparePrompted(agent, this.o);
+        if (call.prompted.missing.length) this.log.warn({ callId: call.callId, agent: agent.id, missing: call.prompted.missing }, 'API connections of the agent were not found; the call goes on without them');
+      } catch (e) {
+        this.log.warn({ callId: call.callId, policyNo: call.policyNo, agent: agent.id, err: errorText(e) }, 'the prompted agent could not be prepared; nobody was dialled');
+        await this.finish(call, this.unconnected(call, 'failed', errorText(e)));
+        return;
+      }
+      if (call.done) return;
+    }
     const ringSec = this.o.ringSec ?? 30;
     try {
       const placed = await this.o.carrier.placeCall({ callId: req.callId, to: req.to, from: this.o.callerId, ringSec });
@@ -248,29 +278,39 @@ export class NativeVoiceRuntime implements VoiceRuntime {
       this.emit(call, 'answered', { machine: call.machine });
     }
     let dialogue;
+    const input = { ...call.input, callId: call.callId } as DialogueInput;
     try {
-      dialogue = this.o.createDialogue({ ...call.input, callId: call.callId } as DialogueInput);
+      dialogue = call.prompted
+        ? createPromptedDialogue(input, { ...call.prompted, log: this.log })
+        : this.o.createDialogue(input);
     } catch (e) {
       this.log.error({ callId, policyNo: call.policyNo, err: errorText(e) }, 'script engine could not start the call');
-      void this.finish(call, this.unconnected(call, 'failed', 'The script engine could not start the call: ' + errorText(e)));
+      void this.finish(call, this.unconnected(call, 'failed', (call.prompted ? 'The agent could not start the call: ' : 'The script engine could not start the call: ') + errorText(e)));
       stream.close();
       void this.hangupQuietly(call);
       return;
     }
     const carrier = this.o.carrier;
     const pid = call.providerCallId;
+    const agent = call.input.agent;
+    const tuning = { ...this.o.session, ...(agent ? agentSessionTuning(agent, this.o.session?.maxCallMs ?? SESSION_DEFAULTS.maxCallMs) : {}) };
+    const transfer = agent ? agentTransfer(agent, this.o.transferTo) : { to: this.o.transferTo, off: false };
     const session = new CallSession({
       callId, policyNo: call.policyNo, stream, dialogue,
-      voice: this.o.voice, stt: this.o.stt, sttKeyterms: sttKeyterms(call.input), nlu: this.o.nlu, clock: this.clock,
+      voice: agent ? this.agentPart('voice', () => this.o.voiceFor?.(agent), this.o.voice, call) : this.o.voice,
+      stt: agent ? this.agentPart('speech to text', () => this.o.sttFor?.(agent), this.o.stt, call) : this.o.stt,
+      sttKeyterms: sttKeyterms(call.input), nlu: this.o.nlu, clock: this.clock,
       startedAt: call.startedAt, answeredAt: call.answeredAt, frameMs: frameMsOf(carrier),
       hangup: async () => { try { if (pid) await carrier.hangup(pid); } finally { (call.stream ?? stream).close(); } },
       ...(carrier.transfer && pid ? { transfer: (to: string) => carrier.transfer!(pid, to) } : {}),
-      ...(this.o.transferTo ? { transferTo: this.o.transferTo } : {}),
+      ...(transfer.to ? { transferTo: transfer.to } : {}),
+      ...(transfer.off ? { transferOff: true } : {}),
       machineAtAnswer: call.machine,
       onEvent: (type, data) => this.emit(call, type, data),
-      ...(this.o.session ? { tuning: this.o.session } : {}),
+      ...(Object.keys(tuning).length ? { tuning } : {}),
       ...(this.o.saveRecording ? { record: this.o.saveRecording } : {}),
       ...(this.o.closingLine ? { closingLine: this.o.closingLine } : {}),
+      ...(Array.isArray(call.input.langs) && call.input.langs.length ? { langs: [...new Set([call.input.lang, ...call.input.langs])] } : {}),
       log: this.log,
     });
     call.session = session;
@@ -305,6 +345,18 @@ export class NativeVoiceRuntime implements VoiceRuntime {
         try { socket.close(1008); } catch { /* already closed */ }
       },
     );
+  }
+
+  /* ---------- the agent of a call ---------- */
+
+  /** the agent's own voice or speech to text, or the server's when it has none or it cannot be built */
+  private agentPart<T>(what: string, build: () => T | undefined, fallback: T, call: LiveCall): T {
+    try {
+      return build() ?? fallback;
+    } catch (e) {
+      this.log.warn({ callId: call.callId, agent: call.input.agent?.id, err: errorText(e) }, 'the agent\'s ' + what + ' could not be set up; the server\'s is used');
+      return fallback;
+    }
   }
 
   /* ---------- reports ---------- */
@@ -353,6 +405,34 @@ export class NativeVoiceRuntime implements VoiceRuntime {
       this.log.warn({ callId: call.callId, err: errorText(e) }, 'hang-up request failed');
     }
   }
+}
+
+/** where a transfer of this agent's call goes: its own team number when set, none when it has transfers off. A
+    number from the customer's row (to = 'row') cannot be used: the values of a call never hold a full phone
+    number, so such a call goes to the server's team number. */
+export function agentTransfer(agent: ResolvedAgent, serverTo: string | undefined): { to: string | undefined; off: boolean } {
+  const t = agent.config.transfer;
+  if (!t || t.enabled === false) return { to: undefined, off: true };
+  const own = t.to === 'team' ? String(t.number ?? '').trim() : '';
+  return { to: own || serverTo, off: false };
+}
+
+/** an agent's timing and understanding settings for the call session. The call length can be shortened, never
+    made longer than the server's own limit (the carrier's backstop is set from that). */
+export function agentSessionTuning(agent: ResolvedAgent, serverMaxCallMs: number): Partial<SessionTuning> {
+  const c = agent.config?.conversation;
+  const u = agent.config?.voice?.understanding;
+  const out: Partial<SessionTuning> = {};
+  const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+  if (num(c?.endPauseMs)) out.endPauseMs = c.endPauseMs;
+  if (typeof c?.allowInterrupt === 'boolean') out.allowBargeIn = c.allowInterrupt;
+  if (num(c?.interruptMs)) out.bargeInMs = c.interruptMs;
+  if (num(c?.silencePromptSec)) out.silenceMs = c.silencePromptSec * 1000;
+  if (num(c?.maxCallMin)) out.maxCallMs = Math.min(c.maxCallMin * 60_000, serverMaxCallMs);
+  if (num(u?.minConfidence)) out.minConfidence = u.minConfidence;
+  const follow = c?.followLanguage;
+  if (follow === 'after1' || follow === 'after2' || follow === 'never') out.langSwitchAfter = follow === 'never' ? 0 : follow === 'after2' ? 2 : 1;
+  return out;
 }
 
 /** Bias toward the broker's fixed domain words only. The realtime recognizer takes these in its

@@ -10,7 +10,7 @@ const p102 = samplePolicies(now).find(p => p.no === 'HD-MOT-2026-00102')!;
 
 describe('the pack registry', () => {
   it('has English and Tamil with their provider codes', () => {
-    expect(listPacks().map(p => p.meta.code)).toEqual(['en', 'ta', 'hi', 'bn', 'te', 'kn', 'ml', 'mr', 'gu', 'pa', 'or', 'as']);
+    expect(listPacks().map(p => p.meta.code)).toEqual(['en', 'ta', 'hi', 'hg', 'bn', 'te', 'kn', 'ml', 'mr', 'gu', 'pa', 'or', 'as']);
     expect(hasPack('ta')).toBe(true);
     expect(hasPack('TA')).toBe(true);
     expect(hasPack('hi')).toBe(true);
@@ -50,7 +50,7 @@ describe('checkPack', () => {
   });
 
   it('marks the lines new in the product as not yet reviewed', () => {
-    for (const pack of listPacks()) expect(pack.meta.unreviewed).toEqual(expect.arrayContaining(['unclear1', 'unclear2', 'silence1', 'silenceEnd']));
+    for (const pack of listPacks()) expect(pack.meta.unreviewed).toEqual(expect.arrayContaining(['unclear1', 'unclear2', 'silence1', 'silenceEnd', 'switched']));
   });
 });
 
@@ -111,5 +111,60 @@ describe('messages', () => {
     const en = getPack('en');
     expect(renderMessage(en, 'callback', messageVars(en, p102, rules, now))).toContain('{{callback_time}}');
     expect(renderMessage(en, 'payment', messageVars(en, p102, rules, now))).toContain('{{payment_link}}');
+  });
+});
+
+describe('Hinglish', () => {
+  const hg = getPack('hg');
+  const at = (d: number, mins: number) => slotAt(now, d, mins);
+
+  it('is a draft in Roman letters, spoken and heard by the provider as Hindi, with every line waiting for review', () => {
+    expect(hg.meta).toMatchObject({ code: 'hg', name: 'Hinglish', nativeName: 'Hinglish', providerCode: 'hi-IN', status: 'draft' });
+    expect(hg.meta.unreviewed).toEqual(expect.arrayContaining([...LINE_KEYS, 'reply.me', 'message.payment']));
+    for (const k of LINE_KEYS) expect(hg.lines[k], k).toMatch(/^[\x20-\x7e₹]+$/);
+  });
+
+  it('keeps the guardrails in its wording', () => {
+    expect(hg.lines.open1.split('.')[0]).toMatch(/AI assistant/);
+    expect(hg.lines.open1.split('.')[0]).toMatch(/\{\{broker\}\} ki taraf se/);
+    expect(hg.lines.open2.indexOf('record')).toBeLessThan(hg.lines.open2.indexOf('{{customer}}'));
+    for (const k of ['renew2', 'cardStop', 'quoteChosen'] as const) expect(hg.lines[k]).toMatch(/mat batayiye/);
+    expect(hg.lines.discount).toMatch(/discount nahi de sakti/);
+    expect(hg.lines.human1).toMatch(/team se connect/);
+  });
+
+  it('says amounts, dates and callback times the way Hinglish speakers do', () => {
+    expect(hg.grammar.money(16600)).toBe('₹16,600');
+    expect(hg.grammar.money(144170)).toBe('₹1,44,170');
+    expect(hg.grammar.date('2026-12-05')).toBe('5 December');
+    expect(hg.grammar.slot(at(0, 16 * 60), now)).toBe('aaj shaam 4 baje');
+    expect(hg.grammar.slot(at(0, 16 * 60 + 30), now)).toBe('aaj shaam saadhe 4 baje');
+    expect(hg.grammar.slot(at(1, 11 * 60 + 15), now)).toBe('kal subah sava 11 baje');
+    expect(hg.grammar.slot(at(1, 13 * 60 + 30), now)).toBe('kal dopahar dedh baje');
+    expect(hg.grammar.slot(at(1, 14 * 60 + 30), now)).toBe('kal dopahar dhaai baje');
+    expect(hg.grammar.slot(at(2, 15 * 60 + 45), now)).toBe('parson dopahar paune 4 baje');
+    expect(hg.grammar.slot(at(4, 19 * 60 + 10), now)).toBe('26 November ko raat 7 bajkar 10 minute pe');
+    expect(hg.grammar.slotLabel(at(1, 11 * 60), now)).toBe('kal subah 11:00 baje');
+    expect(hg.grammar.slotLabel(at(2, 11 * 60 + 15), now)).toBe('Tuesday, 24 November ko subah 11:15 baje');
+  });
+
+  it('names the customer with ji and fills the messages', () => {
+    const link = 'https://pay.example.in/r/ABC234';
+    expect(hg.grammar.customerName(p102)).toBe('Priya Devi ji');
+    expect(renderMessage(hg, 'payment', messageVars(hg, p102, rules, now, { link }))).toBe('Namaste Priya Devi ji, yeh message SSG Insurance Brokers ki taraf se hai. Aapki gaadi (Sedan, number ending 2291) ka insurance renew karne ke liye: Insurer B, premium ₹16,600. Hum call ya chat pe kabhi bhi card details, OTP ya password nahi maangte. Aapka secure link: https://pay.example.in/r/ABC234');
+    expect(renderMessage(hg, 'callback', messageVars(hg, p102, rules, now, { slot: slotAt(now, 1, 11 * 60) }))).toContain('hum aapko kal subah 11:00 baje aapki gaadi');
+    for (const k of MESSAGE_KEYS) expect(renderMessage(hg, k, messageVars(hg, p102, rules, now, { link, slot: slotAt(now, 1, 11 * 60) }))).not.toMatch(/\{\{|undefined/);
+  });
+});
+
+describe('the Hindi pack, spoken the way people talk', () => {
+  it('keeps the guardrails while sounding like a person', () => {
+    const hi = getPack('hi');
+    expect(hi.lines.open1.split('।')[0]).toMatch(/AI असिस्टेंट/);
+    expect(hi.lines.open2.indexOf('रिकॉर्ड')).toBeLessThan(hi.lines.open2.indexOf('{{customer}}'));
+    for (const k of ['renew2', 'cardStop', 'quoteChosen'] as const) expect(hi.lines[k]).toMatch(/मत बताइए/);
+    expect(hi.lines.renew2).toMatch(/OTP या पासवर्ड/);
+    expect(hi.lines.discount).toMatch(/डिस्काउंट नहीं दे सकती/);
+    expect(hi.lines.switched).toBe('जी, बिल्कुल, हिन्दी में बात करते हैं।');
   });
 });

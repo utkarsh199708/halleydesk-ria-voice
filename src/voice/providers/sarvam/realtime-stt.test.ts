@@ -55,6 +55,24 @@ describe('Sarvam realtime stream', () => {
     expect((await rig({ langHint: 'hi' })).urls[0].searchParams.get('language_code')).toBe('hi-IN');
   });
 
+  it('asks for codemix on a call with Hinglish and tells Hindi from Hinglish by the transcript', async () => {
+    const { stream, urls, sockets, settle } = await rig({ langHint: 'hi', langs: ['en', 'hi', 'hg'], output: 'both' });
+    const text = urls.find(u => u.searchParams.get('mode') !== 'translate')!;
+    expect(text.searchParams.get('mode')).toBe('codemix');
+    expect(text.searchParams.get('language_code')).toBe('hi-IN');
+    const next = stream.nextFinal(2_000);
+    const lane = (mode: string) => sockets[urls.findIndex(u => (u.searchParams.get('mode') === 'translate') === (mode === 'translate'))];
+    lane('translate').send(JSON.stringify({ event: 'transcript.final', utterance_idx: 0, text: 'Yes, send the link.', language_code: 'hi-IN' }));
+    lane('codemix').send(JSON.stringify({ event: 'transcript.final', utterance_idx: 0, text: 'हाँ please link send करो', language_code: 'hi-IN' }));
+    await settle();
+    expect(await next).toMatchObject({ lang: 'hg', text: 'हाँ please link send करो', english: 'Yes, send the link.' });
+  });
+
+  it('asks for translit on a Hindi call without Hinglish', async () => {
+    const { urls } = await rig({ langHint: 'hi', langs: ['en', 'hi'], output: 'both' });
+    expect(urls.map(u => u.searchParams.get('mode')).sort()).toEqual(['translate', 'translit']);
+  });
+
   it('keeps the new connection when the replaced one fails late', async () => {
     const { stream, settle, send } = await rig();
     const gaps: number[] = [];

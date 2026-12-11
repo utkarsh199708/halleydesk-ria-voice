@@ -22,7 +22,7 @@ export interface PlayerOptions {
 }
 
 export class Player {
-  private active: { stop: () => void } | null = null;
+  private active: { stop: (kind: PlayResult['kind']) => void } | null = null;
 
   constructor(private o: PlayerOptions) {}
 
@@ -35,7 +35,15 @@ export class Player {
   interrupt(): void {
     if (!this.active) return;
     this.o.stream.clear();
-    this.active.stop();
+    this.active.stop('interrupted');
+  }
+
+  /** the line is over before its audio is (a silence standing in for a line the customer's browser said itself, and
+      the browser has finished): drop what is queued and report the line as said in full */
+  finish(): void {
+    if (!this.active) return;
+    this.o.stream.clear();
+    this.active.stop('done');
   }
 
   play(audio: Buffer, format: AudioFormat): Promise<PlayResult> {
@@ -58,7 +66,7 @@ export class Player {
         this.active = null;
         resolve(r);
       };
-      this.active = { stop: () => finish({ kind: 'interrupted', playedMs: playedMs() }) };
+      this.active = { stop: (kind) => finish({ kind, playedMs: playedMs() }) };
 
       const pump = (): void => {
         timer = null;

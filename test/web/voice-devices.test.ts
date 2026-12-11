@@ -1,7 +1,8 @@
-/* RR-228 microphone and speaker picker.
+/* RR-228 microphone and speaker picker and RR-230 capture settings.
 
    web-src/js/live/voice.js is a plain browser script, so this test runs it in a vm
-   sandbox with the globals it touches stubbed, then drives the picker. */
+   sandbox with the globals it touches stubbed, then drives the picker, the capture
+   settings and the microphone check. */
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
@@ -122,8 +123,55 @@ describe('RR-228 microphone and speaker picker', () => {
     expect(readFileSync(new URL('../../web-src/js/call.js', import.meta.url), 'utf8')).toContain('RV.devicesHtml()');
   });
 
+  it('gives the choices to a call taken in this browser: its voice follows the speaker, the call opens the microphone', async () => {
+    const s = screen({ devices: DEVS });
+    s.run('RV.devicesHtml()');
+    await s.tick();
+    expect(s.run('RV.chosenMic()')).toBeNull();
+    s.run('var sinks = []; var callVoice = { setSinkId(id) { sinks.push(id); return Promise.resolve(); } }; RV.useSpeaker(callVoice); RV.useSpeaker(callVoice);');
+    s.fire('change', { target: { id: 'dvSpk', value: 's1' } });
+    s.fire('change', { target: { id: 'dvMic', value: 'm1' } });
+    expect(s.run('RV.chosenMic()')).toBe('m1');
+    // the speaker unplugged during the call: her voice goes back to the default speaker
+    await s.replug([{ deviceId: 'm1', kind: 'audioinput', label: 'Desk microphone' }]);
+    expect(JSON.parse(s.run('JSON.stringify(sinks)') as string)).toEqual(['', '', 's1', '']);
+  });
+
+  it('is what a call taken in this browser over LiveKit uses', () => {
+    const lk = readFileSync(new URL('../../web-src/js/live/livekit.js', import.meta.url), 'utf8');
+    expect(lk).toContain('RV.useSpeaker(audio)');
+    expect(lk).toContain('RV.chosenMic()');
+  });
+
   it('is absent where the browser has no device list', () => {
     const { run } = screen({ noMedia: true });
     expect(run('RV.devicesHtml()')).toBe('');
+  });
+});
+
+describe('RR-230 capture settings', () => {
+  it('asks for echo cancellation, noise suppression and auto gain on one channel', () => {
+    const { run } = screen();
+    expect(run('RV.captureConstraints()')).toEqual({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
+    });
+    expect(run('RV.captureConstraints("m1")')).toEqual({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1, deviceId: { exact: 'm1' } },
+    });
+  });
+
+  it('the microphone check reports which settings the browser applied and lets go', async () => {
+    const s = screen({ settings: { echoCancellation: true, noiseSuppression: false, autoGainControl: true } });
+    const r = (await s.run('RV.probeMic("m1")')) as { ok: boolean; applied: Record<string, boolean> };
+    expect(r).toEqual({ ok: true, applied: { echoCancellation: true, noiseSuppression: false, autoGainControl: true } });
+    expect(s.last().constraints).toMatchObject({ audio: { echoCancellation: true, deviceId: { exact: 'm1' } } });
+    expect(s.last().stream!.tracks.every((t) => t.stopped)).toBe(true);
+  });
+
+  it('releases the microphone even when reading the settings fails', async () => {
+    const s = screen({ settings: {} });
+    s.run('var gum = navigator.mediaDevices.getUserMedia; var held; navigator.mediaDevices.getUserMedia = async (c) => { held = await gum(c); held.getAudioTracks = () => { throw new Error("gone"); }; return held; }');
+    await expect(s.run('RV.probeMic()') as Promise<unknown>).rejects.toThrow('gone');
+    expect(s.last().stream!.tracks.every((t) => t.stopped)).toBe(true);
   });
 });

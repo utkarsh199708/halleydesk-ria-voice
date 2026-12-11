@@ -39,12 +39,14 @@ export interface AppConfig {
   logLevel: 'debug' | 'info' | 'warn' | 'error';
   voice: {
     mode: 'simulated' | 'native';
-    carrier?: 'loopback' | 'twilio' | 'plivo' | 'vobiz' | 'exotel';
+    carrier?: 'loopback' | 'twilio' | 'plivo' | 'vobiz' | 'exotel' | 'livekit';
     /** the broker's caller id (for insurance intermediaries a 1600-series number) */
     callerId?: string;
     carrierAccount?: Record<string, string>;
     maxConcurrentCalls: number;
     sarvamApiKey?: string;
+    /** where Sarvam is reached (SARVAM_BASE_URL); Sarvam's own address (https://api.sarvam.ai) when absent */
+    sarvamBaseUrl?: string;
     ttsModel: string;
     ttsSpeaker: string;
     ttsPace: number;
@@ -59,6 +61,21 @@ export interface AppConfig {
     /** RR-313: the model for the post-call summary, at the llm address (default: llm.model) */
     summaryModel?: string;
     recordCalls: boolean;
+    /** 'sarvam': Sarvam speech to text and voice. 'offline': demo without a key, browser calls only:
+        Ria speaks from the recorded voice pack and the customer's words come from the browser */
+    speech?: 'sarvam' | 'offline';
+    /** CARRIER=livekit: the LiveKit server and how calls reach the customer */
+    livekit?: {
+      /** where this server reaches LiveKit (ws://, wss://, http:// or https://) */
+      url: string;
+      apiKey: string;
+      apiSecret: string;
+      /** where browsers reach LiveKit; the same as url unless set */
+      publicUrl: string;
+      /** 'browser': a person's own browser joins the call (demo and testing; nobody is dialled). 'sip': a phone call over a SIP trunk */
+      mode: 'browser' | 'sip';
+      sipTrunkId?: string;
+    };
   };
   messaging: {
     whatsapp: 'log' | 'meta';
@@ -208,4 +225,4 @@ export type CreateOperations = (deps: ServerDeps) => Promise<Operations>;
 
 /** exported by src/server/state/index.ts (Web owner), called by GET /api/state (Platform owner).
     Returns exactly what the screens need for this person, already filtered by what they may see. */
-export type BuildClientState = (store: Store, rules: Rules, actor: Actor, now: Date, extra: { demo: boolean; status: { part: string; ok: boolean; detail: string }[]; recording?: boolean }) => Promise<unknown>;
+export type BuildClientState = (store: Store, rules: Rules, actor: Actor, now: Date, extra: { demo: boolean; status: { part: string; ok: boolean; detail: string }[]; browserCalls?: boolean; recording?: boolean }) => Promise<unknown>;

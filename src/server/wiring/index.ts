@@ -5,7 +5,7 @@
    src/server/main.ts imports this module and calls createOperations(deps). */
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { RIA, type CallReport, type VoiceRuntime } from '../../core/kernel.js';
+import { RIA, SYSTEM, type CallReport, type VoiceRuntime } from '../../core/kernel.js';
 import { insurerName } from '../../core/langs/index.js';
 import { callingPausedReason } from '../../core/calls/eligibility.js';
 import { istIso } from '../../core/time.js';
@@ -36,6 +36,10 @@ import { PostCallSummaries, summaryModelFor, type LeadFacts } from '../summary/i
 import type { ChatModel } from '../../voice/contracts.js';
 import { buildNative, buildSimulator, type SimulatorOptions } from './voice.js';
 import { sideEvent } from '../http/call-events.js';
+import { livekitRoutes, voiceCallSettings, voiceSettingsRoute } from '../http/livekit-routes.js';
+import type { RouteDef } from '../contracts.js';
+import { browserCallsOnly } from '../scheduler/effects.js';
+import { createIntegrations, type IntegrationOptions, type Integrations } from '../integrations/index.js';
 
 /** what tests (and tools) may put in place of the configured parts */
 export interface OpsOverrides {
@@ -52,6 +56,8 @@ export interface OpsOverrides {
   stopTimeoutMs?: number;
   /** RR-313: the post-call summary model (null: none); default from configuration */
   summaryModel?: ChatModel | null;
+  /** API connections: fetch, resolver, key opener and retry wait in place of the real ones */
+  integrations?: Pick<IntegrationOptions, 'fetchImpl' | 'resolveHost' | 'openSecret' | 'sleep'>;
 }
 
 export interface OpsHandle extends Operations {
@@ -59,6 +65,8 @@ export interface OpsHandle extends Operations {
   ctx: OpsContext;
   guard: ChangeGuard;
   simulator?: SimulatedVoiceRuntime;
+  /** API connections: the tool runner for prompted agents, call-start inputs, after-call results */
+  integrations: Integrations;
   demo: { seeded: boolean; password?: string; accounts: { email: string; name: string; role: string }[] };
 }
 
@@ -75,7 +83,7 @@ function cleanReport(r: CallReport): CallReport {
 export async function createOperationsWith(deps: ServerDeps, o: OpsOverrides = {}): Promise<OpsHandle> {
   const { config, log, bus, jobs, vault, now } = deps;
   const db = deps.db as PlatformDb;
-  const ops = createRunner({ db, commands: opsCommands, bus, now, defaultRules: startingRules(config.demo) });
+  const ops = createRunner({ db, commands: opsCommands, bus, now, defaultRules: startingRules(config.demo), ...(config.demo && browserCallsOnly(config) ? { browserDemo: true } : {}) });
   const calls = new CallTracker();
 
   /* providers: demo mode writes messages to the log and uses the manual link, whatever is set */
@@ -84,26 +92,44 @@ export async function createOperationsWith(deps: ServerDeps, o: OpsOverrides = {
   if (o.messaging?.sms) messaging.sms = o.messaging.sms;
   const payments = o.payments ?? buildPayments(config, o.fetch ? { fetch: o.fetch } : {});
 
+  const integrations = await createIntegrations({
+    config, log, now, read: (fn) => deps.runner.read((s) => fn(s)),
+    record: async (text) => { await ops.record(SYSTEM, 'integration', text); },
+    ...o.integrations,
+  });
+
   /* voice */
   let runtime: VoiceRuntime;
   let simulator: SimulatedVoiceRuntime | undefined;
   let voiceHttp: VoiceHttp | undefined;
   let closeVoice: (() => Promise<void>) | undefined;
   let native = false;
+  let browserRoutes: RouteDef[] = [voiceSettingsRoute(null)];
   let voiceChecks: ReturnType<typeof buildNative>['checks'] = [];
   if (o.voice) {
     runtime = o.voice.runtime; native = !!o.voice.native; voiceHttp = o.voice.http;
-  } else if (config.demo || config.voice.mode === 'simulated') {
+  } else if (config.voice.mode === 'simulated' || (config.demo && !(config.voice.carrier === 'livekit' && config.voice.livekit?.mode === 'browser'))) {
+    /* demo mode dials nobody: it runs the simulator, except for LiveKit browser calls, which connect a person's own browser */
     simulator = buildSimulator(config, log, calls, o.simulator);
     runtime = simulator;
   } else {
-    const built = buildNative(config, log, (r) => {
+    const built = buildNative(config, log, {
+      // prompted agents read their API connections when a call starts
+      loadConnections: (ids) => deps.runner.read(async (s) => (await Promise.all(ids.map((id) => s.get('connection', id)))).filter((c) => !!c)),
+      openSecret: integrations.openSecret,
+      toolRunner: integrations.tools,
+      connectionFetch: integrations.guardedFetch,
       /* RR-308: the reply time of each turn on the side channel; stage stamps only, no words */
-      bus.publish(sideEvent(r.callId, calls.policyOf(r.callId) ?? '', 'turn_latency', { turn: r.turn, stages: r.t }));
+      onTurnLatency: (r) => {
+        bus.publish(sideEvent(r.callId, calls.policyOf(r.callId) ?? '', 'turn_latency', { turn: r.turn, stages: r.t }));
+      },
     });
     runtime = built.runtime; voiceHttp = built.http; voiceChecks = built.checks; native = true;
     closeVoice = () => built.native!.close();
+    const settings = voiceCallSettings(config.voice);
+    if (built.livekit && settings) browserRoutes = livekitRoutes({ calls: built.livekit, read: (fn) => deps.runner.read((s) => fn(s)), settings, log });
   }
+
 
   let stopping = false;
   const unapplied = new Map<string, CallReport>();
@@ -117,6 +143,11 @@ export async function createOperationsWith(deps: ServerDeps, o: OpsOverrides = {
     const work = (async () => {
       try {
         await applyReport(r);
+        /* agent builder: after-call results to the agent's API connection, once the record is saved; not awaited
+           here (it may wait 5 s to try again), but stop() waits for it with the calls */
+        const sending = integrations.afterCall(r);
+        calls.applying.add(sending);
+        void sending.finally(() => calls.applying.delete(sending));
       } catch (err) {
         log.error({ callId: r.callId, policyNo: r.policyNo, err: errorLine(err) }, 'the result of a call could not be recorded; it is kept and tried again');
         try {
@@ -159,7 +190,7 @@ export async function createOperationsWith(deps: ServerDeps, o: OpsOverrides = {
 
   const ctx: OpsContext = {
     config, db, runner: deps.runner, ops, jobs, vault, bus, log, now, voice: runtime, ...(simulator ? { simulator } : {}), native,
-    messaging, payments, calls, report, applyReport, linkAddress, stopping: () => stopping, unknownInbound: { whatsapp: 0 },
+    messaging, payments, calls, report, applyReport, linkAddress, stopping: () => stopping, unknownInbound: { whatsapp: 0 }, integrations,
   };
 
   /* RR-294: live slots and lead score for the Live call screen */
@@ -212,8 +243,8 @@ export async function createOperationsWith(deps: ServerDeps, o: OpsOverrides = {
   return {
     voice: runtime,
     ...(voiceHttp ? { voiceHttp } : {}),
-    routes: routes.routes,
-    scheduler, ctx, guard, ...(simulator ? { simulator } : {}), demo,
+    routes: [...routes.routes, ...browserRoutes],
+    scheduler, ctx, guard, ...(simulator ? { simulator } : {}), integrations, demo,
     start() { scheduler.start(); },
     async stop() {
       stopping = true;

@@ -17,6 +17,8 @@ export interface Utterance {
   startedAt: number;
   /** cut at the maximum length rather than at a pause */
   cut: boolean;
+  /** not sound but the customer's words, which arrived from their browser (see call-session.ts: words drive the turn) */
+  words?: boolean;
 }
 
 export interface ListenerTuning {

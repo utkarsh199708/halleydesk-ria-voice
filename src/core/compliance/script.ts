@@ -217,9 +217,14 @@ export function noLanguageWords(rules: Pick<Rules, 'languages' | 'agentName'>, a
   if (!on.length) return 'No call language with a script is switched on, so ' + ria + ' cannot call or send messages. An administrator switches one on on the Rules screen.';
   if (!available.length) {
     return 'No call language has an approved script, so ' + ria + ' cannot call or send messages. An administrator approves the script of ' +
-      on.map(LANG_WORD).join(' or ') + ' on the Script screen first.';
+      orList(on.map(LANG_WORD)) + ' on the Script screen first.';
   }
   const d = rules.languages?.default;
   const named = [customerLang ? LANG_WORD(customerLang) + ' (the customer\'s language)' : '', d ? LANG_WORD(d) + ' (the default language)' : ''].filter(Boolean);
-  return 'The script is not approved in ' + (named.join(' or ') || 'this language') + ', so ' + ria + ' does not use it. An administrator approves it on the Script screen first.';
+  return 'The script is not approved in ' + (orList(named) || 'this language') + ', so ' + ria + ' does not use it. An administrator approves it on the Script screen first.';
+}
+
+/** 'English', 'English or Hindi', 'English, Hindi, Hinglish or Tamil' */
+function orList(words: readonly string[]): string {
+  return words.length < 3 ? words.join(' or ') : words.slice(0, -1).join(', ') + ' or ' + words[words.length - 1];
 }

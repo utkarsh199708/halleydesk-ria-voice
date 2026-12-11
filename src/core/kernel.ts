@@ -81,7 +81,9 @@ export type Effect =
   | { type: 'transfer_call'; callId: string; to: string }
   | { type: 'start_call'; policyNo: string; callId: string; lang?: LangCode; reason: 'manual' | 'queue';
       /** true when the person who started it will play the customer themselves (only honoured by the simulator) */
-      interactive?: boolean };
+      interactive?: boolean;
+      /** the agent to run (absent: the default agent for renewals, or the built-in script) and whether to use its draft (test call) */
+      agentId?: string; useDraft?: boolean };
 
 /* ---------- Commands ----------
    Everything a person or the system can change goes through a command. The HTTP layer
@@ -91,6 +93,12 @@ export interface Ctx {
   actor: Actor;
   store: Store;
   rules: Rules;
+  /** demo mode with calls taken in a person's own browser (CARRIER=livekit, LIVEKIT_MODE=browser): nobody is
+      dialled, so the calling hours do not stop a call a person starts (the call record still says when it was
+      outside them). Never set otherwise. */
+  browserDemo?: boolean;
+  /** seals and opens secrets (API connection keys) with the server's key; absent in pure unit tests that do not need it */
+  secrets?: { seal(plain: string): string; open(sealed: string): string };
   /** record an Activity entry (who and when are filled in) */
   audit(action: string, text: string, policyNo?: string): void;
   effect(e: Effect): void;
@@ -137,7 +145,15 @@ export interface IntentOption {
   /** extra value this intent carries, if any */
   takes?: 'callback_slot' | 'quote_choice' | 'time' | 'language';
 }
-export interface IntentData { text?: string; slotIndex?: number; quoteIndex?: number; time?: string; lang?: LangCode }
+export interface IntentData {
+  text?: string; slotIndex?: number; quoteIndex?: number; time?: string; lang?: LangCode;
+  /** a second answer in the same words ("yes, renew it, send it on WhatsApp"): the script applies it where the
+      next question would ask for it, instead of asking */
+  then?: { id: string; data?: IntentData };
+  /** how sure the understanding was of this answer (0 to 1), when it says; the script confirms an answer that would
+      end the call (vehicle sold, renewed elsewhere) before acting on it when this is below 0.8 */
+  confidence?: number;
+}
 export interface Turn {
   say: SpokenLine[];
   /** what the customer may answer; empty when the call is over */
@@ -173,6 +189,9 @@ export interface Dialogue {
   peek?(intentId: string, data?: IntentData): SpokenLine[];
   /** ids of the answers worth preparing for at this point, most likely first; empty when the call is over */
   likely?(): string[];
+  /** prompted agents only: the customer said `heard`; the dialogue decides (with its language model and tools)
+      what Ria says next. When present, the call session calls this instead of understanding + handle(). */
+  respond?(heard: { text: string; english: string; lang?: LangCode }): Promise<Turn>;
 }
 export type CreateDialogue = (input: DialogueInput) => Dialogue;
 

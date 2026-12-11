@@ -14,10 +14,11 @@ import { registerDataRoutes } from './data.js';
 import { registerEventRoutes } from './events.js';
 import { registerExtraRoutes } from './extras.js';
 import { registerHdRoutes } from './hd.js';
+import { registerIntegrationRoutes } from './integrations-routes.js';
 import { createLogger } from './logger.js';
 import { compressReply } from './compress.js';
 import { maskPhoneNumbers } from '../vault.js';
-import { addressKey, allowedOrigins, changeRefusal, noStore, RateLimiter, securityHeaders, UNSAFE_METHODS } from './security.js';
+import { addressKey, allowedOrigins, browserCallPolicy, changeRefusal, noStore, RateLimiter, securityHeaders, UNSAFE_METHODS } from './security.js';
 import { registerUserRoutes } from './users.js';
 import { eraseOutside, type OutsideItem } from '../erase.js';
 
@@ -54,8 +55,9 @@ export async function createApp(given: AppDeps): Promise<FastifyInstance> {
   const sharedSignIn = deps.hd ? (deps.hd.sso.only ? 'only' : 'on') : undefined;
   const now = deps.now ?? (() => new Date());
   const https = config.publicUrl.startsWith('https:');
-  /* with the shared sign-in on, "Sign out" in the top bar leads on to the identity service (form-action) */
-  const headers = securityHeaders(https, deps.hd ? { formAction: [deps.hd.sso.issuerOrigin] } : {});
+  /* calls taken in the browser over LiveKit open the CSP to that server; with the shared sign-in on, "Sign out" in the
+     top bar leads on to the identity service (form-action) */
+  const headers = securityHeaders(https, { ...browserCallPolicy(config), ...(deps.hd ? { formAction: [deps.hd.sso.issuerOrigin] } : {}) });
   const origins = allowedOrigins(config.publicUrl, config.env, config.port);
   const cookieName = sessionCookieName(config.publicUrl);
   const status = (): StatusPart[] => deps.status?.() ?? [];
@@ -196,7 +198,7 @@ export async function createApp(given: AppDeps): Promise<FastifyInstance> {
     const t = now();
     const at = sync();
     const state = await runner.read((store, rules) =>
-      deps.composition.buildClientState(store, rules, actor, t, { demo: config.demo, status: status(), recording }));
+      deps.composition.buildClientState(store, rules, actor, t, { demo: config.demo, status: status(), browserCalls: browserCalls(config), recording }));
     return sendJson(req, reply, 200, { ok: true, state, sync: at }, 'state');
   });
 
@@ -219,7 +221,7 @@ export async function createApp(given: AppDeps): Promise<FastifyInstance> {
     const since = changes.since(q.data.since, q.data.epoch);
     if (since.full) return sendJson(req, reply, 200, { ok: true, delta: { full: true, why: since.why }, sync: at }, 'delta');
     const delta = await runner.read((store, rules) =>
-      build(store, rules, actor, t, { demo: config.demo, status: status(), recording }, { policies: since.policies, auditAfter: q.data.audit }));
+      build(store, rules, actor, t, { demo: config.demo, status: status(), browserCalls: browserCalls(config), recording }, { policies: since.policies, auditAfter: q.data.audit }));
     return sendJson(req, reply, 200, { ok: true, delta: delta ?? { full: true, why: 'too many Activity entries' }, sync: at }, 'delta');
   });
 
@@ -250,6 +252,7 @@ export async function createApp(given: AppDeps): Promise<FastifyInstance> {
   registerHdRoutes(app, deps, { cookieName, cookieOpts, now });
   registerUserRoutes(app, deps);
   registerDataRoutes(app, deps, now);
+  await registerIntegrationRoutes(app, deps, now);
   registerEventRoutes(app, deps, { cookieName, headers, now });
   await registerExtraRoutes(app, deps);
 
@@ -309,3 +312,8 @@ export function cookieFrom(setCookie: string | string[] | undefined, name: strin
   return undefined;
 }
 
+/** calls taken in a person's own browser over LiveKit (no phone): the screens treat them as real conversations */
+function browserCalls(config: import('../contracts.js').AppConfig): boolean {
+  const v = config.voice;
+  return v.mode === 'native' && v.carrier === 'livekit' && (v.livekit?.mode ?? 'browser') === 'browser';
+}

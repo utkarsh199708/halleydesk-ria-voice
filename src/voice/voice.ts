@@ -16,6 +16,7 @@ import type { VoiceLogger } from './providers/http.js';
 import { findMarkup, speechText } from './text/index.js';
 import { parseProsody, planSpeech, prosodyFingerprint, type ProsodyConfig } from './text/prosody.js';
 import { createPronouncer, type PronunciationEntry } from './text/pronunciation.js';
+import { toneOf } from '../core/langs/tone.js';
 
 export interface VoiceOptions {
   tts: TextToSpeech;
@@ -80,18 +81,19 @@ export function createVoice(o: VoiceOptions): VoiceFacade {
   }
 
   function keyFor(line: SpokenLine): string {
-    return audioKey(o.tts.voiceId(line.lang), line.lang, format, keyText(textFor(line)));
+    return audioKey(o.tts.voiceId(line.lang, toneOf(line.key)), line.lang, format, keyText(textFor(line)));
   }
 
   async function render(line: SpokenLine, text: string): Promise<{ audio: Buffer; chars: number }> {
+    const lineTone = toneOf(line.key);
     if (!prosodyOn) {
-      const out = await o.tts.synthesize({ text, lang: line.lang, format });
+      const out = await o.tts.synthesize({ text, lang: line.lang, format, tone: lineTone });
       return { audio: sameFormat(out.format, format) ? out.audio : convertAudio(out.audio, out.format, format), chars: out.chars };
     }
     const segments = planSpeech(line.speak, prosody, o.names?.() ?? [])
       .map(seg => ({ ...seg, spoken: prepare(seg.text, line.lang) })).filter(seg => seg.spoken.trim());
     // one request per segment, all at once: a line is as slow as its slowest piece
-    const parts = await Promise.all(segments.map(seg => o.tts.synthesize({ text: seg.spoken, lang: line.lang, format, pace: seg.pace })));
+    const parts = await Promise.all(segments.map(seg => o.tts.synthesize({ text: seg.spoken, lang: line.lang, format, pace: seg.pace, tone: lineTone })));
     const pieces: Buffer[] = [];
     let chars = 0;
     parts.forEach((p, i) => {
@@ -121,7 +123,7 @@ export function createVoice(o: VoiceOptions): VoiceFacade {
     o.logger?.debug?.({ line: line.key, lang: line.lang, chars: out.chars, ms: Math.round(now() - t0) }, 'line synthesized');
     try {
       // the key is asked again: a voice that switched to its backup while synthesizing names the voice that spoke (RR-326)
-      await o.cache.put(audioKey(o.tts.voiceId(line.lang), line.lang, format, text), audio, { scope, lang: line.lang, chars: out.chars });
+      await o.cache.put(audioKey(o.tts.voiceId(line.lang, toneOf(line.key)), line.lang, format, keyText(text)), audio, { scope, lang: line.lang, chars: out.chars });
     } catch (e) {
       // the call goes on with the audio in hand; the next call pays for it again
       o.logger?.warn?.({ line: line.key, err: (e as Error).message }, 'audio cache write failed');
@@ -136,7 +138,7 @@ export function createVoice(o: VoiceOptions): VoiceFacade {
     const leftover = findMarkup(text);
     if (leftover.length) o.logger?.warn?.({ line: line.key, lang: line.lang, marks: leftover.length }, 'line still has markup after preparation');
     const chars = [...text].length;
-    const key = audioKey(o.tts.voiceId(line.lang), line.lang, format, keyText(text));
+    const key = audioKey(o.tts.voiceId(line.lang, toneOf(line.key)), line.lang, format, keyText(text));
 
     const pending = inflight.get(key);
     if (pending) {

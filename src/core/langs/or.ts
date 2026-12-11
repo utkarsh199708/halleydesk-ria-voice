@@ -5,6 +5,7 @@
    (ତରଫରୁ, ଠାରୁ) rather than case endings joined to a name the pack never sees.
    Ria's name in Odia script is ରିଆ; it comes from rules.agentNameByLang.or. */
 import { LINE_KEYS, MESSAGE_KEYS, REPLY_KEYS, type LangPack } from './pack.js';
+import { CONV_LINES_EN, CONV_REPLIES_EN, HUMAN_LINES_EN, HUMAN_REPLIES_EN } from './en.js';
 import { grp } from '../format.js';
 import { diffDays, istDate } from '../time.js';
 
@@ -92,6 +93,21 @@ export const or: LangPack = {
     defer: 'ଏହାର ସଠିକ ଉତ୍ତର ମୁଁ ଆମ ପରାମର୍ଶଦାତାଙ୍କ ଠାରୁ ନିଶ୍ଚିତ କରି ଜଣାଇବି।',
     clarify: 'ନିଶ୍ଚିତ ହେବା ପାଇଁ ପଚାରୁଛି, ଆପଣଙ୍କ ଉତ୍ତର ହଁ ନା ନାହିଁ?',
     trust: 'ଏହା ଉଚିତ ପ୍ରଶ୍ନ। ଏହି କଲରେ ମୁଁ କେବେ ବି କାର୍ଡ ବିବରଣୀ, OTP କିମ୍ବା ପାସୱାର୍ଡ ମାଗିବି ନାହିଁ, ଏବଂ ଆପଣ {{broker}}ର ସାଧାରଣ ନମ୍ବରରେ ଫୋନ କରି ମଧ୍ୟ ଯାଞ୍ଚ କରିପାରିବେ।',
+    switched: 'ହଁ, ନିଶ୍ଚୟ, ଓଡ଼ିଆରେ କଥା ହେବା।',
+    rephraseIdentity: 'କ୍ଷମା କରିବେ, ଆଉ ଥରେ କହିବେ କି? ଆପଣ କ’ଣ {{customer}} କହୁଛନ୍ତି, ଆଜ୍ଞା?',
+    rephraseYesNo: 'କ୍ଷମା କରିବେ, ଆଉ ଥରେ କହିବେ କି?',
+    rephraseRenew: 'କ୍ଷମା କରିବେ, ଆଉ ଥରେ କହିବେ କି?',
+    rephraseChannel: 'କ୍ଷମା କରିବେ, ଆଉ ଥରେ କହିବେ କି?',
+    rephraseTime: 'କ୍ଷମା କରିବେ, ଆଉ ଥରେ କହିବେ କି?',
+    rephraseQuote: 'କ୍ଷମା କରିବେ, ଆଉ ଥରେ କହିବେ କି?',
+    choicesYesNo: 'କ୍ଷମା କରିବେ, ଆଉ ଥରେ କହିବେ କି?',
+    choicesChannel: 'କ୍ଷମା କରିବେ, ଆଉ ଥରେ କହିବେ କି?',
+    choicesTime: 'କ୍ଷମା କରିବେ, ଆଉ ଥରେ କହିବେ କି?',
+    choicesQuote: 'କ୍ଷମା କରିବେ, ଆଉ ଥରେ କହିବେ କି?',
+    choicesSkip: 'କ୍ଷମା କରିବେ, ଆଉ ଥରେ କହିବେ କି?',
+    /* not translated yet: the English wording, listed as unreviewed */
+    ...CONV_LINES_EN,
+    ...HUMAN_LINES_EN,
   },
   replies: {
     me: { says: 'ହଁ, ମୁଁ କହୁଛି।' },
@@ -138,6 +154,8 @@ export const or: LangPack = {
     trust: { says: 'ମୁଁ କିପରି ଜାଣିବି ଯେ ଏହା ଠକେଇ କଲ ନୁହେଁ?' },
     unsure: { says: 'ଦେଖିବା।' },
     priceq: { says: 'କେତେ ଲାଗିବ?' },
+    ...CONV_REPLIES_EN,
+    ...HUMAN_REPLIES_EN,
   },
   messages: {
     payment: 'ନମସ୍କାର {{customer_name}}, {{broker_name}} ତରଫରୁ। ଆପଣଙ୍କ {{vehicle}} (ନମ୍ବର ଶେଷରେ {{registration_last4}}) ଇନସ୍ୟୁରାନ୍ସ ରିନ୍ୟୁ କରିବା ପାଇଁ ସୁରକ୍ଷିତ ଲିଙ୍କ: {{payment_link}}। {{insurer}}, ପ୍ରିମିୟମ ₹{{premium}}। ଆମେ କଲ କିମ୍ବା ଚାଟରେ କେବେ ବି କାର୍ଡ ବିବରଣୀ, OTP କିମ୍ବା ପାସୱାର୍ଡ ମାଗୁନାହିଁ।',

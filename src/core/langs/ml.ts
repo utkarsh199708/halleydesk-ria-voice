@@ -3,6 +3,7 @@
    Tamil pack. Ria uses the respectful നിങ്ങൾ form with polite verb endings (-ാമോ, -ൂ); "renew" in her lines is
    the everyday native verb പുതുക്കുക, as the Tamil pack uses புதுப்பி. */
 import { LINE_KEYS, MESSAGE_KEYS, REPLY_KEYS, type LangPack } from './pack.js';
+import { CONV_LINES_EN, CONV_REPLIES_EN, HUMAN_LINES_EN, HUMAN_REPLIES_EN } from './en.js';
 import { grp } from '../format.js';
 import { diffDays, istDate } from '../time.js';
 
@@ -85,6 +86,21 @@ export const ml: LangPack = {
     defer: 'ഇതിന്റെ കൃത്യമായ ഉത്തരം ഞങ്ങളുടെ അഡ്വൈസറുമായി ഉറപ്പാക്കി അറിയിക്കാം.',
     clarify: 'ഉറപ്പാക്കാൻ ചോദിക്കുകയാണ്, നിങ്ങളുടെ ഉത്തരം അതെ എന്നാണോ അല്ല എന്നാണോ?',
     trust: 'അത് ന്യായമായ ചോദ്യമാണ്. ഈ കോളിൽ ഞാൻ ഒരിക്കലും കാർഡ് വിവരങ്ങളോ OTP-യോ പാസ്‌വേഡോ ചോദിക്കില്ല, {{broker}}-ന്റെ സാധാരണ നമ്പറിൽ വിളിച്ചും നിങ്ങൾക്ക് ഉറപ്പാക്കാം.',
+    switched: 'ശരി, തീർച്ചയായും, മലയാളത്തിൽ സംസാരിക്കാം.',
+    rephraseIdentity: 'ക്ഷമിക്കണം, ഒന്നുകൂടി പറയാമോ? {{customer}} ആണോ സംസാരിക്കുന്നത്?',
+    rephraseYesNo: 'ക്ഷമിക്കണം, ഒന്നുകൂടി പറയാമോ?',
+    rephraseRenew: 'ക്ഷമിക്കണം, ഒന്നുകൂടി പറയാമോ?',
+    rephraseChannel: 'ക്ഷമിക്കണം, ഒന്നുകൂടി പറയാമോ?',
+    rephraseTime: 'ക്ഷമിക്കണം, ഒന്നുകൂടി പറയാമോ?',
+    rephraseQuote: 'ക്ഷമിക്കണം, ഒന്നുകൂടി പറയാമോ?',
+    choicesYesNo: 'ക്ഷമിക്കണം, ഒന്നുകൂടി പറയാമോ?',
+    choicesChannel: 'ക്ഷമിക്കണം, ഒന്നുകൂടി പറയാമോ?',
+    choicesTime: 'ക്ഷമിക്കണം, ഒന്നുകൂടി പറയാമോ?',
+    choicesQuote: 'ക്ഷമിക്കണം, ഒന്നുകൂടി പറയാമോ?',
+    choicesSkip: 'ക്ഷമിക്കണം, ഒന്നുകൂടി പറയാമോ?',
+    /* not translated yet: the English wording, listed as unreviewed */
+    ...CONV_LINES_EN,
+    ...HUMAN_LINES_EN,
   },
   replies: {
     me: { says: 'അതെ, ഞാൻ തന്നെയാണ്.' },
@@ -131,6 +147,8 @@ export const ml: LangPack = {
     trust: { says: 'ഇത് തട്ടിപ്പ് കോൾ അല്ലെന്ന് എങ്ങനെ അറിയും?' },
     unsure: { says: 'നോക്കാം.' },
     priceq: { says: 'എത്രയാകും?' },
+    ...CONV_REPLIES_EN,
+    ...HUMAN_REPLIES_EN,
   },
   messages: {
     payment: 'നമസ്കാരം {{customer_name}}, ഇത് {{broker_name}} ആണ്. നിങ്ങളുടെ {{vehicle}} വാഹനത്തിന്റെ (നമ്പർ അവസാനം {{registration_last4}}) ഇൻഷുറൻസ് പുതുക്കാനുള്ള സുരക്ഷിത ലിങ്ക്: {{payment_link}}. {{insurer}}, പ്രീമിയം ₹{{premium}}. കോളിലോ ചാറ്റിലോ ഞങ്ങൾ ഒരിക്കലും കാർഡ് വിവരങ്ങൾ, OTP, പാസ്‌വേഡ് എന്നിവ ചോദിക്കില്ല.',

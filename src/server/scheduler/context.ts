@@ -54,4 +54,6 @@ export interface OpsContext {
   linkAddress(linkId: string, policyNo: string): Promise<string>;
   /** count of inbound messages from numbers not on the list (never logged in full) */
   unknownInbound: { whatsapp: number };
+  /** agent builder: fills an agent's call-start inputs from its API connection before dialling */
+  integrations?: import('../integrations/call-start.js').CallStartDeps;
 }

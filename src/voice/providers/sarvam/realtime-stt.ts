@@ -4,7 +4,8 @@ import WebSocket from 'ws';
 import type { LangCode } from '../../../core/kernel.js';
 import type { AudioFormat, Heard, SpeechRecognitionStream, SpeechStreamProgress } from '../../contracts.js';
 import { convertAudio } from '../../audio/convert.js';
-import { base, fromSarvamCode, toSarvamCode } from './languages.js';
+import { hindiOrHinglish } from '../../nlu/detect-lang.js';
+import { base, fromSarvamCode, nativeMode, toSarvamCode, type NativeMode } from './languages.js';
 import { romanizeHindiPartial } from './romanize-hi.js';
 import type { VoiceLogger } from '../http.js';
 
@@ -22,6 +23,12 @@ export interface SarvamRealtimeOptions {
   /** let the provider detect the spoken language instead of sending the call's language */
   detectLanguage?: boolean;
   logger?: VoiceLogger;
+  /** the Saaras model; saaras:v4 when unset */
+  model?: string;
+  /** the call's languages: with Hinglish among them Hindi is asked for in codemix and told from Hinglish */
+  langs?: LangCode[];
+  /** 'codemix' on every call, as an agent may ask */
+  mode?: 'transcribe' | 'codemix';
 }
 
 const CONNECT_TIMEOUT_MS = 5_000;
@@ -33,6 +40,7 @@ export class SarvamRealtimeSpeechStream implements SpeechRecognitionStream {
   private lanes: Lane[];
   private urls: Record<Lane, string>;
   private langHint?: LangCode;
+  private textMode: NativeMode;
   private sockets = new Map<Lane, WebSocket>();
   private callbacks: Array<(p: { text: string; lang?: LangCode; atMs: number; speechStartedAtMs: number }) => void> = [];
   private progressCallbacks: Array<(event: SpeechStreamProgress) => void> = [];
@@ -62,9 +70,9 @@ export class SarvamRealtimeSpeechStream implements SpeechRecognitionStream {
       : { encoding: 'pcm16', sampleRate: rate };
     this.langHint = o.langHint;
     this.lanes = o.output === 'english' || (!!o.langHint && base(o.langHint) === 'en') ? ['english'] : ['text', 'english'];
-    const textMode = o.langHint && base(o.langHint) === 'hi' ? 'translit' : 'transcribe';
+    this.textMode = nativeMode(o.langHint, (o.langs ?? []).map(base), o.mode);
     this.urls = {
-      text: this.url(textMode, o.langHint),
+      text: this.url(this.textMode, o.langHint),
       english: this.url('translate', o.langHint),
     };
     this.connectPromise = this.connect();
@@ -125,8 +133,8 @@ export class SarvamRealtimeSpeechStream implements SpeechRecognitionStream {
     if (this.closed || this.langHint === lang) return;
     this.langHint = lang;
     this.lanes = this.o.output === 'english' || base(lang) === 'en' ? ['english'] : ['text', 'english'];
-    const textMode = base(lang) === 'hi' ? 'translit' : 'transcribe';
-    this.urls = { text: this.url(textMode, lang), english: this.url('translate', lang) };
+    this.textMode = nativeMode(lang, (this.o.langs ?? []).map(base), this.o.mode);
+    this.urls = { text: this.url(this.textMode, lang), english: this.url('translate', lang) };
     this.restart();
   }
 
@@ -167,12 +175,12 @@ export class SarvamRealtimeSpeechStream implements SpeechRecognitionStream {
     }
   }
 
-  private url(mode: 'transcribe' | 'translate' | 'translit', hint?: LangCode): string {
+  private url(mode: 'translate' | NativeMode, hint?: LangCode): string {
     const root = new URL(this.o.baseUrl);
     root.protocol = root.protocol === 'https:' ? 'wss:' : root.protocol === 'http:' ? 'ws:' : root.protocol;
     root.pathname = '/speech-to-text-realtime/ws';
     root.search = '';
-    root.searchParams.set('model', 'saaras:v4');
+    root.searchParams.set('model', this.o.model ?? 'saaras:v4');
     root.searchParams.set('stream_type', 'fast');
     root.searchParams.set('mode', mode);
     root.searchParams.set('endpointing', 'vad');
@@ -259,7 +267,8 @@ export class SarvamRealtimeSpeechStream implements SpeechRecognitionStream {
     if (event.event === 'transcript.partial' && lane === primaryLane) {
       const rawText = typeof event.text === 'string' ? event.text : '';
       const lang = this.lang(event.language ?? event.language_code) ?? this.langHint;
-      const text = lang && base(lang) === 'hi' ? romanizeHindiPartial(rawText) : rawText;
+      // only a translit final is in Roman letters; codemix and transcribe finals keep the script they come in
+      const text = this.textMode === 'translit' && lang && base(lang) === 'hi' ? romanizeHindiPartial(rawText) : rawText;
       if (text.trim()) {
         const partial = { text, atMs: performance.now(), speechStartedAtMs: this.phraseStartedAt,
           ...(lang ? { lang } : {}) };
@@ -290,7 +299,11 @@ export class SarvamRealtimeSpeechStream implements SpeechRecognitionStream {
     this.openPhrases = Math.max(0, this.openPhrases - 1);
     const textResult = p.text;
     const englishResult = p.english;
-    const lang = textResult?.lang ?? englishResult?.lang ?? this.langHint;
+    const hint = this.langHint ? base(this.langHint) : undefined;
+    const said = textResult?.lang ?? englishResult?.lang ?? (hint === 'hg' ? 'hi' : this.langHint);
+    // as the REST request decides it: without the call's languages, the language it is in now stands for them
+    const langs = (this.o.langs ?? []).map(base);
+    const lang = hindiOrHinglish(said, textResult?.text ?? '', langs.length ? langs : hint ? [hint] : [], hint);
     const english = englishResult?.text ?? textResult?.text ?? '';
     const text = lang && base(lang) !== 'en' ? textResult?.text ?? english : english;
     const duration = this.audioBytesSinceFinal / (this.wireFormat.sampleRate * (this.wireFormat.encoding === 'pcm16' ? 2 : 1));
