@@ -32,8 +32,9 @@ export interface ScoreChange {
   /** points this change added (negative for a reversal) */
   delta?: number;
   reason?: string;
-  /** a full breakdown of the score at this point; when present it is taken as it is */
-  reasons?: Array<{ points: number; reason: string }>;
+  /** a full breakdown of the score at this point; when present it is taken as it is.
+      Live scoring (leadScore) sends each line as `text`; the post-call ledger stores `reason`. */
+  reasons?: Array<{ points: number; reason?: string; text?: string }>;
 }
 export interface ScoreLine { points: number; reason: string }
 export interface FinalScore { score: number; label: ScoreLabel; reasons: ScoreLine[] }
@@ -42,16 +43,31 @@ function finite(n: unknown): n is number {
   return typeof n === 'number' && Number.isFinite(n);
 }
 
+/** Words for one breakdown line: live events use `text`, the ledger and older events use `reason`. */
+export function scoreReasonText(r: { reason?: unknown; text?: unknown }): string | null {
+  if (typeof r.reason === 'string' && r.reason.trim()) return r.reason.trim();
+  if (typeof r.text === 'string' && r.text.trim()) return r.text.trim();
+  return null;
+}
+
 /** The final score with the reasons that add up to it. A score the rules capped or set
     outright gets its own line, so the listed points always sum to the final score. */
 export function scoreLedger(changes: readonly ScoreChange[], start = 0): FinalScore {
   const reasons: ScoreLine[] = start ? [{ points: start, reason: 'Score before the call' }] : [];
   let running = start;
   for (const c of changes) {
-    if (Array.isArray(c.reasons) && c.reasons.every((r) => finite(r.points) && typeof r.reason === 'string')) {
+    const breakdown: ScoreLine[] = [];
+    if (Array.isArray(c.reasons)) {
+      for (const r of c.reasons) {
+        const reason = scoreReasonText(r);
+        if (!finite(r.points) || !reason) { breakdown.length = 0; break; }
+        breakdown.push({ points: r.points, reason });
+      }
+    }
+    if (breakdown.length) {
       reasons.length = 0;
-      for (const r of c.reasons) reasons.push({ points: r.points, reason: r.reason });
-      running = c.reasons.reduce((a, r) => a + r.points, 0);
+      for (const r of breakdown) reasons.push(r);
+      running = breakdown.reduce((a, r) => a + r.points, 0);
     } else {
       const delta = finite(c.delta) ? c.delta : finite(c.score) ? c.score - running : 0;
       if (delta !== 0) {

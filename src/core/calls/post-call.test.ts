@@ -46,6 +46,21 @@ describe('RR-315 final score with reasons', () => {
     expect(s.reasons).toEqual([{ points: 15, reason: 'fresh lead' }, { points: 30, reason: 'two answers' }]);
     expect(s.score).toBe(45);
   });
+
+  it('live score_changed breakdowns that use text instead of reason still list the real signals', () => {
+    const s = scoreLedger([
+      { score: 25, reasons: [{ points: 15, text: 'New lead, added under 5 minutes ago' }, { points: 10, text: 'Spoke to the policyholder' }] },
+      { score: 45, delta: 20, reasons: [{ points: 15, text: 'New lead, added under 5 minutes ago' }, { points: 10, text: 'Spoke to the policyholder' }, { points: 20, text: 'Wants to renew' }] },
+    ]);
+    expect(s.reasons.map((r) => r.reason)).toEqual([
+      'New lead, added under 5 minutes ago',
+      'Spoke to the policyholder',
+      'Wants to renew',
+    ]);
+    expect(s.reasons.every((r) => r.reason !== 'Score raised' && r.reason !== 'Score lowered')).toBe(true);
+    expect(s.score).toBe(45);
+    expect(sum(s.reasons)).toBe(45);
+  });
 });
 
 describe('RR-309 slots', () => {

@@ -104,14 +104,23 @@ export class PostCallSummaries {
         if (typeof data.slot === 'string') f.slots.push(data as unknown as SlotUpdate);
         else if (typeof data.key === 'string') f.slots.push({ ...data, slot: data.key } as unknown as SlotUpdate);
         break;
-      case 'score_changed':
+      case 'score_changed': {
+        const lines = Array.isArray(data.reasons)
+          ? (data.reasons as Array<Record<string, unknown>>).flatMap((r) => {
+              const points = num(r.points);
+              const reason = typeof r.reason === 'string' && r.reason.trim() ? r.reason.trim()
+                : typeof r.text === 'string' && r.text.trim() ? r.text.trim() : null;
+              return points !== undefined && reason ? [{ points, reason }] : [];
+            })
+          : undefined;
         f.scores.push({
           ...(num(data.score) !== undefined ? { score: num(data.score)! } : {}),
           ...(num(data.delta) !== undefined ? { delta: num(data.delta)! } : {}),
           ...(typeof data.reason === 'string' ? { reason: data.reason } : {}),
-          ...(Array.isArray(data.reasons) ? { reasons: data.reasons as ScoreChange['reasons'] } : {}),
+          ...(lines?.length ? { reasons: lines } : {}),
         });
         break;
+      }
       case 'turn_latency': { const l = latencyOf(data); if (l) f.latencies.push(l); break; }
       default: break;
     }

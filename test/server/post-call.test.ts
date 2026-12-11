@@ -117,6 +117,34 @@ describe('post-call summary', () => {
     expect(s.source).toBe('data');
     expect(s.notice).toMatch(/does not match|did not give/);
   });
+
+  it('live score_changed reasons sent as text become real score lines, not Score raised', async () => {
+    const w = world(null);
+    w.bus.publish({ type: 'call', callId: 'C1', policyNo: 'P1', event: 'answered', data: {} });
+    w.bus.publish(sideEvent('C1', 'P1', 'score_changed', {
+      score: 25,
+      reasons: [
+        { key: 'fresh', points: 15, text: 'New lead, added under 5 minutes ago' },
+        { key: 'right_person', points: 10, text: 'Spoke to the policyholder' },
+      ],
+    }));
+    w.bus.publish(sideEvent('C1', 'P1', 'score_changed', {
+      score: 45, delta: 20,
+      reasons: [
+        { key: 'fresh', points: 15, text: 'New lead, added under 5 minutes ago' },
+        { key: 'right_person', points: 10, text: 'Spoke to the policyholder' },
+        { key: 'wants_renewal', points: 20, text: 'Wants to renew' },
+      ],
+    }));
+    const s = (await w.svc.finish(report()))!;
+    expect(s.score).toMatchObject({ score: 45, label: 'Warm' });
+    expect(s.score!.reasons.map((r) => r.reason)).toEqual([
+      'New lead, added under 5 minutes ago',
+      'Spoke to the policyholder',
+      'Wants to renew',
+    ]);
+    expect(s.score!.reasons.some((r) => r.reason === 'Score raised' || r.reason === 'Score lowered')).toBe(false);
+  });
 });
 
 describe('turn latency', () => {

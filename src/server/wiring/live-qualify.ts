@@ -70,7 +70,10 @@ export class LiveQualify {
     const was = live.last?.score ?? null;
     live.last = score;
     this.d.publish(sideEvent(e.callId, policyNo, 'score_changed', {
-      score: score.score, label: score.label, was, ...(was !== null ? { delta: score.score - was } : {}), reasons: score.reasons, qualified: ev.state, missing: ev.missing,
+      score: score.score, label: score.label, was, ...(was !== null ? { delta: score.score - was } : {}),
+      /* scoreLedger / the Live board expect `reason`; leadScore names the same field `text` */
+      reasons: score.reasons.map((r) => ({ key: r.key, points: r.points, reason: r.text, text: r.text })),
+      qualified: ev.state, missing: ev.missing,
       qualification: { status: ev.state },
     }));
   }

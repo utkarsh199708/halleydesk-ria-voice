@@ -19,6 +19,9 @@ describe('live qualification events', () => {
     expect(ev[0][1]).toMatchObject({ key: 'right_person', value: true, confidence: 0.94, turn: 'h1', action: 'accepted' });
     expect(String(ev[0][1].quote)).not.toContain('9876543210');
     expect(ev[2][1]).toMatchObject({ score: 25, label: 'Cold', was: null, qualified: 'pending' });
+    const firstReasons = ev[2][1].reasons as Array<{ points: number; reason: string; text: string }>;
+    expect(firstReasons.length).toBeGreaterThan(0);
+    expect(firstReasons.every((r) => typeof r.reason === 'string' && r.reason === r.text && r.reason.length > 0)).toBe(true);
     await lq.onEvent({ callId: 'C-1', type: 'heard', data: { intent: 'renew', confidence: 0.5, text: 'ok', at: 9 } });
     const last = out.slice(-3).map((e) => (e as { data: Record<string, unknown> }).data);
     expect(last[0]).toMatchObject({ key: 'wants_renewal', action: 'reask' });
