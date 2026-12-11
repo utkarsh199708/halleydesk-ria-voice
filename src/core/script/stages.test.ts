@@ -45,7 +45,8 @@ describe('conversation stages (RR-254)', () => {
     expect(stages(n, ['me', 'busy', 'slot1', 'right'])).toEqual(['GREETING', 'PURPOSE', 'NOT_NOW', 'NOT_NOW', 'CLOSE']);
     expect(n.result().outcome).toBe('callback_requested');
     const x = dlg();
-    expect(stages(x, ['me', 'go', 'notint'])).toEqual(['GREETING', 'PURPOSE', 'QUALIFY', 'CLOSE']);
+    // "not interested" is checked once before the call closes (confirmNotInt is still QUALIFY)
+    expect(stages(x, ['me', 'go', 'notint', 'right'])).toEqual(['GREETING', 'PURPOSE', 'QUALIFY', 'QUALIFY', 'CLOSE']);
     expect(x.result().outcome).toBe('not_interested');
     const e = dlg();
     expect(stages(e, ['me', 'go', 'elsewhere', 'skip', 'expskip'])).toEqual(['GREETING', 'PURPOSE', 'QUALIFY', 'NOT_INTERESTED', 'NOT_INTERESTED', 'CLOSE']);

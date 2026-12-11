@@ -118,7 +118,7 @@ export const WORDS: Record<string, string> = {
   wrong: '#wrong', galat: '#wrong', thappu: '#wrong', thappana: '#wrong',
   family: '#family', husband: '#family', wife: '#family', son: '#family', daughter: '#family', father: '#family', mother: '#family', brother: '#family',
   sister: '#family', relative: '#family', dad: '#family', mom: '#family', papa: '#family', mummy: '#family', amma: '#family', appa: '#family',
-  whatsapp: '#whatsapp', watsapp: '#whatsapp', whatsup: '#whatsapp', whatsap: '#whatsapp', watsap: '#whatsapp', sms: '#sms', sandesh: '#sms',
+  whatsapp: '#whatsapp', watsapp: '#whatsapp', whatsup: '#whatsapp', sms: '#sms', sandesh: '#sms',
   card: '#card', otp: '#card', cvv: '#card', pin: '#card', password: '#card', upi: '#card',
   details: '#details', detail: '#details', information: '#details', info: '#details', think: '#details', brochure: '#details', jaankari: '#details', jankari: '#details',
   interested: '#interest', interest: '#interest', ruchi: '#interest', dilchaspi: '#interest',

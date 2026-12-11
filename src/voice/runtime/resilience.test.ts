@@ -94,7 +94,8 @@ describe('timeouts with one retry (RR-325)', () => {
 
 describe('backup model (RR-326)', () => {
   const options = [{ id: 'renew', label: 'Renew', hint: 'renew', examples: ['renew'] }, { id: 'later', label: 'Later', hint: 'later', examples: ['later'] }];
-  const input = { heard: { text: 'my son decides, tell him to go ahead', english: 'my son decides, tell him to go ahead', audioSec: 2, ms: 1 }, options, lang: 'en', lastLineEnglish: '' };
+  /* wording that the rules leave unclear so the language model (and its backup) is asked */
+  const input = { heard: { text: 'go with that one for me please', english: 'go with that one for me please', audioSec: 2, ms: 1 }, options, lang: 'en', lastLineEnglish: '' };
 
   it('answers from the backup when the primary breaks, and the claims check still applies to its answer', async () => {
     const clock = new VirtualClock(); const h = hooks(clock);

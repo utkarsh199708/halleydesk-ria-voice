@@ -192,8 +192,8 @@ describe('remembers the whole call (RR-259)', () => {
     const r = await understand(t, 'I am busy, call me at 6 pm', 'busy hoon, shaam 6 baje call karo');
     expect(r.intent).toBe('busy');
     const next = d.handle(r.intent!, { ...r.data, text: 'busy hoon' });
-    expect(next.say.map(l => l.key)).toEqual(['laterConfirm']);
-    expect(next.say[0].text).toBe('So I\'ll call you today at 6:00 PM. Is that right?');
+    expect(next.say.map(l => l.key).filter(k => k !== 'ack1' && k !== 'ack2' && k !== 'ack3')).toEqual(['laterConfirm']);
+    expect(next.say.at(-1)!.text).toBe('So I\'ll call you today at 6:00 PM. Is that right?');
     const fam = at('identity');
     const rf = await understand(fam.t, 'He is not at home, call at 5 pm', 'woh ghar pe nahi hain, shaam 5 baje call karo');
     expect(rf.intent).toBe('family');

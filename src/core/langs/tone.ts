@@ -30,6 +30,7 @@ export const LINE_TONE: Readonly<Record<string, LineTone>> = {
   human1: 'warm', notInt: 'warm', dnc: 'apology', wrong1: 'question', unavailClose: 'warm', wrongNum: 'apology',
   voicemail: 'neutral',
   unclear1: 'apology', unclear2: 'apology', silence1: 'question', silenceEnd: 'warm', endEarly: 'apology',
+  aiAgain: 'neutral', holdOn: 'warm', sorry: 'apology', offTopic: 'neutral', defer: 'neutral', clarify: 'question', trust: 'neutral',
   switched: 'bright',
   rephraseIdentity: 'apology', rephraseYesNo: 'apology', rephraseRenew: 'apology', rephraseChannel: 'apology',
   rephraseTime: 'apology', rephraseQuote: 'apology',
