@@ -98,7 +98,11 @@ export interface StreamingSpeechToText extends SpeechToText {
 }
 
 /* ---------- Voice (text to speech) ---------- */
-export interface SynthRequest { text: string; lang: LangCode; format: AudioFormat }
+export interface SynthRequest {
+  text: string; lang: LangCode; format: AudioFormat;
+  /** speaking-rate multiplier for this request only (RR-277); absent: the voice's configured pace */
+  pace?: number;
+}
 export interface Synthesized { audio: Buffer; format: AudioFormat; chars: number; ms: number }
 export interface TextToSpeech {
   readonly name: string;
@@ -172,6 +176,10 @@ export interface MediaStream {
   /** resolves when everything queued so far has been played out */
   drained(): Promise<void>;
   onClose(cb: () => void): void;
+  /** the link dropped but the call may still be picked up again (RR-225): the stream is not closed;
+      the runtime may hand the call a new stream, or the session closes this one after its grace time.
+      Streams that cannot reconnect leave this out and a drop is a close. */
+  onDrop?(cb: () => void): void;
   close(): void;
 }
 export type CallProgress =

@@ -99,7 +99,7 @@ export function tokenize(english: string, native = ''): Tokens {
   words.forEach((w, i) => {
     if (!FILLERS.has(w)) meaningful++;
     if (w.startsWith('#')) { out.push(w); return; }
-    const mapped = WORDS[w] ?? WORDS[stem(w)];
+    const mapped = WORDS[w] ?? WORDS[stem(w)] ?? nearWord(w);
     if (mapped) { out.push(mapped); return; }
     // "Insurer A", "option B": a single letter after these words is a name, not an article
     if (/^[a-z]$/.test(w) && ONE_AFTER.has(words[i - 1] ?? '')) { out.push(w); return; }
@@ -119,6 +119,37 @@ export function tokenize(english: string, native = ''): Tokens {
     for (const [re, tok] of NATIVE_WORDS) if (re.test(w)) { out.push(tok); meaningful++; break; }
   }
   return { clean, tokens: out, empty: meaningful === 0 };
+}
+
+/* Speech to text gets a letter wrong now and then ("renewl", "whatsaap"). A long word that is one edit away
+   from exactly one lexicon word is read as that word (RR-256). Short words are left alone: at four letters
+   one edit turns too many words into others. */
+const LONG_WORDS = Object.keys(WORDS).filter(k => k.length >= 6);
+const nearCache = new Map<string, string | undefined>();
+function nearWord(w: string): string | undefined {
+  // a held or doubled letter ("yesss", "okk") is the same word
+  const single = w.replace(/(.)\1+/g, '$1');
+  if (single !== w && WORDS[single]) return WORDS[single];
+  if (w.length < 6 || !/^[a-z]+$/.test(w)) return undefined;
+  if (nearCache.has(w)) return nearCache.get(w);
+  const hits = new Set(LONG_WORDS.filter(k => Math.abs(k.length - w.length) <= 1 && k[0] === w[0] && editDistance(k, w) === 1).map(k => WORDS[k]));
+  const out = hits.size === 1 ? [...hits][0] : undefined;
+  if (nearCache.size < 5000) nearCache.set(w, out);
+  return out;
+}
+
+export function editDistance(a: string, b: string): number {
+  const prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    let diag = prev[0];
+    prev[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const up = prev[j];
+      prev[j] = Math.min(prev[j] + 1, prev[j - 1] + 1, diag + (a[i - 1] === b[j - 1] ? 0 : 1));
+      diag = up;
+    }
+  }
+  return prev[b.length];
 }
 
 /** concept and number tokens matter more than plain words */

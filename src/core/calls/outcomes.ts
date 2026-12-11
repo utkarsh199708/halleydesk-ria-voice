@@ -24,6 +24,8 @@ import { isOpen, openLink, withdrawLink } from './links.js';
 import { channelWord, messagesAfter, pickLang, sendTemplate } from './messages.js';
 import { moneyState, payable } from './book.js';
 import { caseOutcomeFor, closedReasonFor, PERSON_OUTCOMES } from './facts.js';
+import { qualifyCall } from '../scoring/lead-qual.js';
+import { qualifyInputs } from '../people/qualify-commands.js';
 
 const AGREED = new Set<OutcomeCode>(['renewal_agreed', 'alternative_quote_chosen']);
 const CLOSING = new Set<OutcomeCode>(['not_interested', 'already_renewed_elsewhere', 'vehicle_sold', 'wrong_person', 'do_not_call_requested']);
@@ -449,6 +451,8 @@ export async function applyReport(ctx: Ctx, report: CallReport): Promise<ApplyRe
   if (newLink) { rec.pay = { id: newLink.id, amount: newLink.amount, status: 'open' }; rec.linkId = newLink.id; rec.payStatus = 'open'; }
   if (transfer) rec.handoverTo = provisional;
   if (lead) { p.leadId = lead.id; rec.paid = !!lead.paid; }
+  /* the qualification, outcome chip and lead score from this call (RR-295 to RR-300), when the call changed the lead */
+  if (lead && !keep) lead.qualification = qualifyCall(rec, await qualifyInputs(ctx, p));
   p.events = (p.events || []).concat([{ type: 'call', outcome: o, at: startedAt, dur }]);
   if (rec.connected) p.lastContact = istDate(now);
   p.counted = p.counted || { reached: false, positive: false, link: false };

@@ -9,6 +9,7 @@ import { normalizePcm16 } from '../../audio/pcm.js';
 import { mulawToPcm16 } from '../../audio/mulaw.js';
 import { readWav, WavError } from '../../audio/wav.js';
 import { ProviderError, requestWithRetry } from '../http.js';
+import { warmHttp } from '../warm.js';
 import { baseUrl, requireKey, type SarvamCommon } from './config.js';
 import { base, SARVAM_TTS_LANGS, toSarvamCode } from './languages.js';
 import { isTone, type LineTone } from '../../../core/langs/tone.js';
@@ -103,6 +104,9 @@ export class SarvamVoice implements TextToSpeech {
   readonly name = 'sarvam-bulbul';
   private readonly settings = new Map<string, SarvamVoiceSettings>();
 
+  /** open the connection before the first line is asked for (RR-287) */
+  warm(): Promise<void> { return warmHttp(baseUrl(this.o), this.o.fetch); }
+
   constructor(private readonly o: SarvamVoiceOptions = {}) {
     for (const lang of SARVAM_TTS_LANGS) {
       const s: SarvamVoiceSettings = { ...DEFAULT_SARVAM_VOICE, ...o.voice, ...(o.perLanguage?.[lang] ?? {}) };
@@ -142,7 +146,10 @@ export class SarvamVoice implements TextToSpeech {
     if (!text) throw new RangeError('no text to speak');
     const t0 = performance.now();
     const pieces: Buffer[] = [];
-    const said = { ...s, pace: paceFor(s.pace, req.tone) };
+    // tone adjusts the configured pace (main); a per-request pace (RR-277) multiplies that and stays in range
+    const toned = paceFor(s.pace, req.tone);
+    const pace = req.pace === undefined ? toned : Math.min(2, Math.max(0.5, toned * req.pace));
+    const said = pace === s.pace ? s : { ...s, pace };
     for (const part of splitForRequest(text)) pieces.push(await this.one(key, part, req.lang, said, req.format));
     return { audio: Buffer.concat(pieces), format: req.format, chars: [...text].length, ms: Math.round(performance.now() - t0) };
   }

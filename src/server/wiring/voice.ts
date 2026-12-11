@@ -41,7 +41,7 @@ import { recordedLineSeconds } from './recorded.js';
 import { createVoice } from '../../voice/voice.js';
 import { OpenAiCompatibleChat, OpenAiToolChat, SarvamChat, SarvamSpeechToText, SarvamVoice, type BulbulModel } from '../../voice/providers/index.js';
 import type { ConnectionDoc, ResolvedAgent } from '../../core/agents/types.js';
-import type { SpeechToText, Voice } from '../../voice/contracts.js';
+import type { SpeechToText, TextToSpeech, Voice } from '../../voice/contracts.js';
 import type { ToolChat, ToolRunner } from '../../voice/prompted/contracts.js';
 import type { AppConfig, ServerDeps } from '../contracts.js';
 import type { LiveKitCalls } from '../../voice/livekit/contracts.js';
@@ -49,6 +49,9 @@ import { createLiveKitSdk, LIVEKIT_AUDIO, LiveKitCarrier, lineMessage, type Live
 import { browserSpeechMs, createOfflineSpeech, loadPack, offlineLineText, packCoverage, withVoicedFlag, type MissingLine } from '../../voice/offline/index.js';
 import { MemoryAudioCache } from '../../voice/cache/memory-cache.js';
 import type { CallTracker } from '../scheduler/context.js';
+import { logSink, type TurnLatencyRecord } from '../../voice/runtime/turn-log.js';
+import { parseVendorLimits, VendorUsageTracker } from '../../voice/runtime/vendor-usage.js';
+import { failoverChat, failoverTts, guardChat, guardStt, type ResilienceEvent } from '../../voice/runtime/resilience.js';
 
 export interface SimulatorOptions {
   /** 'realtime' plays the call out for the Live call screen; 'instant' reports at once (tests) */
@@ -102,33 +105,51 @@ export interface NativeOverrides {
       refused, connection pinned, no redirects). The server's own LLM_* model is configured by whoever runs the
       server and does not go through it. */
   connectionFetch?: typeof fetch;
+  /** RR-285/RR-308: each per-turn latency record, so the Live call screen can show it */
+  onTurnLatency?: (r: TurnLatencyRecord) => void;
 }
 
 export function buildNative(config: AppConfig, log: ServerDeps['log'], o: NativeOverrides = {}): BuiltVoice {
   const v = config.voice;
   const logger = { debug: (o: object, m: string) => log.debug(o, m), info: (o: object, m: string) => log.info(o, m), warn: (o: object, m: string) => log.warn(o, m), error: (o: object, m: string) => log.error(o, m) };
+  /* RR-325 and RR-326: every service has a time limit with one retry, and a backup behind the same interface;
+     each timeout and switch is logged (names only, no customer data) */
+  const resilience = { onEvent: (e: ResilienceEvent) => log.warn({ service: e.service, event: e.type, ...('from' in e ? { from: e.from, to: e.to, reason: e.reason } : {}) }, 'voice service ' + e.type) };
   const livekit = v.carrier === 'livekit' ? livekitCarrier(config, log, o) : undefined;
   const offline = v.speech === 'offline';
   if (offline && !(livekit && livekit.mode === 'browser')) throw new NotConfiguredError('CARRIER=livekit with LIVEKIT_MODE=browser (SPEECH=offline works only with it)');
   const packDir = offline ? voicePackDir() : '';
+  let rawStt: SarvamSpeechToText | undefined;
+  let rawTts: SarvamVoice | undefined;
+  let mainModel: ChatModel | undefined;
   const speech = offline
     ? createOfflineSpeech({ packDir, heard: livekit!.heard, onMissing: (m) => reportMissingLine(log, m), silenceFor: browserSpeechMs })
-    : {
-      stt: new SarvamSpeechToText({ ...sarvamAt(v), logger }),
-      tts: new SarvamVoice({ ...sarvamAt(v), logger, voice: { model: v.ttsModel as BulbulModel, speaker: v.ttsSpeaker, pace: v.ttsPace } }),
-    };
+    : (() => {
+      rawStt = new SarvamSpeechToText({ ...sarvamAt(v), logger });
+      rawTts = new SarvamVoice({ ...sarvamAt(v), logger, voice: { model: v.ttsModel as BulbulModel, speaker: v.ttsSpeaker, pace: v.ttsPace } });
+      const stockTts = v.ttsBackupSpeaker && v.ttsBackupSpeaker !== v.ttsSpeaker
+        ? new SarvamVoice({ ...sarvamAt(v), logger, voice: { model: v.ttsModel as BulbulModel, speaker: v.ttsBackupSpeaker, pace: v.ttsPace } }) : undefined;
+      return {
+        stt: guardStt(rawStt, resilience),
+        tts: (stockTts ? failoverTts(rawTts, stockTts, resilience) : rawTts) as TextToSpeech,
+      };
+    })();
   const { stt, tts } = speech;
   /* Ria's lines are made in the carrier's own format: LiveKit carries 16 kHz audio, so her voice is not squeezed
      through 8 kHz telephone audio first (which sounds muffled); a phone carrier gets telephone audio as before */
   const format = livekit ? { format: LIVEKIT_AUDIO } : {};
   /* offline: the voice pack is already on disk, so lines are kept in memory only (a missed line is then reported each
      call, and nothing personal is written to disk); the pack's own words are matched as shown, not as spelled out */
-  const voice = offline && 'find' in tts
-    ? withVoicedFlag(createVoice({ tts, cache: new MemoryAudioCache(), logger, prepare: offlineLineText, ...format }), tts)
-    : createVoice({ tts, cache: offline ? new MemoryAudioCache() : audioCacheFor(config.dataDir), logger, ...(offline ? { prepare: offlineLineText } : {}), ...format });
-  const model: ChatModel | undefined = v.llm
+  const voice = offline
+    ? withVoicedFlag(createVoice({ tts, cache: new MemoryAudioCache(), logger, prepare: offlineLineText, ...format }), speech.tts as import('../../voice/offline/index.js').RecordedPackVoice)
+    : createVoice({ tts, cache: audioCacheFor(config.dataDir), logger, ...format });
+  mainModel = v.llm
     ? new OpenAiCompatibleChat({ baseUrl: v.llm.baseUrl, apiKey: v.llm.apiKey, model: v.llm.model, auth: 'bearer', logger })
     : v.sarvamApiKey ? new SarvamChat({ ...sarvamAt(v), logger }) : undefined;
+  const backupModel = v.llmBackup ? new OpenAiCompatibleChat({ baseUrl: v.llmBackup.baseUrl, apiKey: v.llmBackup.apiKey, model: v.llmBackup.model, auth: 'bearer', logger }) : undefined;
+  const model: ChatModel | undefined = mainModel && !offline
+    ? guardChat(backupModel ? failoverChat(mainModel, backupModel, resilience) : mainModel, resilience)
+    : mainModel;
   const nlu = createNlu({ ...(model ? { model } : {}), logger });
   const perAgent = offline ? {} : sarvamPerAgent(config, logger, voice, stt, livekit ? LIVEKIT_AUDIO : undefined);
   const transferTo = v.carrierAccount?.transferTo;
@@ -148,8 +169,12 @@ export function buildNative(config: AppConfig, log: ServerDeps['log'], o: Native
     chatFor: (agent, llm) => promptedChat(config, agent, llm, o.openSecret, logger, o.connectionFetch),
     ...(o.loadConnections ? { loadConnections: o.loadConnections } : {}),
     ...(o.toolRunner ? { toolRunner: o.toolRunner } : {}),
+    ...(o.onTurnLatency ? { turnLatencySink: { write: (r: TurnLatencyRecord) => { logSink(voiceLog(log)).write(r); o.onTurnLatency!(r); } } } : {}),
     // a call that must end early (a speech or voice service failed) says the approved closing line of its language
     closingLine,
+    // connections are opened at start-up and again when a call is dialled after a long idle (RR-287);
+    // warm the raw clients, not the timeout wrappers
+    ...(!offline && v.sarvamApiKey && rawStt && rawTts ? { warm: [{ name: 'sarvam-stt', warm: () => rawStt!.warm() }, { name: 'sarvam-tts', warm: () => rawTts!.warm() }, ...(mainModel && 'warm' in mainModel ? [{ name: 'language-model', warm: () => (mainModel as OpenAiCompatibleChat).warm() }] : [])] } : {}),
     ...(v.recordCalls ? { saveRecording: fileRecordings(config.dataDir) } : {}),
     ...(livekit ? { carrier: livekit } : {}),
   });
@@ -167,6 +192,17 @@ export function buildNative(config: AppConfig, log: ServerDeps['log'], o: Native
           ...(typeof line.key === 'string' ? { key: line.key } : {}),
         }));
       }
+    });
+  }
+  /* RR-331: what each vendor was sent, per month, with our own warning limits (the vendors' dashboards hold the real ones) */
+  if (!offline) {
+    const tracker = new VendorUsageTracker({
+      ...(config.dataDir !== ':memory:' ? { file: join(config.dataDir, 'vendor-usage.json') } : {}),
+      limits: parseVendorLimits(v.vendorLimits).limits,
+      onLimit: (s, month) => log.warn({ vendor: s.vendor, unit: s.unit, used: Math.round(s.used), limit: s.max, month }, 'vendor usage is ' + (s.state === 'over' ? 'over' : 'near') + ' the monthly limit set in VENDOR_LIMITS'),
+    });
+    native.runtime.onFinished(async (r) => {
+      await tracker.record(r.usage, { carrier: v.carrier ?? 'unknown', stt: 'sarvam', voice: 'sarvam', ...(model ? { llm: v.llm ? 'llm' : 'sarvam-chat' } : {}) }, new Date(r.endedAt));
     });
   }
   const sarvamSet = !offline && !!v.sarvamApiKey;

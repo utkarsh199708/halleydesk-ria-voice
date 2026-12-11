@@ -38,14 +38,14 @@ export function restModelAsStream(model: ChatModel): StreamingLlm {
 export interface StreamingTts {
   readonly name: string;
   /** synthesize one sentence; chunks arrive in sentence order */
-  speak(sentence: string, opts: { lang: string; signal?: AbortSignal }): Promise<Synthesized>;
+  speak(sentence: string, opts: { lang: string; signal?: AbortSignal; pace?: number }): Promise<Synthesized>;
 }
 
 /** A one-request-per-turn voice (Sarvam Bulbul) behind the streaming interface. */
 export function restTtsAsStream(tts: TextToSpeech): StreamingTts {
   return {
     name: tts.name,
-    speak: (sentence, opts) => tts.synthesize({ text: sentence, lang: opts.lang, format: { encoding: 'pcm16', sampleRate: 16000 } }),
+    speak: (sentence, opts) => tts.synthesize({ text: sentence, lang: opts.lang, format: { encoding: 'pcm16', sampleRate: 16000 }, ...(opts.pace !== undefined ? { pace: opts.pace } : {}) }),
   };
 }
 
@@ -70,6 +70,12 @@ export interface StreamedSentence {
 export interface StreamTurnOptions {
   lang: string;
   signal?: AbortSignal;
+  /** spoken first as its own sentence while the model starts writing the rest (RR-275) */
+  leadIn?: string;
+  /** turns each sentence into what is spoken, e.g. toSpokenStyle (RR-275); a sentence that becomes empty is skipped */
+  prepare?: (sentence: string) => string;
+  /** per-turn pace multiplier passed to the voice (RR-281) */
+  pace?: number;
   /** called for every sentence as soon as its audio is ready */
   onSentence?: (s: StreamedSentence) => void;
 }
@@ -91,11 +97,13 @@ export async function streamTurn(
   const out: StreamedSentence[] = [];
   const state: ChunkState = newChunkState();
   let index = 0;
-  const speak = async (sentence: string): Promise<void> => {
+  const speak = async (raw: string): Promise<void> => {
     if (opts.signal?.aborted) return;
+    const sentence = opts.prepare ? opts.prepare(raw).trim() : raw;
+    if (!sentence) return;
     let audio: Synthesized;
     try {
-      audio = await tts.speak(sentence, { lang: opts.lang, signal: opts.signal });
+      audio = await tts.speak(sentence, { lang: opts.lang, signal: opts.signal, ...(opts.pace !== undefined ? { pace: opts.pace } : {}) });
     } catch (err) {
       if (opts.signal?.aborted) return;
       throw err;
@@ -106,10 +114,17 @@ export async function streamTurn(
     out.push(s);
     opts.onSentence?.(s);
   };
-  for await (const token of tokens) {
-    if (opts.signal?.aborted) break;
-    for (const sentence of pushChunk(state, token)) await speak(sentence);
+  const it = tokens[Symbol.asyncIterator]();
+  // the model starts on the rest of the reply while the lead-in is being synthesized
+  let pull = it.next();
+  if (opts.leadIn) await speak(opts.leadIn);
+  for (;;) {
+    const r = await pull;
+    if (r.done || opts.signal?.aborted) break;
+    for (const sentence of pushChunk(state, r.value)) await speak(sentence);
+    pull = it.next();
   }
+  if (opts.signal?.aborted) void it.return?.();
   if (!opts.signal?.aborted) {
     const tail = flushChunk(state);
     if (tail !== undefined) await speak(tail);

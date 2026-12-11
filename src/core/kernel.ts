@@ -234,8 +234,10 @@ export interface VoiceRuntime {
   /** called exactly once per started call */
   onFinished(cb: (r: CallReport) => Promise<void>): void;
   /** live transcript lines and state changes, for the Live call screen */
-  onEvent(cb: (e: { callId: string; type: 'ringing' | 'answered' | 'line' | 'heard' | 'partial' | 'speech_start' | 'speech_end' | 'stt_final' | 'state' | 'ended'; data: unknown }) => void): void;
+  onEvent(cb: (e: { callId: string; type: 'ringing' | 'answered' | 'line' | 'heard' | 'partial' | 'speech_start' | 'speech_end' | 'stt_final' | 'barge_in' | 'audio_played' | 'state' | 'ended'; data: unknown }) => void): void;
   active(): number;
   /** ask a live call to end (operator pressed stop) */
   stop(callId: string): Promise<void>;
+  /** mute or unmute what the customer says (RR-225); false when the call has no live audio to mute */
+  mute?(callId: string, muted: boolean): Promise<boolean>;
 }

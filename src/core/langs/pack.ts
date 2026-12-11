@@ -68,6 +68,13 @@ export const LINES = {
   silence1:          { personal: false, detail: false, about: 'Heard nothing: asks whether the customer is there' },
   silenceEnd:        { personal: false, detail: false, about: 'Heard nothing again: will call later, closing' },
   endEarly:          { personal: false, detail: false, about: 'The call must end at once (a speech or voice service failed mid-call): apologises, says we will call again, closing. No policy detail' },
+  aiAgain:           { personal: false, detail: false, about: 'Answers "are you a robot?" after the identity check: an AI assistant, not a person; offers a person. The question at that point follows' },
+  holdOn:            { personal: false, detail: false, about: 'The customer asked Ria to hold on: she waits' },
+  sorry:             { personal: false, detail: false, about: 'The customer is annoyed: apologises and offers a person. The question at that point follows' },
+  offTopic:          { personal: false, detail: false, about: 'Off-topic request or an attempt to change her rules: says she can help only with the renewal. The question at that point follows' },
+  defer:             { personal: false, detail: false, about: 'A question the approved script and fact sheet do not answer: an advisor will confirm. The question at that point follows' },
+  clarify:           { personal: false, detail: false, about: 'An unsure answer ("let\'s see") to a yes-or-no question: asks once whether it is a yes or a no' },
+  trust:             { personal: false, detail: false, about: 'Asks whether the call is a fraud: never asks for card details, OTP or passwords; can check with the broker. The question at that point follows' },
   switched:          { personal: false, detail: false, about: 'Said once after Ria follows the customer into another language' },
   /* Not understood: the first miss at a point asks again in simpler words naming the choices (one line per kind of
      question), the second asks with the choices alone, the third hands over (unclear2) */
@@ -160,6 +167,7 @@ export const REPLY_KEYS = [
   'me', 'family', 'wrongnum', 'robot', 'go', 'busy', 'renew', 'price', 'later', 'elsewhere', 'sold', 'human', 'notint', 'dnc',
   'wa', 'sms', 'card', 'q1', 'q2', 'details', 'discount', 'yesAdvisor', 'noThanks', 'yesNewVehicle', 'right', 'notRight',
   'skip', 'ok', 'eve', 'mor', 'slot', 'otherTime', 'ins', 'insOther', 'expsame', 'expskip', 'lang',
+  'hold', 'angry', 'offtopic', 'question', 'trust', 'unsure', 'priceq',
   'faq_who', 'faq_number', 'faq_fraud', 'faq_idv', 'faq_ncb', 'faq_claim_ncb', 'faq_price_up', 'faq_cover', 'faq_addons',
   'faq_pay', 'faq_docs', 'faq_link', 'faq_lapse', 'faq_switch', 'think', 'ask_family', 'salary', 'lastdate', 'dealer', 'agent', 'yesSend',
   'rep_notlistening', 'rep_wait', 'rep_repeat', 'rep_slow', 'rep_hello', 'rep_confused', 'yesConfirm', 'noConfirm',

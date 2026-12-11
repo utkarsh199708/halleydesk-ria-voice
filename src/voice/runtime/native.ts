@@ -27,7 +27,7 @@ import { frameMsOf, isInProcess } from '../telephony/types.js';
 import { realClock, type Clock, type TimerId } from './clock.js';
 import { errorText, silentLog, type VoiceLog } from './log.js';
 
-export type VoiceEvent = { callId: string; type: 'ringing' | 'answered' | 'line' | 'heard' | 'partial' | 'speech_start' | 'speech_end' | 'stt_final' | 'state' | 'ended'; data: unknown };
+export type VoiceEvent = { callId: string; type: 'ringing' | 'answered' | 'line' | 'heard' | 'partial' | 'speech_start' | 'speech_end' | 'stt_final' | 'barge_in' | 'audio_played' | 'state' | 'ended'; data: unknown };
 
 export interface RuntimeOptions extends PromptedSetup {
   carrier: TelephonyProvider;
@@ -53,6 +53,9 @@ export interface RuntimeOptions extends PromptedSetup {
   closingLine?: (lang: LangCode) => SpokenLine | undefined;
   clock?: Clock;
   log?: VoiceLog;
+  /** called when a call is dialled, so provider connections are open or re-opened while the
+      phone rings (RR-287). A failure changes nothing: the first use opens the connection. */
+  warm?: () => Promise<unknown>;
   /** longest wait for calls in progress when the runtime closes */
   closeTimeoutMs?: number;
   /** the voice a call with this agent speaks with (its model, speaker and pace); absent or failing: `voice` */
@@ -70,6 +73,8 @@ interface LiveCall {
   providerCallId: string | null;
   machine: boolean;
   session: CallSession | null;
+  /** the audio stream the call is on now (it changes when the link comes back after a drop) */
+  stream?: MediaStream;
   timers: TimerId[];
   done: boolean;
   settled: Promise<void>;
@@ -144,6 +149,7 @@ export class NativeVoiceRuntime implements VoiceRuntime {
     }
     if (call.done) return;
     this.prewarmGreeting(call);
+    if (this.o.warm) void this.o.warm().catch(() => undefined);
     // backstop when the carrier never reports an outcome
     call.timers.push(this.clock.setTimeout(() => {
       if (call.done || call.session || call.answeredAt !== null) return;
@@ -189,6 +195,13 @@ export class NativeVoiceRuntime implements VoiceRuntime {
     const reported = this.finish(call, this.unconnected(call, 'failed', 'Stopped before the call was answered.'));
     await this.hangupQuietly(call);
     await reported;
+  }
+
+  /** RR-225: mute or unmute the customer on a call with live audio; false when there is none to mute */
+  async mute(callId: string, muted: boolean): Promise<boolean> {
+    const call = this.calls.get(callId);
+    if (!call || call.done || !call.session) return false;
+    return call.session.setMuted(muted);
   }
 
   /** stop taking calls, end the ones in progress and wait until each has been reported */
@@ -254,7 +267,12 @@ export class NativeVoiceRuntime implements VoiceRuntime {
 
   private onStream(callId: string, stream: MediaStream): void {
     const call = this.calls.get(callId);
+    // RR-225: a call whose link dropped comes back on a new stream within the session's grace time
+    if (call?.session && !call.done && call.session.awaitingReconnect) {
+      if (call.session.resume(stream)) { call.stream = stream; return; }
+    }
     if (!call || call.done || call.session) { stream.close(); return; }
+    call.stream = stream;
     if (call.answeredAt === null) {
       call.answeredAt = this.clock.now();
       this.emit(call, 'answered', { machine: call.machine });
@@ -283,7 +301,7 @@ export class NativeVoiceRuntime implements VoiceRuntime {
       stt: agent ? this.agentPart('speech to text', () => this.o.sttFor?.(agent), this.o.stt, call) : this.o.stt,
       sttKeyterms: sttKeyterms(call.input), nlu: this.o.nlu, clock: this.clock,
       startedAt: call.startedAt, answeredAt: call.answeredAt, frameMs: frameMsOf(carrier),
-      hangup: async () => { try { if (pid) await carrier.hangup(pid); } finally { stream.close(); } },
+      hangup: async () => { try { if (pid) await carrier.hangup(pid); } finally { (call.stream ?? stream).close(); } },
       ...(carrier.transfer && pid ? { transfer: (to: string) => carrier.transfer!(pid, to) } : {}),
       ...(transfer.to ? { transferTo: transfer.to } : {}),
       ...(transfer.off ? { transferOff: true } : {}),

@@ -56,6 +56,8 @@ function walk(inp: DialogueInput, out: Set<string>): number {
     if (t.end || path.length >= 12) return;
     for (const o of t.expect) {
       if (o.id === 'time' || o.id.startsWith('lang:')) continue;
+      // the any-time handlers are new in the product; the demo has none of them
+      if (['priceq', 'hold', 'angry', 'offtopic', 'question', 'trust', 'unsure'].includes(o.id) || (o.id === 'robot' && path.length > 0)) continue;
       if (o.id === 'no' && t.expect.some(x => x.id === 'right')) continue;
       // FAQ and soft objections are new in the product (the demo has none) and come back to the same question
       if (isSideIntent(o.id)) continue;

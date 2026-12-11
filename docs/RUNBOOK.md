@@ -299,6 +299,8 @@ Starting again: first fix the cause, then make one call to a staff phone, then s
 
 The settings `TRANSCRIPT_RETENTION_DAYS`, `RECORDING_RETENTION_DAYS` and `PERSONAL_AUDIO_RETENTION_DAYS` are read and checked at start. The scheduler applies them once a day, starting about ten minutes after the server starts (`docs/OPERATIONS.md`, section 4): cached personal audio of policies closed longer than the setting, recordings older than the setting, the transcript text of older calls, finished jobs after a week, failed jobs after 90 days, and sessions that ended more than a week ago. Each run that removes audio or recordings writes a `Retention:` entry to the Activity log; removed transcripts are recorded as well. This has been tested, not yet watched on a real deployment: after the first weeks, check the Activity log for those entries and that old files are gone from the `appdata` volume, and delete them by hand if not.
 
+The daily job deletes by age. When the pilot is over, delete everything at once with section 12.2.
+
 ## 9. Known gaps
 
 From `PROGRAM.md`'s open items, the reviews of 22 November 2026 and reading the code. Nothing here is hidden elsewhere in the product; the screens do not warn about these.
@@ -319,3 +321,65 @@ From `PROGRAM.md`'s open items, the reviews of 22 November 2026 and reading the 
 | First real call | Carriers are built to their published documents and tested against simulators. Plivo's signature check for addresses without a query string and the speech provider's behaviour at phone quality are unconfirmed until a real call (`docs/TELEPHONY.md`, `docs/VOICE-PROVIDERS.md`). |
 | Docker image not built | The Dockerfile and compose file were checked by reading, not by building. CI builds the image on every push. |
 | Browser access to accounts | Account creation is in the API and the admin tool. Whether the web app has an accounts screen depends on the web build; the tool always works. |
+
+## 10. Before the meeting: warm-up, time limits and backups
+
+### 10.1 Warm-up (RR-324)
+
+Five minutes before the lead arrives, on the meeting laptop and its network:
+
+```
+SARVAM_API_KEY=... npx tsx tools/warmup.ts --langs en,hi,ta
+```
+
+It makes one small real request to speech to text, the voice and the language model, and has the voice speak the fixed opening lines of each language so they are in the audio cache. It prints each service by name with its time, and exits with code 1 if any failed (the last line names them). It dials nobody and makes no call record, so it is never in a session's figures. It costs a few rupees of vendor usage. If a service fails, fix it or switch to the backup (section 11) before the meeting.
+
+What is not proved by it: that the first real call meets the latency targets. Measure that by making the first call and reading the timing (`docs/VOICE-PROVIDERS.md`); the warm-up only removes the cold start.
+
+### 10.2 Time limits and graceful lines (RR-325)
+
+With `VOICE_MODE=native` the runtime gives speech to text 2 seconds, the language model 1.5 seconds. A service that misses its limit is asked once more; a second miss counts as a failed service: understanding says "unclear" and the script asks again, and a failed voice ends the call with the approved closing line. A late answer from the first try is thrown away, so nothing is said twice. Each timeout and retry is in the log (`voice service timeout`, `retry`, `gave_up`) with the service name only.
+
+Not done: the voice (1 second) limit is written (`guardTts`) but not switched on, because the hosted voice often takes longer than 1 second for a long line and a retry would pay for it twice; decide it from measured timings. The "cached filler" line during a retry is a callback (`onFiller`) with nothing connected to it yet: playing a line while the call session waits needs a small change in the call session.
+
+### 10.3 Backup language model and stock voice (RR-326)
+
+Set all three `LLM_BACKUP_BASE_URL`, `LLM_BACKUP_API_KEY`, `LLM_BACKUP_MODEL` (the main `LLM_*` must be set too) and `TTS_BACKUP_SPEAKER` (a stock Sarvam speaker close to the main one; choose it by listening). When the main model or voice fails, the backup answers in the same request. The model only ever picks an option for what the customer said, so the backup's answer goes through the same check as the main model's. Audio from the stock voice is stored in the cache under its own voice, never under the main one. Every switch is logged (`voice service failover`, with from, to and the reason). After 30 seconds the main one is tried again.
+
+A cloned voice is not part of this product; the "stock voice close to the clone" is whichever speaker you set.
+
+## 11. Backup plan (RR-327)
+
+The checklists to run, with the times to write down, are in `docs/READINESS.md`. In short, three fallbacks, in this order:
+
+1. Hotspot: the call runs over a phone hotspot (join it before the meeting, run the warm-up on it once).
+2. Text mode on the Live call screen (RR-229): the person plays the customer by typing; no vendor voice is used.
+3. The recording of a perfect run, a video file kept on the laptop and played offline.
+
+Time the switch from the first to the last with a stopwatch; it must take under a minute.
+
+## 12. Demo data, the end of the pilot, and vendor limits
+
+### 12.1 Demo data only (RR-329)
+
+Set `DEMO_DATA_ONLY=true` on the demo and rehearsal server. A customer list with a full phone number outside `DEMO_PHONE_PREFIXES` (default `98765`) is refused, with the line and the masked number, and the refusal is written to the Activity log. Numbers already masked as `98XXX XX417` are accepted. This catches a real list pasted in by mistake. It cannot tell that a name is made up, and a real number inside an allowed prefix would pass. So also, before every meeting or screen share:
+
+1. Open the list and read the names: all made up, or the client's sample with names and numbers masked.
+2. Run `npx tsx tools/demo-data-scan.ts <log folder> <export folder>`: it lists any line with a full phone number. Exit code 0 is clean.
+3. Listen to the recordings you will play. Audio cannot be scanned.
+
+### 12.2 Delete the pilot's data (RR-330)
+
+```
+npx tsx tools/pilot-purge.ts                          # dry run: says what it would delete
+npx tsx tools/pilot-purge.ts --keep C-1,C-2 --confirm # delete, except the calls the client asked to keep
+```
+
+It deletes every call record with its transcript, every recording, and the cached personal audio of the customers those calls were with. It keeps the calls named in `--keep` (and their recordings and that customer's audio). Leads, policies, rules, the team and accounts are not touched. One Activity entry says how many were deleted, without names. Run it where `DATA_DIR` is, with no call live. Not deleted by it: backups made earlier (section 4), and anything already sent to the vendors (`docs/SECURITY.md`, section 7: confirm their retention).
+
+### 12.3 Vendor minutes and spending limits (RR-331)
+
+The server adds up what each finished call used per vendor and month in India (carrier minutes, speech minutes, voice characters actually billed, model calls) into `DATA_DIR/vendor-usage.json`. Read it with `npx tsx tools/vendor-usage.ts`. Set `VENDOR_LIMITS` (for example `carrier:twilio.minutes=1200,stt:sarvam.minutes=600,voice:sarvam.chars=450000`) and the log warns once at 80% and once at 100% of each. These are the product's own counts and only warn: the limit that stops a vendor account is set in each vendor's own dashboard, by a person.
+
+`npx tsx tools/vendor-usage.ts --suggest` prints the least each dashboard limit should be so 20 rehearsals, the meeting and spare runs are not cut off (with a 2x margin). Tick each in `docs/READINESS.md`.
+

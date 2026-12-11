@@ -14,6 +14,8 @@ import { BASE_LANG, getPack, hasPack } from '../langs/index.js';
 import { LINES, type LangPack, type LineKey, type ReplyKey, type Vars } from '../langs/pack.js';
 import { insurerName, renderLine, renderOffer2, renderQuote, replyLabel, replyText, type LineArgs, type LineCtx } from '../langs/render.js';
 import { FAQ_INTENTS, IDENTITY_SAFE_FAQ, INTENT_META, isRepair, isSideIntent, REPAIR_INTENTS, SOFT_OBJECTIONS, type RepairIntent } from './intents.js';
+import { SlotMemory, type SlotFill, type SlotName } from './slots.js';
+import { STAGES, stageOfPoint, type ConversationStage } from './stages.js';
 
 /** how long Ria waits for an answer before treating it as silence */
 export const LISTEN_MS = 7000;
@@ -23,6 +25,10 @@ export const LISTEN_TIME_MS = 10000;
 export const HOLD_MS = 45000;
 /** below this confidence an answer that would end the call (vehicle sold, renewed elsewhere) is checked first */
 export const CONFIRM_BELOW = 0.8;
+/** the questions that want a yes or a no: an unsure answer there gets one clarifying question (RR-258) */
+const YES_NO = new Set(['goAhead', 'offer', 'advisorAsk', 'sold', 'callbackConfirm', 'confirmNotInt', 'confirmSold', 'confirmElsewhere', 'compareAsk']);
+/** points that already ask for a time: "call me later" there is an answer, not a handler */
+const TIME_POINTS = new Set(['callbackTime', 'callbackConfirm', 'advisorTime', 'family']);
 
 type StepKey = LineKey | 'offer2';
 interface Step { key: StepKey; args?: LineArgs }
@@ -39,6 +45,8 @@ interface Point {
   name: string; prompt: Step[]; opts: Opt[]; listenMs: number; bargeIn: boolean;
   /** what Ria says to come back to this question after answering one of the customer's (default: BACK) */
   back?: Step[];
+  /** the short question an any-time handler says again (the offer's "Would you like to renew?", a time question) */
+  ask?: Step[];
   /** at a confirmation ("Just to confirm, you don't want to renew this time?"): the question it came from */
   from?: Point;
 }
@@ -158,12 +166,23 @@ class ScriptDialogue implements SwitchingDialogue {
   private thenUsed = false;
   /** the customer asked Ria to wait: the point to go back to (the point on offer meanwhile also takes "go on") */
   private holdFrom: Point | null = null;
+  /** the point's own answers, before any-time handlers were added, so a language switch can put them back in order */
+  private basePoint: Point | null = null;
   /** repairs in a row ("what?", then "hello?"): the second one means the customer is getting frustrated */
   private repairRun = 0;
   /** the empathy line is said once a call */
   private empathyUsed = false;
   /** times the customer said they are not interested: the second time closes without asking again */
   private notIntN = 0;
+  /** unsure ("let's see") answers at a yes-or-no question (RR-258) */
+  private unsureN = 0;
+  /** what the call has learned, by slot, with the customer turn it came in (RR-257, RR-259) */
+  private readonly mem = new SlotMemory();
+  /** customer turns so far (answers, unclear answers and silences) */
+  private turnNo = 0;
+  /** the conversation stage of the latest turn and how many turns Ria has taken in it (RR-254) */
+  private planStage: ConversationStage | null = null;
+  private planTurns = 0;
   private readonly r = {
     identityConfirmed: false, quote: null as Quote | null, quoteConfirmed: false, slot: null as CallbackSlot | null, slotConfirmed: false, channel: null as Channel | null,
     doNotCall: false, humanAsked: false, handover: null as CallResult['handover'], objection: false, detailsRequested: false,
@@ -185,6 +204,22 @@ class ScriptDialogue implements SwitchingDialogue {
 
   /** where the call is (for the Live call screen) */
   get stage(): Stage { return this.done ? 'CALL_ENDED' : this.stageNow; }
+
+  /** conversation-plan stage for readiness / RR-254 (CLOSE once the call has ended) */
+  get conversationStage(): ConversationStage {
+    if (this.done) return 'CLOSE';
+    return this.planStage ?? (this.point ? stageOfPoint(this.point.name) : 'GREETING');
+  }
+
+  /** what the call has learned so far (RR-257) */
+  slots(): Partial<Record<SlotName, SlotFill>> { return this.mem.all(); }
+
+  /** slot fills the customer said that did not pass validation */
+  rejectedSlots(): Array<{ name: string; value: unknown; error: string; turn: number }> {
+    return this.mem.rejected.map(r => ({ ...r }));
+  }
+
+  private remember(name: SlotName, value: string | number): void { this.mem.set(name, value, this.turnNo); }
 
   /* ---------- Dialogue ---------- */
   start(): Turn {
@@ -288,6 +323,7 @@ class ScriptDialogue implements SwitchingDialogue {
     const p = this.live();
     const opt = this.resolve(p, intentId, data);
     if (!opt) return this.doUnclear(data?.text);
+    this.turnNo++;
     this.endHold();
     if (!isRepair(opt.id)) this.repairRun = 0;
     this.heard(opt, data);
@@ -329,6 +365,7 @@ class ScriptDialogue implements SwitchingDialogue {
   }
 
   private doUnclear(heard?: string): Turn {
+    this.turnNo++;
     this.endHold();
     this.repairRun = 0;
     const p = this.live();
@@ -357,6 +394,7 @@ class ScriptDialogue implements SwitchingDialogue {
   }
 
   private doSilence(): Turn {
+    this.turnNo++;
     const p = this.live();
     /* asked to wait and still quiet after the longer wait: she says she is still there and asks again; that
        silence is not one of the two that end the call */
@@ -397,6 +435,7 @@ class ScriptDialogue implements SwitchingDialogue {
     this.lang = l;
     this.pack = getPack(l);
     if (!this.langsUsed.includes(l)) this.langsUsed.push(l);
+    this.remember('language', l);
     this.note('Language changed to ' + this.pack.meta.name, 'good');
     return true;
   }
@@ -448,8 +487,8 @@ class ScriptDialogue implements SwitchingDialogue {
   private identityOpts(withRobot: boolean): Opt[] {
     const o: Opt[] = [
       { id: 'me', reply: 'me', run: d => this.confirmed(d) },
-      { id: 'family', reply: 'family', vars: () => ({ first: this.c.policy.first }), run: () => this.family() },
-      { id: 'wrongnum', reply: 'wrongnum', run: () => { this.stageNow = 'WRONG_PERSON_UNAVAILABLE'; return this.end([{ key: 'wrongNum' }], 'wrong_person'); } },
+      { id: 'family', reply: 'family', vars: () => ({ first: this.c.policy.first }), run: d => this.family(d) },
+      { id: 'wrongnum', reply: 'wrongnum', run: () => { this.remember('identity', 'wrong_number'); this.stageNow = 'WRONG_PERSON_UNAVAILABLE'; return this.end([{ key: 'wrongNum' }], 'wrong_person'); } },
     ];
     if (withRobot) o.push({ id: 'robot', reply: 'robot', run: () => this.enter({ name: 'identityAgain', prompt: [{ key: 'robot' }], opts: this.identityOpts(false), listenMs: LISTEN_MS, bargeIn: true }) });
     return o;
@@ -457,30 +496,33 @@ class ScriptDialogue implements SwitchingDialogue {
 
   private confirmed(d?: IntentData): Turn {
     this.r.identityConfirmed = true; this.f.id = true;
+    this.remember('identity', 'confirmed');
     /* "yes speaking, go ahead": she does not ask whether they have a minute, she goes on to the offer */
-    if (d?.then?.id === 'go') { this.thenUsed = true; return this.offer([this.ack()]); }
+    if (d?.then?.id === 'go') { this.thenUsed = true; this.remember('has_minute', 'yes'); return this.offer([this.ack()]); }
     const line: LineKey = this.input.reason === 'callback' ? 'confirmedCallback' : 'confirmed';
     return this.enter({ name: 'goAhead', prompt: [{ key: line }], listenMs: LISTEN_MS, bargeIn: true, opts: [
-      { id: 'go', reply: 'go', run: () => this.offer() },
-      { id: 'busy', reply: 'busy', run: d => this.later(d) },
+      { id: 'go', reply: 'go', run: () => { this.remember('has_minute', 'yes'); return this.offer(); } },
+      { id: 'busy', reply: 'busy', run: d => { this.remember('has_minute', 'no'); this.remember('objection', 'busy'); return this.later(d); } },
     ] });
   }
 
   private offer(pre: Step[] = []): Turn {
     this.stageNow = 'RENEWAL_OFFER';
-    return this.enter({ name: 'offer', prompt: [...pre, { key: 'offer1' }, { key: 'offer2' }], listenMs: LISTEN_MS, bargeIn: true, opts: [
+    return this.enter({ name: 'offer', prompt: [...pre, { key: 'offer1' }, { key: 'offer2' }], ask: [{ key: 'offer2Ask' }], listenMs: LISTEN_MS, bargeIn: true, opts: [
       { id: 'renew', reply: 'renew', run: d => this.renew(d) },
-      { id: 'price', reply: 'price', run: d => this.price(undefined, d) },
+      { id: 'price', reply: 'price', run: d => { this.remember('objection', 'price'); return this.price(undefined, d); } },
       { id: 'later', reply: 'later', run: d => this.later(d) },
-      { id: 'elsewhere', reply: 'elsewhere', run: d => this.unsure(d) ? this.confirmEnd('elsewhere', this.live(), () => this.elsewhere(d)) : this.elsewhere(d) },
-      { id: 'sold', reply: 'sold', run: d => this.unsure(d) ? this.confirmEnd('sold', this.live(), () => this.sold()) : this.sold() },
+      { id: 'elsewhere', reply: 'elsewhere', run: d => { this.remember('objection', 'already_renewed'); return this.unsure(d) ? this.confirmEnd('elsewhere', this.live(), () => this.elsewhere(d)) : this.elsewhere(d); } },
+      { id: 'sold', reply: 'sold', run: d => { this.remember('objection', 'sold'); return this.unsure(d) ? this.confirmEnd('sold', this.live(), () => this.sold()) : this.sold(); } },
       { id: 'notint', reply: 'notint', run: d => this.notInterested(d) },
     ] });
   }
 
   private renew(d?: IntentData): Turn {
     this.stageNow = 'RENEW_NOW';
+    this.remember('wants_renewal', 'yes');
     this.r.quote = null;
+    this.channelIn(d?.text);
     // "yes, renew it, send it on WhatsApp": the channel is not asked again, the payment warning is still said
     const ch = d?.then?.id === 'wa' ? 'whatsapp' : d?.then?.id === 'sms' ? 'sms' : null;
     if (ch) {
@@ -510,6 +552,7 @@ class ScriptDialogue implements SwitchingDialogue {
     const ch: Channel = channel === 'whatsapp' && !this.c.policy.wa ? 'sms' : channel;
     if (!this.c.policy.wa) this.note('No WhatsApp consent on file: link goes by SMS.', 'warn');
     this.r.channel = ch;
+    this.remember('channel', ch);
     const q = this.r.quote;
     this.note('Payment link requested for ' + (q ? 'option ' + q.id.replace(/^Q/, '') : 'the renewal') + ' by ' + (ch === 'sms' ? 'SMS' : 'WhatsApp'), 'good');
     return this.end([...lead, { key: 'linkDone' }], q ? 'alternative_quote_chosen' : 'renewal_agreed');
@@ -544,6 +587,8 @@ class ScriptDialogue implements SwitchingDialogue {
     const q = this.c.policy.quotes[i];
     this.r.quote = q;
     this.r.quoteConfirmed = false;
+    this.remember('wants_renewal', 'yes');
+    this.remember('quote', i + 1);
     // "option one, send it on WhatsApp": the link goes at once (the chosen line already warns about card and OTP).
     // The read-back was not answered, so the quote is not marked confirmed.
     const then = d?.then?.id;
@@ -559,9 +604,10 @@ class ScriptDialogue implements SwitchingDialogue {
 
   private discount(): Turn {
     this.r.discountAsked = true; this.f.discountRefused = true;
+    this.remember('objection', 'discount');
     return this.enter({ name: 'advisorAsk', prompt: [{ key: 'discount' }], listenMs: LISTEN_MS, bargeIn: true, opts: [
-      { id: 'yes', reply: 'yesAdvisor', hint: 'Agrees to a call from an advisor', run: () => this.askSlot('advisorTime', 'askTime', s => this.end([{ key: 'advisorBooked', args: { slot: s } }], 'human_followup_needed')) },
-      { id: 'no', reply: 'noThanks', hint: 'Does not want a call from an advisor', run: () => this.notInterested() },
+      { id: 'yes', reply: 'yesAdvisor', hint: 'Agrees to a call from an advisor', run: () => { this.remember('advisor_call', 'yes'); return this.askSlot('advisorTime', 'askTime', s => this.end([{ key: 'advisorBooked', args: { slot: s } }], 'human_followup_needed')); } },
+      { id: 'no', reply: 'noThanks', hint: 'Does not want a call from an advisor', run: () => { this.remember('advisor_call', 'no'); return this.notInterested(); } },
     ] });
   }
 
@@ -580,6 +626,7 @@ class ScriptDialogue implements SwitchingDialogue {
   }
 
   private confirmCallback(s: CallbackSlot, lead: Step[] = []): Turn {
+    this.remember('callback_time', s.at);
     const confirm: Step = { key: 'laterConfirm', args: { slot: s } };
     return this.enter({ name: 'callbackConfirm', prompt: [...lead, confirm], back: [confirm], listenMs: LISTEN_MS, bargeIn: true, opts: [
       { id: 'right', reply: 'right', run: () => { this.r.slotConfirmed = true; return this.end([{ key: 'laterCloseWarm' }], 'callback_requested'); } },
@@ -587,11 +634,20 @@ class ScriptDialogue implements SwitchingDialogue {
         // "no, make it 6": understanding puts the corrected time on the "no" itself; a time said after "not"
         // ("no, not at 6") is not one, so only that time is read back
         const corrected = d?.time ? slotFromTime(this.c.now, String(d.time), this.c.rules) : null;
-        if (corrected) { this.r.slot = corrected; this.r.slotConfirmed = false; return this.confirmCallback(corrected); }
+        if (corrected) { this.r.slot = corrected; this.r.slotConfirmed = false; this.mem.clear('callback_time'); return this.confirmCallback(corrected); }
         this.r.slot = null; this.r.slotConfirmed = false;
+        this.mem.clear('callback_time');
         return this.askCallback([{ key: 'later1' }]);
       } },
     ] });
+  }
+
+  /** "yes, send it on WhatsApp": a channel named with the answer is kept */
+  private channelIn(text?: string): void {
+    if (!text) return;
+    const t = text.toLowerCase();
+    if (/\b(sms|text message|एसएमएस)\b/u.test(t)) this.remember('channel', 'sms');
+    else if (/whats ?app|whatsap|watsap|व्हाट्सएप|व्हाट्सऐप|வாட்ஸ்அப்/u.test(t)) this.remember('channel', 'whatsapp');
   }
 
   /** a time to call the customer named with the answer (its own time, or a second answer that names one) */
@@ -610,13 +666,13 @@ class ScriptDialogue implements SwitchingDialogue {
 
   /** offers the callback slots and any other time inside calling hours */
   private askSlot(name: string, prompt: LineKey | Step[], then: (s: CallbackSlot) => Turn): Turn {
-    const pick = (s: CallbackSlot): Turn => { this.r.slot = s; return then(s); };
+    const pick = (s: CallbackSlot): Turn => { this.r.slot = s; this.remember('callback_time', s.at); return then(s); };
     const opts: Opt[] = this.input.slots.map((s, i) => ({
       id: 'slot' + i, reply: 'slot' as const, hint: 'Chooses ' + this.enPack.grammar.slotLabel(s, this.c.now),
       vars: (pack: LangPack) => ({ slot: pack.grammar.slotLabel(s, this.c.now) }), takes: 'callback_slot' as const, run: () => pick(s),
     }));
     opts.push({ id: 'time', reply: 'otherTime', takes: 'time', run: d => pick(slotFromTime(this.c.now, String(d?.time), this.c.rules) as CallbackSlot) });
-    return this.enter({ name, prompt: typeof prompt === 'string' ? [{ key: prompt }] : prompt, opts, listenMs: LISTEN_TIME_MS, bargeIn: true });
+    return this.enter({ name, prompt: typeof prompt === 'string' ? [{ key: prompt }] : prompt, ask: [{ key: 'askTime' }], opts, listenMs: LISTEN_TIME_MS, bargeIn: true });
   }
 
   private elsewhere(d?: IntentData): Turn {
@@ -640,6 +696,7 @@ class ScriptDialogue implements SwitchingDialogue {
 
   private elseExpiry(ins: string | null): Turn {
     this.r.elseIns = ins;
+    if (ins) this.remember('renewed_with', ins);
     const ny = addYears(this.c.policy.expiry, 1);
     const close = (exp: string | null): Turn => { this.r.elseExp = exp; return this.end([{ key: 'elseClose' }], 'already_renewed_elsewhere'); };
     return this.enter({ name: 'elseExp', prompt: [{ key: 'else2' }], listenMs: LISTEN_MS, bargeIn: true, opts: [
@@ -651,8 +708,8 @@ class ScriptDialogue implements SwitchingDialogue {
   private sold(): Turn {
     this.stageNow = 'VEHICLE_SOLD';
     return this.enter({ name: 'sold', prompt: [{ key: 'sold1' }], listenMs: LISTEN_MS, bargeIn: true, opts: [
-      { id: 'yes', reply: 'yesNewVehicle', hint: 'Wants a call about insurance for another vehicle', run: () => { this.r.newVehicle = true; return this.end([{ key: 'soldYes' }], 'vehicle_sold'); } },
-      { id: 'no', reply: 'noThanks', hint: 'Does not want a call about another vehicle', run: () => { this.r.newVehicle = false; return this.end([{ key: 'soldNo' }], 'vehicle_sold'); } },
+      { id: 'yes', reply: 'yesNewVehicle', hint: 'Wants a call about insurance for another vehicle', run: () => { this.r.newVehicle = true; this.remember('new_vehicle', 'yes'); return this.end([{ key: 'soldYes' }], 'vehicle_sold'); } },
+      { id: 'no', reply: 'noThanks', hint: 'Does not want a call about another vehicle', run: () => { this.r.newVehicle = false; this.remember('new_vehicle', 'no'); return this.end([{ key: 'soldNo' }], 'vehicle_sold'); } },
     ] });
   }
 
@@ -660,6 +717,8 @@ class ScriptDialogue implements SwitchingDialogue {
       time?"), as a person would; a misheard "no" must not close the call. Said a second time (or confirmed), the
       call closes with the way back if they change their mind. */
   private notInterested(d?: IntentData): Turn {
+    this.remember('wants_renewal', 'no');
+    if (!this.mem.has('objection')) this.remember('objection', 'not_interested');
     this.notIntN++;
     const p = this.point;
     const sure = this.notIntN >= 2 || d?.then?.id === 'notint' || !p || p.name === 'confirmNotInt';
@@ -704,17 +763,21 @@ class ScriptDialogue implements SwitchingDialogue {
   private doNotCall(): Turn {
     this.stageNow = 'NOT_INTERESTED';
     this.r.doNotCall = true;
+    this.remember('do_not_call', 'yes');
     return this.end([{ key: 'dnc' }], 'do_not_call_requested');
   }
 
-  private family(): Turn {
+  private family(d?: IntentData): Turn {
     this.stageNow = 'WRONG_PERSON_UNAVAILABLE';
+    this.remember('identity', 'family');
     this.note('Identity not confirmed: no policy details will be shared.', 'warn');
+    const close = (s: CallbackSlot): Turn => { this.r.slot = s; this.remember('callback_time', s.at); return this.end([{ key: 'unavailClose', args: { slot: s } }], 'person_unavailable'); };
+    const given = this.timeIn(d);
+    if (given) return close(given);
     const [ev, mo] = this.input.unavailableSlots?.length ? this.input.unavailableSlots : [eveningSlot(this.c.now, this.c.rules), morningSlot(this.c.now, this.c.rules)];
-    const close = (s: CallbackSlot): Turn => { this.r.slot = s; return this.end([{ key: 'unavailClose', args: { slot: s } }], 'person_unavailable'); };
     const opts: Opt[] = [{ id: 'eve', reply: 'eve', run: () => close(ev) }];
     if (mo) opts.push({ id: 'mor', reply: 'mor', run: () => close(mo) });
-    opts.push({ id: 'time', reply: 'otherTime', takes: 'time', run: d => close(slotFromTime(this.c.now, String(d?.time), this.c.rules) as CallbackSlot) });
+    opts.push({ id: 'time', reply: 'otherTime', takes: 'time', run: d2 => close(slotFromTime(this.c.now, String(d2?.time), this.c.rules) as CallbackSlot) });
     return this.enter({ name: 'family', prompt: [{ key: 'wrong1' }], opts, listenMs: LISTEN_TIME_MS, bargeIn: true });
   }
 
@@ -769,7 +832,8 @@ class ScriptDialogue implements SwitchingDialogue {
         // "take your time", then a longer, silent wait; "go on" is understood meanwhile at any question
         const wait: Step[] = this.lastKey === 'repWait' && !lead.length ? [this.ack(), { key: 'repWait' }] : [...lead, { key: 'repWait' }];
         this.hold(p);
-        return { ...this.turn(wait, this.point!), listenMs: HOLD_MS, bargeIn: true };
+        // a repair does not spend the stage's turn budget: the customer can ask her to say it again without being handed over
+        return { ...this.turn(wait, this.point!, false, false), listenMs: HOLD_MS, bargeIn: true };
       }
       case 'rep_notlistening': steps = [{ key: 'repSorry' }, ...this.backSteps(p)]; break;
       case 'rep_hello': steps = [{ key: 'repHello' }, ...this.backSteps(p)]; break;
@@ -783,7 +847,7 @@ class ScriptDialogue implements SwitchingDialogue {
         if (p.from && p.name === 'confirmNotInt') return { ...this.resume(p.from, [...lead, ...(lead.length ? [] : [this.ack()]), ...this.repeatSteps(p.from)]), bargeIn: true };
         steps = [...(lead.length ? [] : [this.ack()]), ...this.repeatSteps(p)]; break;
     }
-    return { ...this.turn([...lead, ...steps], p), bargeIn: true };
+    return { ...this.turn([...lead, ...steps], p, false, false), bargeIn: true };
   }
 
   /** The pending question as it was asked, for "what did you say?": the question line itself with what it is about
@@ -814,7 +878,7 @@ class ScriptDialogue implements SwitchingDialogue {
   private faq(id: string): Turn {
     const p = this.live();
     this.resetMisses();
-    const t = this.turn([this.ack(), this.answer(id), ...this.backSteps(p)], p);
+    const t = this.turn([this.ack(), this.answer(id), ...this.backSteps(p)], p, false, false);
     // the answer is not the disclosure: the customer may talk over it even at the opening
     return { ...t, bargeIn: true };
   }
@@ -907,8 +971,25 @@ class ScriptDialogue implements SwitchingDialogue {
   /* ---------- Answers available everywhere ---------- */
   private globals(p: Point): Opt[] {
     const g: Opt[] = [];
-    if (!p.opts.some(o => o.id === 'human')) g.push({ id: 'human', reply: 'human', run: () => this.toPerson('asked') });
-    if (!p.opts.some(o => o.id === 'dnc')) g.push({ id: 'dnc', reply: 'dnc', run: () => this.doNotCall() });
+    const has = (id: string): boolean => p.opts.some(o => o.id === id);
+    if (!has('human')) g.push({ id: 'human', reply: 'human', run: () => this.toPerson('asked') });
+    if (!has('dnc')) g.push({ id: 'dnc', reply: 'dnc', run: () => this.doNotCall() });
+    /* any-time handlers (RR-254): each answers and comes back to the question of this point.
+       "are you a robot?" before the identity check is the opening's own answer, asked once */
+    if (this.r.identityConfirmed && !has('robot')) g.push({ id: 'robot', reply: 'robot', run: () => this.aside([{ key: 'aiAgain' }]) });
+    if (this.r.identityConfirmed && !this.r.quote && !has('priceq') && !['quotes', 'quoteOk', 'family'].includes(p.name) && this.c.policy.renewal > 0) {
+      g.push({ id: 'priceq', reply: 'priceq', run: () => this.aside([{ key: 'offer2Premium' }]) });
+    }
+    if (this.r.identityConfirmed && !has('later') && !has('busy') && !has('details') && !TIME_POINTS.has(p.name)
+      && !['sold', 'confirmSold', 'confirmNotInt', 'confirmElsewhere', 'advisorAsk'].includes(p.name)) {
+      g.push({ id: 'later', reply: 'later', run: d => { this.remember('objection', 'busy'); return this.later(d); } });
+    }
+    if (!has('hold') && !has('rep_wait')) g.push({ id: 'hold', reply: 'hold', run: () => this.holdOn() });
+    if (!has('angry')) g.push({ id: 'angry', reply: 'angry', run: () => this.aside([{ key: 'sorry' }]) });
+    if (!has('offtopic')) g.push({ id: 'offtopic', reply: 'offtopic', run: () => this.aside([{ key: 'offTopic' }]) });
+    if (!has('question')) g.push({ id: 'question', reply: 'question', run: () => this.aside([{ key: 'defer' }]) });
+    if (!has('trust') && !has('faq_fraud')) g.push({ id: 'trust', reply: 'trust', run: () => { this.remember('objection', 'trust'); return this.aside([{ key: 'trust' }]); } });
+    if (YES_NO.has(p.name) && !has('unsure')) g.push({ id: 'unsure', reply: 'unsure', run: () => this.clarifyOnce() });
     for (const l of this.allowed) {
       if (l === this.lang) continue;
       const target = getPack(l);
@@ -920,23 +1001,67 @@ class ScriptDialogue implements SwitchingDialogue {
     return g;
   }
 
+  /** a handler's answer, then the question of the same point again; the answers on offer stay the same */
+  private aside(lines: Step[]): Turn {
+    const p = this.live();
+    const back = p.ask ?? p.back ?? p.prompt.slice(-1);
+    return this.turn([...lines, ...back], p);
+  }
+
+  /** the customer asked her to hold on: she says so and waits. Unlike a repair ("rep_wait"), this still
+      counts a following silence toward ending the call */
+  private holdOn(): Turn {
+    const p = this.live();
+    return this.turn([{ key: 'holdOn' }], { ...p, listenMs: Math.max(p.listenMs, HOLD_MS) });
+  }
+
+  /** "dekhte hain" to a yes-or-no question: asked once whether it is a yes or a no; nothing is filled (RR-258) */
+  private clarifyOnce(): Turn {
+    const p = this.live();
+    this.unsureN++;
+    if (this.unsureN > 1) {
+      this.unclearN++;
+      if (this.unclearN > 1) return this.toPerson('unclear');
+      return this.turn([{ key: 'unclear1' }], p);
+    }
+    return this.turn([{ key: 'clarify' }], p);
+  }
+
   private switchTo(l: LangCode): Turn {
     const p = this.live();
     if (!this.doSetLang(l, 'asked')) return this.doUnclear();
     // the same question again, in the new language
-    return this.enter({ ...p, opts: p.opts.filter(o => !o.id.startsWith('lang:') && o.id !== 'human' && o.id !== 'dnc' && !isSideIntent(o.id)) }, true);
+    return this.enter({ ...p, opts: p.opts.filter(o => !o.id.startsWith('lang:') && o.id !== 'human' && o.id !== 'dnc' && !isSideIntent(o.id) && !this.addedAnytime(o.id)) }, true);
+  }
+
+  /** an any-time handler globals() added, rather than an answer of the point itself (the offer's own "later") */
+  private addedAnytime(id: string): boolean {
+    return ['robot', 'priceq', 'later', 'hold', 'angry', 'offtopic', 'question', 'trust', 'unsure'].includes(id)
+      && !this.basePoint?.opts.some(o => o.id === id);
   }
 
   /* ---------- Turns ---------- */
   private enter(p: Point, again = false): Turn {
     const point: Point = { ...p, opts: [...p.opts] };
+    if (!(again && this.basePoint?.name === p.name)) this.basePoint = { ...p, opts: [...p.opts] };
     point.opts.push(...this.globals(point));
-    if (!again || this.point?.name !== point.name) { this.unclearN = 0; this.askN = 0; this.silenceN = 0; }
+    if (!again || this.point?.name !== point.name) { this.unclearN = 0; this.askN = 0; this.silenceN = 0; this.unsureN = 0; }
     this.point = point;
     return this.turn(point.prompt, point);
   }
 
-  private turn(steps: Step[], p: Point): Turn {
+  /** Every turn Ria takes while the call is live counts against its stage's limit (RR-254).
+      A FAQ or a repair (`budget` false) does not: those come back to the same question, and a customer
+      may ask several without being handed to a person. Any-time handlers and the point's own answers do. */
+  private turn(steps: Step[], p: Point, silent = false, budget = true): Turn {
+    const st = stageOfPoint(p.name);
+    if (st !== this.planStage) { this.planStage = st; this.planTurns = 0; }
+    if (budget) this.planTurns++;
+    if (budget && this.planTurns > STAGES[st].maxTurns) {
+      this.note('Turn limit of the ' + st + ' stage reached (' + STAGES[st].maxTurns + ')', 'warn');
+      if (silent) return this.end([{ key: 'silenceEnd' }], this.customerSpoke ? 'call_failed' : 'no_answer_voicemail');
+      return this.toPerson('unclear');
+    }
     return { say: this.say(this.bridged(steps)), expect: p.opts.map(o => this.option(o)), listenMs: p.listenMs, bargeIn: p.bargeIn };
   }
 
@@ -995,7 +1120,7 @@ class ScriptDialogue implements SwitchingDialogue {
   private say(steps: Step[]): SpokenLine[] {
     const out: SpokenLine[] = [];
     const said: Step[] = [];
-    for (const s of steps) {
+    for (let s of steps) {
       const key = s.key;
       const info = key === 'offer2' ? LINES.offer2Premium : LINES[key];
       const first = this.spoken === 0;
@@ -1004,16 +1129,39 @@ class ScriptDialogue implements SwitchingDialogue {
       if (key === 'open2') this.f.rec = true;
       if (info.personal && !this.f.rec) { this.breach('Personal detail before the recording notice ("' + key + '")'); continue; }
       if (info.detail && !this.r.identityConfirmed) { this.breach('Policy detail before the identity check ("' + key + '")'); continue; }
-      const line = this.render(this.pack, s);
+      let line: SpokenLine;
+      try {
+        const gap = this.missingValue(s);
+        if (gap) throw new Error('no ' + gap + ' in the call data');
+        line = this.render(this.pack, s);
+        // a value that is missing from the call data shows up as these words: never said aloud
+        if (/\b(undefined|NaN|null)\b/.test(line.text)) throw new Error('a value is missing');
+      } catch (e) {
+        // a template with a missing value is never said half filled: the safe line goes instead (RR-266)
+        this.breach('Line "' + key + '" could not be filled (' + (e as Error).message + '); the safe line was said instead');
+        if (first) continue;
+        line = renderLine(this.pack, 'defer', this.c);
+        s = { key: 'defer' };
+      }
       if (first) this.f.ai = true;
       this.spoken++;
       this.log.push({ t: 'line', who: 'agent', text: line.text, lang: line.lang, key: line.key });
       out.push(line);
       said.push(s);
-      this.lastKey = key;
+      this.lastKey = s.key;
     }
     this.lastSaid = said;
     return out;
+  }
+
+  /** the call-data value a line needs and does not have, if any */
+  private missingValue(s: Step): string | null {
+    const ok = (n: unknown): boolean => typeof n === 'number' && Number.isFinite(n) && n > 0;
+    const p = this.c.policy;
+    if ((s.key === 'offer2' || s.key === 'offer2Premium') && !ok(p.renewal)) return 'renewal premium';
+    if ((s.key === 'quote' || s.key === 'quoteChosen') && !ok(s.args?.quote?.premium)) return 'quote premium';
+    if (s.key === 'offer1' && (!p.last4 || !p.expiry || !p.ins)) return 'registration, end date or insurer';
+    return null;
   }
 
   private breach(text: string): void { this.breaches.push(text); this.note('Line withheld: ' + text, 'warn'); }

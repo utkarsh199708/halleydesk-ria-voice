@@ -61,7 +61,7 @@
 import type { CallReport, CallUsage, Dialogue, IntentData, LangCode, SpokenLine, Turn } from '../../core/kernel.js';
 import type { CallFlags, CallResult, TranscriptItem } from '../../core/types.js';
 import { istIso } from '../../core/time.js';
-import type { AudioFormat, Heard, LineAudio, NluResult, SpeechRecognitionStream, SpeechToText, StreamingSpeechToText } from '../contracts.js';
+import type { AudioFormat, Heard, LineAudio, MediaStream, NluResult, SpeechRecognitionStream, SpeechToText, StreamingSpeechToText } from '../contracts.js';
 import { bytesForMs, convertAudio, durationMs, rmsDb, sameFormat, VAD_DEFAULTS } from '../audio/index.js';
 import type { Clock, TimerId } from '../runtime/clock.js';
 import { errorText, silentLog, type VoiceLog } from '../runtime/log.js';
@@ -72,7 +72,7 @@ import { noWords } from './no-words.js';
 import { Recorder } from './recorder.js';
 import { endpointPauseForPrompt } from './turn-timing.js';
 import { SESSION_DEFAULTS, type CallSessionOptions, type FarEndVoice, type SessionTuning } from './types.js';
-import { heardWordPrefix, isBackchannel, realWordCount } from './caller-cues.js';
+import { heardWordPrefix, isBackchannel, isHoldRequest, realWordCount } from './caller-cues.js';
 import { BROWSER_STT_NAME } from '../offline/stt.js';
 import { LISTEN_MS } from '../../core/script/dialogue.js';
 import { clearSwitch, detectSpokenLang, HINDI_FAMILY, sameSpokenLanguage, type LangExpectation } from '../nlu/detect-lang.js';
@@ -176,6 +176,11 @@ export class CallSession {
   private machinePending = false;
   private understood = false;
   private muted = false;
+  /** the person on the Live call screen muted the customer (RR-225): nothing they say is heard or kept */
+  private userMuted = false;
+  /** the link dropped and the call is waiting to be picked up again (RR-225) */
+  private dropped: { at: number; timer: TimerId } | null = null;
+  private stream: MediaStream;
   private quietWaiter: (() => void) | null = null;
   private farEnd: FarEndVoice | null;
   /** unvoiced lines after which a far end that never reported its voice was waited for in vain */
@@ -237,6 +242,7 @@ export class CallSession {
     this.clock = o.clock;
     this.log = o.log ?? silentLog;
     this.d = o.dialogue;
+    this.stream = o.stream;
     this.recorder = o.record ? new Recorder(o.stream.format, o.answeredAt) : null;
     this.player = new Player({
       stream: o.stream, clock: o.clock, frameMs: o.frameMs, leadMs: this.t.leadMs, drainGraceMs: this.t.drainGraceMs,
@@ -259,7 +265,7 @@ export class CallSession {
       try {
         this.realtime = streamStt.openStream(o.stream.format, { langHint: this.d.lang, keyterms: o.sttKeyterms, ...(o.langs ? { langs: o.langs } : {}) });
         this.realtime.onProgress((event) => {
-          if (this.muted || this.ender.reason) return;
+          if (this.muted || this.userMuted || this.ender.reason) return;
           const timing = { providerAtMs: event.atMs, speechStartedAtMs: event.speechStartedAtMs, at: this.sinceAnswer() };
           if (event.type === 'speech_start' || event.type === 'speech_end') {
             this.emit(event.type, timing);
@@ -314,11 +320,58 @@ export class CallSession {
   /** an operator pressed stop, or the server is shutting down */
   stop(kind: 'operator' | 'shutdown'): void { this.ender.end({ kind }); }
 
+  /** RR-225: mute or unmute the customer. While muted nothing they say is listened to, transcribed or
+      recorded; a word half said when muting is dropped. Returns false once the call has ended. */
+  setMuted(on: boolean): boolean {
+    if (this.ender.reason) return false;
+    if (on === this.userMuted) return true;
+    this.userMuted = on;
+    if (on) this.listener.reset();
+    this.emit('state', { state: 'mute', muted: on });
+    return true;
+  }
+  get isMuted(): boolean { return this.userMuted; }
+
+  /** the link dropped and the call is waiting for a new stream */
+  get awaitingReconnect(): boolean { return this.dropped !== null && !this.ender.reason; }
+
+  /** RR-225: the call came back on a stream within the grace time. The conversation, its slots and its
+      transcript are untouched; lines said while the link was down were not heard and are not repeated. */
+  resume(stream: MediaStream): boolean {
+    const d = this.dropped;
+    if (!d || this.ender.reason) return false;
+    this.clock.clearTimeout(d.timer);
+    this.dropped = null;
+    const prev = this.stream;
+    this.stream = stream;
+    this.player.setStream(stream);
+    this.listener.reset();
+    if (stream !== prev) this.attach(stream);
+    this.emit('state', { state: 'reconnected', gapMs: Math.max(0, this.clock.now() - d.at) });
+    return true;
+  }
+
+  private attach(stream: MediaStream): void {
+    stream.onAudio((f) => { if (stream === this.stream) this.onFrame(f); });
+    stream.onClose(() => { if (stream === this.stream) this.ender.end({ kind: 'stream_closed' }); });
+    stream.onDrop?.(() => { if (stream === this.stream) this.onDrop(); });
+  }
+
+  private onDrop(): void {
+    if (this.ender.reason || this.dropped) return;
+    const at = this.clock.now();
+    this.log.warn({ callId: this.o.callId, at: this.sinceAnswer() }, 'the call link dropped; waiting to reconnect');
+    this.dropped = { at, timer: this.clock.setTimeout(() => {
+      if (!this.dropped) return;
+      this.dropped = null;
+      this.ender.end({ kind: 'stream_closed' });
+    }, this.t.reconnectGraceMs) };
+    this.emit('state', { state: 'reconnecting' });
+  }
+
   async run(): Promise<CallReport> {
-    const { stream } = this.o;
-    stream.onAudio((f) => this.onFrame(f));
-    stream.onClose(() => this.ender.end({ kind: 'stream_closed' }));
-    this.ender.onEnd(() => { this.player.interrupt(); this.realtime?.close(); this.wake(null); });
+    this.attach(this.stream);
+    this.ender.onEnd(() => { if (this.dropped) { this.clock.clearTimeout(this.dropped.timer); this.dropped = null; } this.player.interrupt(); this.realtime?.close(); this.wake(null); });
     this.limitTimer = this.clock.setTimeout(() => this.ender.end({ kind: 'time_limit' }), this.t.maxCallMs);
     this.emit('state', { state: 'answered' });
     try {
@@ -794,6 +847,17 @@ export class CallSession {
         this.note('A caller backchannel during Ria’s line was ignored.');
         continue;
       }
+      if (isHoldRequest(words) || isHoldRequest(heard.english) || isHoldRequest(heard.text)) {
+        this.dropResume();
+        const resumed = await this.waitThroughHold();
+        if (this.machinePending) continue;
+        if (!resumed) {
+          this.lastHeardSec = this.sinceAnswer();
+          return this.step(() => this.d.silence());
+        }
+        this.queue.unshift(resumed);
+        continue;
+      }
       break;
     }
     if (this.requested) this.requested.answers++;
@@ -838,6 +902,32 @@ export class CallSession {
     }
     if (!switched) this.unclearRun++;
     return this.step(() => this.d.unclear(words));
+  }
+
+  /** The customer asked for a moment. Wait up to holdWaitMs, and no longer than holdMaxMs across repeated
+      requests, then return the next real answer. Null: the wait ran out (or a machine answered). */
+  private async waitThroughHold(): Promise<Utterance | null> {
+    this.log.info({ callId: this.o.callId }, 'caller asked for a moment');
+    const heldAt = this.clock.now();
+    let remaining = Math.min(this.t.holdWaitMs, this.t.holdMaxMs);
+    while (remaining > 0 && !this.machinePending) {
+      this.setState('listening');
+      const started = this.clock.now();
+      const next = await this.ender.race(this.nextUtterance(remaining));
+      if (this.machinePending || !next) return null;
+      const nextHeard = await this.transcribe(next);
+      const nextWords = nextHeard.text.trim() ? nextHeard.text : nextHeard.english.trim() ? nextHeard.english : '';
+      if (noWords(nextWords)) {
+        remaining = Math.max(0, remaining - (this.clock.now() - started));
+        continue;
+      }
+      if (isHoldRequest(nextWords) || isHoldRequest(nextHeard.english) || isHoldRequest(nextHeard.text)) {
+        remaining = Math.min(this.t.holdWaitMs, Math.max(0, this.t.holdMaxMs - (this.clock.now() - heldAt)));
+        continue;
+      }
+      return next;
+    }
+    return null;
   }
 
   private emitHeard(heard: Heard, words: string, nlu: NluResult | null, option: { id: string; label: string } | null): void {
@@ -1026,7 +1116,7 @@ export class CallSession {
 
   /** the customer's final words arrived from their browser: their turn (see the top of the file) */
   private onWords(source: 'speech' | 'typed'): void {
-    if (this.muted || this.ender.reason || this.voicemail) return;
+    if (this.muted || this.userMuted || this.ender.reason || this.voicemail) return;
     // words while Ria plays a line herself: the customer spoke over her
     if (this.bargeInNow && !this.interrupted) {
       this.interrupted = true;
@@ -1057,7 +1147,7 @@ export class CallSession {
 
   private onFrame(frame: Buffer): void {
     this.recorder?.add(frame, this.clock.now());
-    if (this.muted || this.ender.reason) return;
+    if (this.muted || this.userMuted || this.ender.reason) return;
     const watch = this.bargeInNow || this.bargePending;
     if (watch && rmsDb(frame, this.o.stream.format) > (this.t.vadThresholdDb ?? VAD_DEFAULTS.thresholdDb) - 3) this.lastLoudAt = this.clock.now();
     const wasSpeaking = this.listener.speaking;
@@ -1298,6 +1388,7 @@ export class CallSession {
       sayClosing = true;
       this.log.error({ callId: this.o.callId, policyNo: this.o.policyNo, err: errorText(e) }, 'call session failed');
     }
+    this.setState('ending');
     this.muted = true;
     this.player.interrupt();
     if (!this.dialogueEnded) {

@@ -27,8 +27,14 @@ function play(d: ScriptDialogue, path: string[]): Turn {
   return t;
 }
 const ids = (t: Turn): string[] => t.expect.map(o => o.id);
-/** the point's own answers and the global ones, without the FAQ and soft objections on offer at every point (see conversation.test.ts) */
-const mainIds = (t: Turn): string[] => ids(t).filter(id => !isSideIntent(id));
+/** the point's own answers and the global ones, without the FAQ, soft objections and any-time handlers on offer
+    at every point (see conversation.test.ts and stages.test.ts). "are you a robot?" stays when it is the opening's own answer */
+const ANYTIME_EXTRA = new Set(['priceq', 'hold', 'angry', 'offtopic', 'question', 'trust', 'unsure', 'later']);
+const mainIds = (t: Turn): string[] => {
+  const all = ids(t);
+  const identity = all.includes('me');
+  return all.filter(id => !isSideIntent(id) && !ANYTIME_EXTRA.has(id) && (identity || id !== 'robot'));
+};
 const keys = (t: Turn): string[] => t.say.map(l => l.key);
 const DETAIL = new Set(Object.entries(LINES).filter(([, v]) => v.detail).map(([k]) => k).concat(['offer2']));
 

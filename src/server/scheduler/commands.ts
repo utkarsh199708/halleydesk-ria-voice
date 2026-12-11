@@ -12,6 +12,7 @@ import { z } from 'zod';
 import { defineCommand, type CommandDef } from '../../core/kernel.js';
 import { istIso } from '../../core/time.js';
 import './records.js';
+import { purgePilotCalls } from './pilot-purge.js';
 
 export const closeStart = defineCommand({
   name: 'ops.closeStart',
@@ -58,4 +59,4 @@ export const trimTranscripts = defineCommand({
 });
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the runner takes commands of every argument type
-export const opsCommands: CommandDef<any, any>[] = [closeStart, trimTranscripts];
+export const opsCommands: CommandDef<any, any>[] = [closeStart, trimTranscripts, purgePilotCalls];

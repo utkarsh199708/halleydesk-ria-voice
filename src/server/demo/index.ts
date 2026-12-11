@@ -58,7 +58,7 @@ export async function seedDemo(deps: ServerDeps & { ops: PlatformRunner }, o: { 
         p.holdout = inComparisonGroup(p.no, rules.holdoutPct);
         p.assignment = { endDate: p.expiry, group: report ? (p.holdout ? 'holdout' : 'ria') : null };
       }
-      await store.put('policy', p.no, { ...p, addedAt: istIso(now) });
+      await store.put('policy', p.no, { ...p, addedAt: istIso(now), source: 'sample' });
     }
     if (deps.config.hdEvents && report) {
       await new HdOutbox(deps.config.hdEvents, deps.log, deps.now).record(db, policies.map((p) => assignedFact(p, rules.holdoutPct, istIso(now))));

@@ -49,6 +49,12 @@ export interface SessionTuning extends ListenerTuning {
   /** the longest wait for an answer before the script gets its gentle silence prompt, on a turn with the usual wait; a
       turn that waits longer (a time to think of, a hold) and the agent's own silence setting (silenceMs) keep theirs */
   silenceRePromptMs: number;
+  /** patient wait after a caller asks for a moment */
+  holdWaitMs: number;
+  /** maximum time spent extending repeated hold requests */
+  holdMaxMs: number;
+  /** a link that drops for less than this comes back as the same call (RR-225); longer and the call ends */
+  reconnectGraceMs: number;
   /** false: the customer never interrupts Ria (an agent with "allow interruptions" off); the turn's own
       bargeIn still applies when true */
   allowBargeIn: boolean;
@@ -133,6 +139,9 @@ export const SESSION_DEFAULTS: SessionTuning = {
   prepareSecondMaxChars: 80,
   nonInterruptibleLineKeys: ['open1', 'open2', 'quoteChosen'],
   silenceRePromptMs: 5_000,
+  holdWaitMs: 45_000,
+  holdMaxMs: 60_000,
+  reconnectGraceMs: 5_000,
   allowBargeIn: true,
   respondTimeoutMs: 12_000,
   farEndStartMs: 3_000,
@@ -142,7 +151,7 @@ export const SESSION_DEFAULTS: SessionTuning = {
   falseInterruptionMs: 2_000,
 };
 
-export type SessionEventType = 'line' | 'heard' | 'partial' | 'speech_start' | 'speech_end' | 'stt_final' | 'state';
+export type SessionEventType = 'line' | 'heard' | 'partial' | 'speech_start' | 'speech_end' | 'stt_final' | 'barge_in' | 'audio_played' | 'state';
 
 export interface CallSessionOptions {
   callId: string;
