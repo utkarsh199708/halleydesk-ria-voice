@@ -54,7 +54,7 @@ describe('RR-300 one scripted call per outcome', () => {
     expect(run(['me', 'busy', 'slot0', 'right']).outcome.code).toBe('CALLBACK_REQUESTED');
   });
   it('NOT_INTERESTED', () => {
-    expect(run(['me', 'go', 'notint']).outcome).toMatchObject({ code: 'NOT_INTERESTED', label: 'Not interested', tone: 'lost' });
+    expect(run(['me', 'go', 'notint', 'right']).outcome).toMatchObject({ code: 'NOT_INTERESTED', label: 'Not interested', tone: 'lost' });
   });
   it('not the decision maker: someone else answers, Ria asks when to call and closes; the reason chip is shown', () => {
     const s = scripted(['family', 'eve']);
@@ -63,7 +63,7 @@ describe('RR-300 one scripted call per outcome', () => {
     expect(s.log.some((x) => x.who === 'agent')).toBe(true);
   });
   it('NOT_QUALIFIED no need: says no to the renewal after confirming', () => {
-    const s = scripted(['me', 'go', 'notint']);
+    const s = scripted(['me', 'go', 'notint', 'right']);
     const q = qualifyCall({ ...s, outcome: 'call_failed' }, { policy: P, rules, now });
     expect(q.outcome).toMatchObject({ code: 'NOT_QUALIFIED', reason: 'no_need' });
   });
@@ -75,7 +75,7 @@ describe('RR-300 one scripted call per outcome', () => {
   it('records the time to qualify', () => {
     const q = run(['me', 'go', 'renew', 'wa']);
     expect(q.timeToQualifySec).toBeGreaterThan(0);
-    expect(run(['me', 'go', 'notint']).timeToQualifySec).toBeNull();
+    expect(run(['me', 'go', 'notint', 'right']).timeToQualifySec).toBeNull();
   });
 });
 

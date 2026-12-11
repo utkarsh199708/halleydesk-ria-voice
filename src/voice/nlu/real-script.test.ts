@@ -33,7 +33,7 @@ describe('understanding the real script', () => {
     [[], 'Haan ji, main hi bol raha hoon.', 'me'],
     [[], 'He is not at home.', 'family'],
     [[], 'Wrong number.', 'wrongnum'],
-    [[], 'Who is this?', 'robot'],
+    [[], 'Who is this?', 'faq_who'],
     [[], 'Tamil la pesunga.', 'lang:ta'],
     [[], 'Speak in Hindi please.', null], // only Tamil is offered on this call
     [['me'], 'Sure, go ahead.', 'go'],

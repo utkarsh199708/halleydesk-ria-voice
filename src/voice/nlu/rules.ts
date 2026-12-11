@@ -162,9 +162,17 @@ export function classifyByRules(input: NluInput, overrideIds: Record<OverrideKin
   }
   if (whole.empty) return { ranked: [], empty: true };
   if (kind) {
-    const o = optionForOverride(kind, input.options, overrideIds);
-    // a specific question ("how did you get my number?") is answered as asked, not as a general "who is this?"
-    const specific = (kind === 'who' || kind === 'repeat')
+    // "are you a robot / a real person / AI?" keeps robot when both robot and faq_who are on offer
+    const whoIds = kind === 'who'
+      ? (/\b(robot|machine|bots?|computers?|recordings?|recorded|chatbots?|chat bots?|ai|artificial|humans?|persons?|insaan|insan)\b/i.test(english)
+          || /रोबोट|मशीन|इंसान|रोबो/u.test(native)
+        ? ['robot', ...overrideIds.who.filter(id => id !== 'robot')]
+        : overrideIds.who)
+      : overrideIds.who;
+    const ids = kind === 'who' ? { ...overrideIds, who: whoIds } : overrideIds;
+    const o = optionForOverride(kind, input.options, ids);
+    // a specific FAQ ("is the link safe?", "how did you get my number?") beats a general who/trust override
+    const specific = (kind === 'who' || kind === 'repeat' || kind === 'trust')
       && hits.some(h => h.s >= 0.9 && offered.has(h.id) && CUE_ONLY.test(h.id) && h.id !== o?.id);
     if (o && !specific) return { ranked: [{ id: o.id, score: 0.95 }], override: { kind, id: o.id }, empty: false };
   }
@@ -225,8 +233,9 @@ export function classifyByRules(input: NluInput, overrideIds: Record<OverrideKin
     }
     // an answer that starts with a clear yes or no is that answer, whatever else it says ("haan, kal subah 11 baje")
     if (!p.override && lead && p.polarity === lead) score = Math.max(score, 0.65);
-    // a person, do not call, who is this: chosen by detectOverride; a shared word ("office", "call") says little
-    if (p.override && score < 0.85) score = Math.min(score, 0.5);
+    // a person, do not call, who is this: chosen by detectOverride; a shared word ("office", "call") says little.
+    // when the utterance is not that override, keep the option well below a real answer (echo + "talking to Neha")
+    if (p.override && score < 0.85) score = Math.min(score, kind === p.override ? 0.5 : 0.35);
     // At the callback read-back step, “no, tomorrow at six” replaces the proposed time.
     // A plain “no” has no time data and keeps the script's existing re-ask behavior.
     if (p.option.id === 'no' && correctsReadbackTime) {
@@ -299,12 +308,8 @@ export function classifyByRules(input: NluInput, overrideIds: Record<OverrideKin
         break;
       }
       default:
-        // "busy, call me at 6" or "he is out, try after 7": the time comes with the answer, so the script
-        // does not have to ask for it again (RR-259)
-        if (TIME_CARRIERS.has(p.option.id) && heardTime) {
-          const t = resolveTime(heardTime, now);
-          if (t) data.time = t;
-        }
+        // times said with busy/later/family become data.then via followUp (RR-259), not data.time here —
+        // so coverage and askCallback both see { then: { id: 'time', data: { time } } }
         break;
     }
     // an option that would carry a value but heard none is weaker than it looks

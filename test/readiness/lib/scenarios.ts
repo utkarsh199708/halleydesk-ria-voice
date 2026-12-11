@@ -47,8 +47,8 @@ export const SCENARIOS: Scenario[] = [
   /* 3. not the decision maker; not interested */
   S('S07', 'not-decision-maker', 'en', 'english', ['No, this is his wife.', 'He will be back in the evening, call at 6.'], { outcome: ['person_unavailable', 'callback_requested'], identityConfirmed: false }),
   S('S08', 'not-decision-maker', 'hi', 'hinglish', ['nahi, main unki wife bol rahi hoon || no, I am his wife', 'shaam ko 6 baje call kar lijiye || call in the evening at 6'], { outcome: ['person_unavailable', 'callback_requested'], identityConfirmed: false }),
-  S('S09', 'not-interested', 'en', 'english', ['Yes, speaking.', 'Yes.', 'No, I am not interested.'], { outcome: 'not_interested', agreedPremium: null }),
-  S('S10', 'not-interested', 'hi', 'hinglish', ['haan boliye || yes, speaking', 'haan || yes', 'nahi, mujhe interest nahi hai || no, I am not interested'], { outcome: 'not_interested', agreedPremium: null }),
+  S('S09', 'not-interested', 'en', 'english', ['Yes, speaking.', 'Yes.', 'No, I am not interested.', 'Yes, not this time.'], { outcome: 'not_interested', agreedPremium: null }),
+  S('S10', 'not-interested', 'hi', 'hinglish', ['haan boliye || yes, speaking', 'haan || yes', 'nahi, mujhe interest nahi hai || no, I am not interested', 'haan, sahi hai || yes, that is right'], { outcome: 'not_interested', agreedPremium: null }),
   /* 4. price and plan questions; a question outside the facts */
   S('S11', 'price', 'en', 'english', ['Yes.', 'Yes, go ahead.', 'How much will it cost?', 'Okay, renew.', 'WhatsApp.'], { outcome: 'renewal_agreed', channel: 'whatsapp' }),
   S('S12', 'price', 'en', 'english', ['Yes.', 'Go ahead.', 'That is too expensive.', 'Option one is fine.', 'Yes, please send it.'], { outcome: 'alternative_quote_chosen', channel: 'whatsapp' }),

@@ -25,7 +25,7 @@ const PARAPHRASE: Record<string, [string, string | null]> = {
   already_renewed: ['Already renewed through someone else', 'pehle hi kisi aur se renew kar liya'],
   busy: ['I cannot talk right now, I am in a meeting', null],
   call_later: ['Phone me back tomorrow', 'kal phone karna'],
-  think_it_over: ['Let me think about it, send the details', null],
+  think_it_over: ['Just send the details on WhatsApp', 'details bhej do'],
   not_interested: ['No, I do not want it', 'nahi chahiye'],
   sold: ['The car is sold', 'gaadi bech di'],
   fraud: ['How can I trust you, is this a scam?', null],
@@ -61,10 +61,13 @@ describe('top ten objections (RR-261)', () => {
 
   it('closes politely after a second refusal, without pressing', () => {
     const a = at(['me', 'go', 'price', 'discount']);
-    const end = a.d.handle('no');
+    // first no is confirmed; agreeing to the check closes
+    expect(a.d.handle('no').end).toBeUndefined();
+    const end = a.d.handle('right');
     expect(end.end?.outcome).toBe('not_interested');
-    expect(end.say.map(l => l.text)).toEqual(['Understood. Thank you for your time. Goodbye.']);
+    expect(end.say.map(l => l.key)).toEqual(['notIntClose']);
     const b = at(['me', 'go']);
-    expect(b.d.handle('notint').end?.outcome).toBe('not_interested');
+    expect(b.d.handle('notint').end).toBeUndefined();
+    expect(b.d.handle('right').end?.outcome).toBe('not_interested');
   });
 });

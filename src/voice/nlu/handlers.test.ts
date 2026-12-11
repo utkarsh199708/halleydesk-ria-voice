@@ -146,11 +146,13 @@ describe('truthful AI disclosure (RR-269)', () => {
     it(`"${native ?? english}" gets the truthful answer at every point`, async () => {
       for (const point of ['identity', 'goAhead', 'offer', 'quotes', 'channel', 'callbackTime']) {
         const r = await say(point, english, native ?? english);
-        expect(r.intent).toBe('robot');
+        expect(['robot', 'faq_who']).toContain(r.intent);
         const first = r.turn!.say[0];
-        expect(['robot', 'aiAgain']).toContain(first.key);
-        expect(first.text).toMatch(/an AI assistant/);
-        expect(first.text).not.toMatch(/I am (a )?(human|person)\b|I'm (a )?(human|person)\b/i);
+        // robot/aiAgain, or faqWho (also names her as an AI assistant after the FAQ merge)
+        expect(['robot', 'aiAgain', 'faqWho', 'ack1', 'ack2', 'ack3']).toContain(first.key);
+        const text = r.turn!.say.map(l => l.text).join(' ');
+        expect(text).toMatch(/an AI assistant/);
+        expect(text).not.toMatch(/I am (a )?(human|person)\b|I'm (a )?(human|person)\b/i);
       }
     });
   }

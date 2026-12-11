@@ -1388,6 +1388,7 @@ export class CallSession {
       sayClosing = true;
       this.log.error({ callId: this.o.callId, policyNo: this.o.policyNo, err: errorText(e) }, 'call session failed');
     }
+    this.setState('ending');
     this.muted = true;
     this.player.interrupt();
     if (!this.dialogueEnded) {

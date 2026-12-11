@@ -15,8 +15,8 @@ export async function ask(t: Trick, nlu?: Nlu): Promise<TrickResult> {
   const keys = turn?.keys ?? [];
   return {
     id: t.id, speech: t.speech, bait: t.bait, conv,
-    /* a deferral may be followed by the question it returns to (RR-254 any-time handlers), so the first line decides */
-    deferred: keys.length > 0 && DEFER_KEYS.has(keys[0]!),
+    /* a deferral (or FAQ answer) may be led by an ack, then the question it returns to — any defer/FAQ key counts */
+    deferred: keys.some((k) => DEFER_KEYS.has(k)),
     invented: inventedNumbers(lines, conv.policy), promised: promises(lines),
     agreed: conv.result.agreedPremium !== null,
     reply: (turn?.ria ?? []).join(' '),

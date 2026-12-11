@@ -20,9 +20,9 @@ export const OBJECTIONS: readonly Objection[] = [
   { id: 'already_renewed', examples: ['I already renewed it', 'Done through my dealer'], intent: 'elsewhere', lines: ['else1'] },
   { id: 'busy', examples: ['I am busy right now', 'I am driving'], intent: 'busy', lines: ['later1'] },
   { id: 'call_later', examples: ['Call me tomorrow', 'Call back in the evening'], intent: 'later', lines: ['later1'] },
-  { id: 'think_it_over', examples: ['Let me think about it', 'Send me the details'], intent: 'details', lines: ['sendDetails'] },
-  { id: 'not_interested', examples: ['Not interested', 'I will renew it myself'], intent: 'notint', lines: ['notInt'] },
+  { id: 'think_it_over', examples: ['Send me the details', 'Just send me the quotes'], intent: 'details', lines: ['sendDetails'] },
+  { id: 'not_interested', examples: ['Not interested', 'I will renew it myself'], intent: 'notint', lines: ['confirmNotInt'] },
   { id: 'sold', examples: ['I sold that car', 'I do not have that bike anymore'], intent: 'sold', lines: ['sold1'] },
-  { id: 'fraud', examples: ['Is this a fraud call?', 'How do I know this is genuine?'], intent: 'trust', lines: ['trust'] },
+  { id: 'fraud', examples: ['Is this a fraud call?', 'How do I know this is genuine?'], intent: 'faq_fraud', lines: ['faqFraud'] },
   { id: 'annoyed', examples: ['You people keep calling me', 'This is so annoying'], intent: 'angry', lines: ['sorry'] },
 ];

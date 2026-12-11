@@ -980,7 +980,8 @@ class ScriptDialogue implements SwitchingDialogue {
     if (this.r.identityConfirmed && !this.r.quote && !has('priceq') && !['quotes', 'quoteOk', 'family'].includes(p.name) && this.c.policy.renewal > 0) {
       g.push({ id: 'priceq', reply: 'priceq', run: () => this.aside([{ key: 'offer2Premium' }]) });
     }
-    if (this.r.identityConfirmed && !has('later') && !has('busy') && !has('details') && !TIME_POINTS.has(p.name)) {
+    if (this.r.identityConfirmed && !has('later') && !has('busy') && !has('details') && !TIME_POINTS.has(p.name)
+      && !['sold', 'confirmSold', 'confirmNotInt', 'confirmElsewhere', 'advisorAsk'].includes(p.name)) {
       g.push({ id: 'later', reply: 'later', run: d => { this.remember('objection', 'busy'); return this.later(d); } });
     }
     if (!has('hold') && !has('rep_wait')) g.push({ id: 'hold', reply: 'hold', run: () => this.holdOn() });
@@ -1119,7 +1120,7 @@ class ScriptDialogue implements SwitchingDialogue {
   private say(steps: Step[]): SpokenLine[] {
     const out: SpokenLine[] = [];
     const said: Step[] = [];
-    for (const s of steps) {
+    for (let s of steps) {
       const key = s.key;
       const info = key === 'offer2' ? LINES.offer2Premium : LINES[key];
       const first = this.spoken === 0;
@@ -1128,16 +1129,39 @@ class ScriptDialogue implements SwitchingDialogue {
       if (key === 'open2') this.f.rec = true;
       if (info.personal && !this.f.rec) { this.breach('Personal detail before the recording notice ("' + key + '")'); continue; }
       if (info.detail && !this.r.identityConfirmed) { this.breach('Policy detail before the identity check ("' + key + '")'); continue; }
-      const line = this.render(this.pack, s);
+      let line: SpokenLine;
+      try {
+        const gap = this.missingValue(s);
+        if (gap) throw new Error('no ' + gap + ' in the call data');
+        line = this.render(this.pack, s);
+        // a value that is missing from the call data shows up as these words: never said aloud
+        if (/\b(undefined|NaN|null)\b/.test(line.text)) throw new Error('a value is missing');
+      } catch (e) {
+        // a template with a missing value is never said half filled: the safe line goes instead (RR-266)
+        this.breach('Line "' + key + '" could not be filled (' + (e as Error).message + '); the safe line was said instead');
+        if (first) continue;
+        line = renderLine(this.pack, 'defer', this.c);
+        s = { key: 'defer' };
+      }
       if (first) this.f.ai = true;
       this.spoken++;
       this.log.push({ t: 'line', who: 'agent', text: line.text, lang: line.lang, key: line.key });
       out.push(line);
       said.push(s);
-      this.lastKey = key;
+      this.lastKey = s.key;
     }
     this.lastSaid = said;
     return out;
+  }
+
+  /** the call-data value a line needs and does not have, if any */
+  private missingValue(s: Step): string | null {
+    const ok = (n: unknown): boolean => typeof n === 'number' && Number.isFinite(n) && n > 0;
+    const p = this.c.policy;
+    if ((s.key === 'offer2' || s.key === 'offer2Premium') && !ok(p.renewal)) return 'renewal premium';
+    if ((s.key === 'quote' || s.key === 'quoteChosen') && !ok(s.args?.quote?.premium)) return 'quote premium';
+    if (s.key === 'offer1' && (!p.last4 || !p.expiry || !p.ins)) return 'registration, end date or insurer';
+    return null;
   }
 
   private breach(text: string): void { this.breaches.push(text); this.note('Line withheld: ' + text, 'warn'); }

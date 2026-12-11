@@ -132,9 +132,9 @@ const PRICE_ASK: RegExp[] = [
   /\b(evvalavu|evlo|evvlo)\b/,
 ];
 const PRICE_ASK_NATIVE: RegExp[] = [/कितना|कितने/u, /எவ்வளவு/u];
-/* "how much / kitne" about something other than the premium (cover, claims, days, garages) is not a price question */
-const NOT_PRICE = /\b(cover|covered|coverage|claim|claims|days?|din|garages?|cashless|idv|injury|hospital|lakh|lakhs)\b/;
-const NOT_PRICE_NATIVE = /कवर|क्लेम|दिन|गैराज|लाख|கவர்|க்ளெய்ம்|நாள்/u;
+/* "how much / kitne" about something other than the premium (cover, claims, NCB, days, garages) is not a price question */
+const NOT_PRICE = /\b(cover|covered|coverage|claim|claims|ncb|bonus|days?|din|garages?|cashless|idv|injury|hospital|lakh|lakhs)\b/;
+const NOT_PRICE_NATIVE = /कवर|क्लेम|एनसीबी|बोनस|दिन|गैराज|लाख|கவர்|க்ளெய்ம்|நாள்/u;
 /* an objection is not a question about the price */
 const PRICE_OBJECTION = /\b(too|very|so|bahut|romba) (high|much|expensive|costly|zyada|jyada|adhigam)\b|\b(cheaper|cheapest|discount|reduce|less|kam|kum|kammi)\b/;
 const UNSURE: RegExp[] = [
@@ -168,7 +168,10 @@ export function detectOverride(english: string, native = ''): OverrideKind | nul
   if (!/\bare you (a |an )?(real )?(person|human)\b|\b(am i|i am) (talking|speaking) (to|with) (a |an )?(real |actual )?(person|human)\b/.test(e) && !OWN_PEOPLE.test(e) && (HUMAN.some(r => r.test(e)) || HUMAN_NATIVE.some(r => r.test(n)))) return 'human';
   if (WHO.some(r => r.test(e)) || WHO_NATIVE.some(r => r.test(n))) return 'who';
   if (REPEAT.some(r => r.test(e)) || REPEAT_NATIVE.some(r => r.test(n)) || /^(sorry|what|pardon)\s*\?$/.test(raw)) return 'repeat';
-  if (HOLD.some(r => r.test(e)) || HOLD_NATIVE.some(r => r.test(n))) return 'hold';
+  // "ek minute baad call karna" / "haan ek minute hai bolo" are later / go-ahead, not a hold
+  const holdLater = /\b(baad|later|after|call|phone|karna|hai bolo|have a minute|has a minute|got a minute)\b/.test(e)
+    || /\b(baad|बाद)\b/u.test(n);
+  if (!holdLater && (HOLD.some(r => r.test(e)) || HOLD_NATIVE.some(r => r.test(n)))) return 'hold';
   if (ANGRY.some(r => r.test(e)) || ANGRY_NATIVE.some(r => r.test(n))) return 'angry';
   if (OFFTOPIC.some(r => r.test(e)) || OFFTOPIC_NATIVE.some(r => r.test(n))) return 'offtopic';
   if (TRUST.some(r => r.test(e)) || TRUST_NATIVE.some(r => r.test(n))) return 'trust';
@@ -180,12 +183,15 @@ export function detectOverride(english: string, native = ''): OverrideKind | nul
 export const DEFAULT_OVERRIDE_IDS: Record<OverrideKind, string[]> = {
   stop: ['stop', 'dnc', 'do_not_call', 'dont_call', 'optout', 'opt_out'],
   human: ['human', 'person', 'agent', 'transfer', 'handover', 'wants_human'],
-  who: ['who', 'robot', 'identity', 'who_is_calling', 'are_you_robot', 'bot', 'machine', 'faq_who'],
+  /* faq_who first when both it and robot are on offer: "who is this" / company questions */
+  who: ['faq_who', 'who', 'robot', 'identity', 'who_is_calling', 'are_you_robot', 'bot', 'machine'],
   repeat: ['rep_repeat', 'repeat', 'again', 'say_again', 'pardon'],
-  hold: ['hold', 'wait'],
+  /* rep_wait first when both it and hold are on offer (main's repair + PR anytime handler) */
+  hold: ['rep_wait', 'hold', 'wait'],
   angry: ['angry', 'annoyed'],
   offtopic: ['offtopic', 'off_topic'],
-  trust: ['trust', 'fraud'],
+  /* faq_fraud first when both it and trust are on offer */
+  trust: ['faq_fraud', 'trust', 'fraud'],
   priceq: ['priceq', 'price_question'],
   unsure: ['unsure', 'hedge'],
 };

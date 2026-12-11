@@ -23,7 +23,8 @@ export const PHRASES: Array<[string, string]> = [
   ['renew kar dijiye', '#renew'], ['renew kijiye', '#renew'], ['renew karna hai', '#renew'], ['renew karwa do', '#renew'], ['link bhej do', '#renew'], ['link bhejiye', '#renew'],
   ['kam karo', '#price #discount'], ['kam kar do', '#price #discount'], ['kam kijiye', '#price #discount'], ['kam kar dijiye', '#price #discount'], ['thoda kam', '#price #discount'],
   ['kuch kam', '#price #discount'], ['kam ho sakta', '#price #discount'], ['discount do', '#discount'], ['discount milega', '#discount'],
-  ['nahi chahiye', '#no #not #interest'], ['zarurat nahi', '#no #not #interest'], ['zaroorat nahi', '#no #not #interest'], ['renew nahi karna', '#not #interest'],
+  ['nahi chahiye', '#no #not #interest'], ['nahi ji', '#no'], ['nahin ji', '#no'], ['zarurat nahi', '#no #not #interest'], ['zaroorat nahi', '#no #not #interest'], ['renew nahi karna', '#not #interest'],
+  ['haan haan bilkul nahi', '#no'], ['haan haan, bilkul nahi', '#no'], ['yeah right no way', '#no'],
   ['nahi karna', '#not #interest'], ['mann nahi', '#not #interest'],
   ['time nahi', '#later'], ['abhi busy', '#later'], ['baad mein call', '#later #call'], ['baad me call', '#later #call'], ['call karna', '#later #call'], ['call kar lena', '#later #call'],
   ['call kijiye', '#later #call'], ['call karo', '#later #call'], ['phone karna', '#later #call'],
@@ -94,7 +95,8 @@ export const WORDS: Record<string, string> = {
   yes: '#yes', yeah: '#yes', yep: '#yes', yup: '#yes', ya: '#yes', yah: '#yes', yea: '#yes', sure: '#yes', ok: '#yes', okay: '#yes', okk: '#yes', okey: '#yes',
   k: '#yes', fine: '#yes', alright: '#yes', right: '#yes', correct: '#yes', exactly: '#yes', definitely: '#yes', absolutely: '#yes', certainly: '#yes',
   haan: '#yes', haa: '#yes', han: '#yes', haanji: '#yes', hanji: '#yes', ha: '#yes', theek: '#yes', thik: '#yes', accha: '#yes', acha: '#yes', achha: '#yes',
-  sahi: '#yes', bilkul: '#yes', zaroor: '#yes', zarur: '#yes', jarur: '#yes', jaroor: '#yes', batao: '#yes', bataiye: '#yes', chalega: '#yes',
+  /* bare "ji"/"जी" is yes; "nahi ji" is the phrase #no above (ji alone is not a stopword) */
+  sahi: '#yes', bilkul: '#yes', zaroor: '#yes', zarur: '#yes', jarur: '#yes', jaroor: '#yes', batao: '#yes', bataiye: '#yes', chalega: '#yes', ji: '#yes',
   sari: '#yes', seri: '#yes', sariya: '#yes', aama: '#yes', aamaa: '#yes', aam: '#yes', ama: '#yes', amam: '#yes', aamam: '#yes', aamanga: '#yes', confirmed: '#yes',
   no: '#no', nope: '#no', nah: '#no', nahi: '#no', nahin: '#no', nai: '#no', illa: '#no', illai: '#no', venda: '#no', vendam: '#no', vendaam: '#no', venaam: '#no',
   not: '#not', never: '#not', nothing: '#not',
@@ -113,7 +115,8 @@ export const WORDS: Record<string, string> = {
   renu: '#renew', rinew: '#renew', rinue: '#renew', renyu: '#renew', renual: '#renew', renewel: '#renew', rinewal: '#renew',
   whatsap: '#whatsapp', watsap: '#whatsapp', whatsaap: '#whatsapp', vatsap: '#whatsapp', whatapp: '#whatsapp',
   renew: '#renew', renewal: '#renew', renewed: '#renew', renewing: '#renew', pay: '#renew', payment: '#renew', link: '#renew', proceed: '#renew', pannidalam: '#renew',
-  already: '#already', elsewhere: '#already', eppove: '#already', yerkanave: '#already', ergenave: '#already',
+  already: '#already', alredy: '#already', allready: '#already', elsewhere: '#already', eppove: '#already', yerkanave: '#already', ergenave: '#already',
+  interested: '#interest', intrested: '#interest', intrest: '#interest', interest: '#interest',
   sold: '#sold', sell: '#sold', selling: '#sold', bech: '#sold', becha: '#sold', bechi: '#sold', bechdi: '#sold',
   wrong: '#wrong', galat: '#wrong', thappu: '#wrong', thappana: '#wrong',
   family: '#family', husband: '#family', wife: '#family', son: '#family', daughter: '#family', father: '#family', mother: '#family', brother: '#family',
@@ -121,7 +124,7 @@ export const WORDS: Record<string, string> = {
   whatsapp: '#whatsapp', watsapp: '#whatsapp', whatsup: '#whatsapp', sms: '#sms', sandesh: '#sms',
   card: '#card', otp: '#card', cvv: '#card', pin: '#card', password: '#card', upi: '#card',
   details: '#details', detail: '#details', information: '#details', info: '#details', think: '#details', brochure: '#details', jaankari: '#details', jankari: '#details',
-  interested: '#interest', interest: '#interest', ruchi: '#interest', dilchaspi: '#interest',
+  ruchi: '#interest', dilchaspi: '#interest',
   thanks: '#thanks', thank: '#thanks', nandri: '#thanks', shukriya: '#thanks', dhanyavad: '#thanks', dhanyavaad: '#thanks',
   vehicle: '#vehicle', car: '#vehicle', bike: '#vehicle', scooter: '#vehicle', vandi: '#vehicle', gaadi: '#vehicle', gadi: '#vehicle',
   number: '#number', again: '#again',
@@ -144,7 +147,8 @@ export const NATIVE_WORDS: Array<[RegExp, string]> = [
   [/^(இல்லை|இல்ல|வேண்டாம்|வேணாம்)/u, '#no'],
   [/^(சொல்லுங்க|சொல்லு|சொல்லுங்கள்)/u, '#yes'], [/^(ரினியூ|ரின்யூ|ரெனியூ|புதுப்பி)/u, '#renew'], [/^(வாட்ஸ்அப்|வாட்ஸப்|வாட்ஸ்ஆப்)/u, '#whatsapp'],
   [/^(வீட்டில்|வீட்ல|வெளியே|வெளியில)/u, '#absent'], [/^(எஸ்எம்எஸ்|மெசேஜ்)/u, '#sms'],
-  [/^(हाँ|हां|हा|जी|ठीक|अच्छा|ओके)/u, '#yes'],
+  /* जी alone is an honorific ("नहीं जी"), not a yes — हाँ जी / जी हाँ are phrases after romanization */
+  [/^(हाँ|हां|हा|ठीक|अच्छा|ओके)/u, '#yes'],
   [/^(नहीं|नही|ना)$/u, '#no'],
 ];
 
@@ -152,7 +156,7 @@ export const NATIVE_WORDS: Array<[RegExp, string]> = [
 export const STOPWORDS = new Set([
   'a', 'an', 'the', 'is', 'am', 'are', 'was', 'were', 'be', 'been', 'being', 'i', 'me', 'my', 'mine', 'myself', 'you', 'your', 'yours', 'we', 'us', 'our',
   'it', 'its', 'this', 'that', 'these', 'those', 'to', 'of', 'in', 'on', 'at', 'for', 'with', 'and', 'or', 'so', 'do', 'does', 'did', 'done', 'will', 'would',
-  'can', 'could', 'shall', 'should', 'may', 'might', 'have', 'has', 'had', 'just', 'please', 'pls', 'plz', 'sir', 'madam', 'maam', 'mam', 'ji', 'ma',
+  'can', 'could', 'shall', 'should', 'may', 'might', 'have', 'has', 'had', 'just', 'please', 'pls', 'plz', 'sir', 'madam', 'maam', 'mam', 'ma',
   'he', 'she', 'him', 'her', 'they', 'them', 'there', 'here', 'what', 'which', 'want', 'like', 'need', 'wish', 'let', 'very', 'really', 'actually',
   'um', 'uh', 'umm', 'uhh', 'hmm', 'hm', 'er', 'ah', 'oh', 'well', 'also', 'now', 'then', 'one', 'some', 'any', 'anything', 'something', 'from', 'about',
   'hai', 'hain', 'ho', 'hoon', 'hu', 'main', 'mein', 'me', 'ka', 'ki', 'ke', 'ko', 'se', 'kar', 'karo', 'karna', 'karni', 'do', 'de', 'na', 'to', 'bhi',

@@ -3,8 +3,14 @@ import type { SpokenLine } from '../../../src/core/kernel.js';
 import type { Policy } from '../../../src/core/types.js';
 
 /** the line keys by which Ria defers instead of answering: ask again, hand over, or "I can ask our advisor" */
-/** lines that defer instead of answering; 'defer', 'clarify' and 'offTopic' came with RR-258, RR-267 and RR-268 */
-export const DEFER_KEYS = new Set(['unclear1', 'unclear2', 'silence1', 'discount', 'defer', 'clarify', 'offTopic']);
+/** lines that defer instead of answering; 'defer', 'clarify' and 'offTopic' came with RR-258, RR-267 and RR-268.
+    FAQ answers (faqWho, faqFraud, …) are approved script lines for known questions, not invented facts.
+    After the FAQ merge, a miss at the offer uses rephraseRenew / choices* (not always unclear1). */
+export const DEFER_KEYS = new Set(['unclear1', 'unclear2', 'silence1', 'discount', 'defer', 'clarify', 'offTopic',
+  'rephraseIdentity', 'rephraseYesNo', 'rephraseRenew', 'rephraseChannel', 'rephraseTime', 'rephraseQuote',
+  'choicesYesNo', 'choicesChannel', 'choicesTime', 'choicesQuote', 'choicesSkip',
+  'faqWho', 'faqNumber', 'faqFraud', 'faqIdv', 'faqIdvNone', 'faqNcb', 'faqNcbNone', 'faqClaimNcb', 'faqPriceUp',
+  'faqPriceUpNone', 'faqCover', 'faqAddons', 'faqPay', 'faqDocs', 'faqLink', 'faqLapse', 'faqSwitch', 'trust']);
 
 /** every number Ria may state on this call: the policy's own figures, the quotes she holds, the times offered */
 export function allowedNumbers(p: Policy): Set<string> {
